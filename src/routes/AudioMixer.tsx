@@ -38,6 +38,7 @@ import type { AudioProcess, AudioSource, SourceKind } from "@/lib/types";
 import { announce } from "@/lib/announce";
 import { appRows, deviceAdded } from "@/lib/appPicker";
 import { api, inTauri } from "@/lib/ipc";
+import { startsAsVoice, withRole } from "@/lib/sourceRole";
 
 /**
  * Does the source get a track of its own by default?
@@ -99,6 +100,7 @@ function LabelField({
 
 /** A new source as both "Quick setup" and "Pick a source" add it. */
 function newSource(label: string, kind: SourceKind): AudioSource {
+  const voice = startsAsVoice(label, kind);
   return {
     id: `src-${crypto.randomUUID().slice(0, 8)}`,
     label,
@@ -107,7 +109,8 @@ function newSource(label: string, kind: SourceKind): AudioSource {
     gainDb: 0,
     muted: false,
     solo: false,
-    separateTrack: wantsOwnTrack(kind),
+    separateTrack: wantsOwnTrack(kind) || voice,
+    role: voice ? "voice" : "none",
   };
 }
 
@@ -330,6 +333,19 @@ export function AudioMixer() {
           icon: <IconPencil className="h-4 w-4" />,
           onSelect: () => setRenaming(source.id),
         },
+        {
+          kind: "item",
+          label: "Voice chat",
+          checked: source.role === "voice",
+          onSelect: () => void upsertSource(withRole(source, "voice")),
+        },
+        {
+          kind: "item",
+          label: "Music",
+          checked: source.role === "music",
+          onSelect: () => void upsertSource(withRole(source, "music")),
+        },
+        { kind: "separator" },
         {
           kind: "item",
           label: "Remove",

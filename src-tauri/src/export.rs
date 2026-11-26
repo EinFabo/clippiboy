@@ -663,7 +663,7 @@ mod tests {
         assert!(args.iter().any(|a| a == "0:a:0?"), "{args:?}");
     }
 
-    /// "Mute Discord voices when sharing": the sound comes from the kept
+    /// "Leave out voice chat" and "Leave out music": the sound comes from the kept
     /// tracks, cut where the clip starts, and the clip's own is not mapped.
     #[test]
     fn a_remixed_export_maps_the_kept_tracks() {

@@ -781,22 +781,21 @@ fn discord_dir(root: &Path, clip_id: &str) -> std::path::PathBuf {
 }
 
 /// A Discord copy of the clip: `"<stem> (<n> MB).mp4"` — the name the friend
-/// sees in Discord — in the clip's own folder of copies. Copies without the
-/// Discord track ("Mute Discord voices when sharing") lie in a folder of their
-/// own inside it, under the same name: one made before the setting changed
-/// is never handed out for the other kind.
+/// sees in Discord — in the clip's own folder of copies. Copies without
+/// voice chat or music ("Leave out voice chat", "Leave out music") lie in a
+/// folder of their own inside it, under the same name: one made before the
+/// settings changed is never handed out for the other kind.
 fn discord_copy(
     root: &Path,
     clip_id: &str,
     clip_stem: &str,
     megabytes: u64,
-    without_discord: bool,
+    leave: stems::LeaveOut,
 ) -> std::path::PathBuf {
     let dir = discord_dir(root, clip_id);
-    let dir = if without_discord {
-        dir.join("without-discord")
-    } else {
-        dir
+    let dir = match leave.folder() {
+        Some(folder) => dir.join(folder),
+        None => dir,
     };
     dir.join(format!("{clip_stem} ({megabytes} MB).mp4"))
 }
@@ -2099,13 +2098,13 @@ pub(crate) fn discord_copy_of(
     let clip = with_library(state, |lib| lib.get(id).map_err(|e| e.to_string()))?
         .ok_or_else(|| "clip not found".to_string())?;
     refuse_still(&clip)?;
-    let mute_discord = state.config_snapshot().mute_discord_on_share;
+    let leave = stems::LeaveOut::of(&state.config_snapshot());
     let source = std::path::PathBuf::from(&clip.path);
     let stem = source
         .file_stem()
         .map(|s| s.to_string_lossy().to_string())
         .unwrap_or_else(|| "clip".into());
-    let output = discord_copy(&discord_root(), id, &stem, megabytes, mute_discord);
+    let output = discord_copy(&discord_root(), id, &stem, megabytes, leave);
     if let Some(folder) = output.parent() {
         std::fs::create_dir_all(folder)
             .map_err(|err| format!("Could not make a folder for the Discord copy: {err}"))?;
@@ -2138,7 +2137,7 @@ pub(crate) fn discord_copy_of(
                 &output,
                 landscape,
                 None,
-                mute_discord,
+                leave,
             )?;
         } else {
             let shrunk = shrink(
@@ -2149,7 +2148,7 @@ pub(crate) fn discord_copy_of(
                 &|_: f32| {},
                 landscape,
                 None,
-                mute_discord,
+                leave,
             )?;
             if shrunk.discord_kept {
                 crate::notify(app, "error", DISCORD_KEPT);
@@ -2693,9 +2692,9 @@ pub async fn bake_all_cams(app: tauri::AppHandle) -> Result<TrimOriginals> {
     .await
 }
 
-/// Said when "Mute Discord voices when sharing" could not be kept to.
+/// Said when voice chat or music could not be left out of a shared copy.
 pub(crate) const DISCORD_KEPT: &str =
-    "Discord voices could not be left out of this clip — its separate tracks are gone, so it goes with its full sound.";
+    "Voice chat or music could not be left out of this clip — its separate tracks are gone, so it goes with its full sound.";
 
 /// What [`shrink`] wrote.
 pub(crate) struct Shrunk {
@@ -2713,7 +2712,7 @@ pub(crate) struct Shrunk {
 /// reporting 0 to 1 along the way. A share link shrinks through here too, and
 /// says what happened in its own words.
 ///
-/// `mute_discord`: a separate Discord track is left out of the copy
+/// `leave`: separate voice and music tracks left out of the copy
 /// (`stems::without_discord`) — for what is shared, never for an export.
 ///
 /// `cam`: the cam as the editor has it, not yet saved — a 9:16 export lays it
@@ -2732,14 +2731,14 @@ pub(crate) fn shrink(
     on_progress: &impl Fn(f32),
     orientation: crate::export::Orientation,
     cam: Option<&crate::model::FacecamEdit>,
-    mute_discord: bool,
+    leave: stems::LeaveOut,
 ) -> Result<Shrunk> {
     if !crate::composite::wait_settled(id, std::time::Duration::from_secs(300)) {
         return Err(CAM_ON_ITS_WAY.into());
     }
     // The settings before any lock: nothing takes one before `AppState.config`.
     let (encoder, _) = encoder_for(state);
-    let sources = if mute_discord {
+    let sources = if leave.any() {
         state.config_snapshot().sources
     } else {
         Vec::new()
@@ -2771,8 +2770,8 @@ pub(crate) fn shrink(
     let portrait = orientation == crate::export::Orientation::Portrait;
     // Read under the clip's lock, like the clip: a save in progress may still
     // change its tracks and levels.
-    let without = if mute_discord {
-        stems::without_discord(&clip, &sources)
+    let without = if leave.any() {
+        stems::without_discord(&clip, &sources, leave)
     } else {
         stems::WithoutDiscord::Unchanged
     };
@@ -3113,7 +3112,7 @@ pub async fn export_clip(
             &output,
             orientation,
             facecam.as_ref(),
-            false,
+            stems::LeaveOut::default(),
         )?;
         Ok(Some(output.to_string_lossy().to_string()))
     })
@@ -3132,7 +3131,7 @@ fn export_to(
     output: &Path,
     orientation: crate::export::Orientation,
     cam: Option<&crate::model::FacecamEdit>,
-    mute_discord: bool,
+    leave: stems::LeaveOut,
 ) -> Result<()> {
     // The target is settled: the window can show the copy being written.
     progress(app, id)(0.0);
@@ -3144,7 +3143,7 @@ fn export_to(
         &progress(app, id),
         orientation,
         cam,
-        mute_discord,
+        leave,
     )
     .inspect_err(|err| crate::notify(app, "error", err.clone()))?;
     let written = shrunk.bytes;
@@ -3857,6 +3856,11 @@ mod tests {
         );
     }
 
+    const VOICE: stems::LeaveOut = stems::LeaveOut {
+        voice: true,
+        music: false,
+    };
+
     #[test]
     fn a_discord_copy_lives_in_its_clips_folder_of_copies() {
         let root = Path::new("data").join("discord");
@@ -3864,12 +3868,18 @@ mod tests {
         let folder = root.join("1b4e28ba_2fa1_11d2_883f_0016d3cca427");
         assert_eq!(discord_dir(&root, id), folder);
         assert_eq!(
-            discord_copy(&root, id, "Valorant_2026-10-22_12-00-00-123", 10, false),
+            discord_copy(
+                &root,
+                id,
+                "Valorant_2026-10-22_12-00-00-123",
+                10,
+                stems::LeaveOut::default()
+            ),
             folder.join("Valorant_2026-10-22_12-00-00-123 (10 MB).mp4"),
             "the name the friend sees in Discord"
         );
         assert_eq!(
-            discord_copy(&root, id, "Valorant", 19, true),
+            discord_copy(&root, id, "Valorant", 19, VOICE),
             folder.join("without-discord").join("Valorant (19 MB).mp4"),
             "the same name, kept apart from the copies with the voices"
         );
@@ -3917,8 +3927,8 @@ mod tests {
         let clips = dir.join("clips");
         std::fs::create_dir_all(&clips).unwrap();
         let (id, other) = ("clip-1", "clip-2");
-        let copy = discord_copy(&root, id, "Valorant", 10, false);
-        let kept = discord_copy(&root, other, "Valorant", 10, false);
+        let copy = discord_copy(&root, id, "Valorant", 10, stems::LeaveOut::default());
+        let kept = discord_copy(&root, other, "Valorant", 10, stems::LeaveOut::default());
         for file in [&copy, &kept] {
             std::fs::create_dir_all(file.parent().unwrap()).unwrap();
             std::fs::write(file, b"x").unwrap();
@@ -3947,7 +3957,7 @@ mod tests {
         assert_eq!(name, "Valorant_2026-10-22_12-00-00-123 - 10 MB.mp4");
         assert_ne!(
             Some(name.as_str()),
-            discord_copy(Path::new("d"), "id", stem, 10, false)
+            discord_copy(Path::new("d"), "id", stem, 10, stems::LeaveOut::default())
                 .file_name()
                 .and_then(|n| n.to_str())
         );

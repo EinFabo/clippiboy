@@ -96,6 +96,8 @@ pub fn default_config() -> AppConfig {
         facecam: crate::model::FacecamConfig::default(),
         discord_limit: crate::model::DiscordLimit::default(),
         mute_discord_on_share: false,
+        public_mute_voice: true,
+        public_mute_music: true,
         delete_older_than_days: 0,
         streamer_mode: crate::model::StreamerMode::Off,
         webhook_auto_post: false,
@@ -823,6 +825,7 @@ mod tests {
             muted: false,
             solo: false,
             separate_track: false,
+            role: crate::model::SourceRole::None,
         }
     }
 
@@ -860,6 +863,38 @@ mod tests {
         assert_eq!(parsed.control.port, crate::model::DEFAULT_CONTROL_PORT);
         // Nothing saved yet — `control::start` replaces it at every start.
         assert!(parsed.control.token.is_empty());
+    }
+
+    /// 1.1 splits "Mute Discord voices when sharing" in two switches that are
+    /// on for everyone: the old one was off by default, and an off cannot be
+    /// told from a choice. A file with the old field and none of the new loads.
+    #[test]
+    fn an_old_file_gets_both_public_mutes_on() {
+        let mut written = serde_json::to_value(default_config()).unwrap();
+        let object = written.as_object_mut().unwrap();
+        for gone in ["publicMuteVoice", "publicMuteMusic"] {
+            object.remove(gone).expect("named so in JSON");
+        }
+        object.insert("muteDiscordOnShare".into(), Value::Bool(false));
+        let parsed: AppConfig = serde_json::from_value(written).unwrap();
+        assert!(parsed.public_mute_voice && parsed.public_mute_music);
+        assert!(!parsed.mute_discord_on_share);
+    }
+
+    /// A source from before roles has none; a role survives a round trip.
+    #[test]
+    fn a_source_without_a_role_has_none() {
+        let mut written = serde_json::to_value(source("mic", endpoint("d"), true)).unwrap();
+        written.as_object_mut().unwrap().remove("role").unwrap();
+        let parsed: AudioSource = serde_json::from_value(written).unwrap();
+        assert_eq!(parsed.role, crate::model::SourceRole::None);
+        let voice = AudioSource {
+            role: crate::model::SourceRole::Voice,
+            ..parsed
+        };
+        let back: AudioSource =
+            serde_json::from_value(serde_json::to_value(&voice).unwrap()).unwrap();
+        assert_eq!(back.role, crate::model::SourceRole::Voice);
     }
 
     fn pad_config(slots: &[(&str, &str)]) -> AppConfig {

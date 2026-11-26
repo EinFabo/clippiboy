@@ -61,7 +61,12 @@ export interface AudioSource {
   solo: boolean;
   /** Its own audio track in the MP4 instead of the main mix. */
   separateTrack: boolean;
+  /** What it carries, for what goes public (Settings → Sharing). */
+  role: SourceRole;
 }
+
+/** Voice chat and music can be left out of share links, Copy for Discord and the channel post. */
+export type SourceRole = "none" | "voice" | "music";
 
 export type EncoderId = "nvenc" | "amf" | "qsv" | "x264";
 
@@ -305,8 +310,10 @@ export interface AppConfig {
   facecam: FacecamConfig;
   /** The Discord account "Copy for Discord" has to fit (`model::DiscordLimit`). */
   discordLimit: DiscordLimit;
-  /** A separate Discord track stays out of share links and "Copy for Discord". */
-  muteDiscordOnShare: boolean;
+  /** Voice chat (and Discord) stays out of share links, "Copy for Discord" and the channel post. */
+  publicMuteVoice: boolean;
+  /** The same for music. */
+  publicMuteMusic: boolean;
   /**
    * Clips, screenshots and recordings older than this many days go to Recently
    * deleted (`cleanup.rs`); favorites never. `0` is off.

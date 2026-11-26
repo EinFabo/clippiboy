@@ -21,6 +21,7 @@ const src = (id: string, kind: SourceKind, solo = false): AudioSource => ({
   muted: false,
   solo,
   separateTrack: false,
+  role: "none",
 });
 const ctx = (over: Partial<StatusContext> = {}): StatusContext => ({
   devices: [{ id: "in-1", name: "Elgato Wave XLR", kind: "input", isDefault: true }],

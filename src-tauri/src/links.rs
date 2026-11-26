@@ -468,15 +468,15 @@ async fn upload(
     let size = std::fs::metadata(&source)
         .map_err(|_| "The clip file is no longer there.".to_string())?
         .len();
-    // "Mute Discord voices when sharing": a separate Discord track stays home,
-    // the rest of the sound is mixed again from the clip's tracks.
+    // "Leave out voice chat" / "Leave out music": those separate tracks stay
+    // home, the rest of the sound is mixed again from the clip's tracks.
     // Off the async thread: a clip from before the track store has its tracks
     // pulled out of the MP4 first.
     let config = report.app.state::<AppState>().config_snapshot();
-    let mute_discord = config.mute_discord_on_share;
-    let without = if mute_discord {
+    let leave = crate::stems::LeaveOut::of(&config);
+    let without = if leave.any() {
         let (clip, sources) = (clip.clone(), config.sources);
-        tokio::task::spawn_blocking(move || crate::stems::without_discord(&clip, &sources))
+        tokio::task::spawn_blocking(move || crate::stems::without_discord(&clip, &sources, leave))
             .await
             .unwrap_or(crate::stems::WithoutDiscord::Impossible)
     } else {
@@ -486,7 +486,7 @@ async fn upload(
         crate::stems::WithoutDiscord::Remix(remix) => Some(remix),
         crate::stems::WithoutDiscord::Impossible => {
             // Said, not refused: the link was asked for.
-            log::warn!("share link {}: Discord was to stay out, but the clip's tracks are not there to mix without it", clip.id);
+            log::warn!("share link {}: voice or music was to stay out, but the clip's tracks are not there to mix without it", clip.id);
             crate::notify(&report.app, "error", crate::commands::DISCORD_KEPT);
             None
         }
@@ -548,7 +548,7 @@ async fn upload(
                     &progress,
                     crate::export::Orientation::Landscape,
                     None,
-                    mute_discord,
+                    leave,
                 )
             })
         };

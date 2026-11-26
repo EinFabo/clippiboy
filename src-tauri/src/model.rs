@@ -95,6 +95,27 @@ pub struct AudioSource {
     pub solo: bool,
     /// Its own audio track in the MP4 instead of the main mix.
     pub separate_track: bool,
+    /// What the source carries, for what leaves the PC: friends' voices or
+    /// music (Settings → Sharing). Only a separate track can be left out of a
+    /// copy, so setting a role turns the track on.
+    #[serde(default)]
+    pub role: SourceRole,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+/// What an audio source carries — see [`AudioSource::role`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SourceRole {
+    #[default]
+    None,
+    /// Friends talking: a Discord, GoXLR or Sonar "Chat" output.
+    Voice,
+    /// Music that a platform may take a clip down for.
+    Music,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -849,10 +870,20 @@ pub struct AppConfig {
     /// What "Copy for Discord" has to fit under — see [`DiscordLimit`].
     #[serde(default)]
     pub discord_limit: DiscordLimit,
-    /// Leave a separate Discord track out of share links and "Copy for
-    /// Discord": friends' voices stay home. The clip itself keeps them.
+    /// The switch before 1.1 ("Mute Discord voices when sharing"). Still read
+    /// and written so an older ClippiBoy finds it, but no longer decides
+    /// anything: [`Self::public_mute_voice`] and [`Self::public_mute_music`] do.
     #[serde(default)]
     pub mute_discord_on_share: bool,
+    /// Leave sources marked as voice chat (and Discord) out of what goes
+    /// public: share links, Copy for Discord, the channel post. On by default:
+    /// friends in a call never agreed to be published. The clip itself, Send
+    /// to a friend and Export keep every track.
+    #[serde(default = "default_true")]
+    pub public_mute_voice: bool,
+    /// The same for sources marked as music.
+    #[serde(default = "default_true")]
+    pub public_mute_music: bool,
     /// Clips, screenshots and recordings older than this many days go to
     /// Recently deleted (`cleanup.rs`); favorites never. `0` is off.
     #[serde(default)]

@@ -24,7 +24,7 @@ use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 
 use crate::config;
-use crate::model::{AudioSource, Clip, ClipTrack, ProcessMode, SourceKind, TrackMix};
+use crate::model::{AudioSource, Clip, ClipTrack, ProcessMode, SourceKind, SourceRole, TrackMix};
 use crate::muxer::{command, ffmpeg, run, sanitize};
 
 /// Output label of the mix chain from [`mix_filter`].
@@ -426,6 +426,67 @@ pub fn is_discord(label: &str, sources: &[AudioSource]) -> bool {
     })
 }
 
+/// What a copy that leaves the PC keeps out of a clip's sound: the settings
+/// "Leave out voice chat" and "Leave out music".
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct LeaveOut {
+    pub voice: bool,
+    pub music: bool,
+}
+
+impl LeaveOut {
+    pub fn of(config: &crate::model::AppConfig) -> Self {
+        Self {
+            voice: config.public_mute_voice,
+            music: config.public_mute_music,
+        }
+    }
+
+    pub fn any(self) -> bool {
+        self.voice || self.music
+    }
+
+    /// The folder of Discord copies made this way, inside the clip's own: a
+    /// copy made under other settings is never handed out for these. `None`
+    /// when nothing is left out (the clip's folder itself).
+    pub fn folder(self) -> Option<&'static str> {
+        match (self.voice, self.music) {
+            (false, false) => None,
+            (true, false) => Some("without-discord"),
+            (false, true) => Some("without-music"),
+            (true, true) => Some("without-voice-and-music"),
+        }
+    }
+}
+
+/// What a track carries: the role set on the source of that name, else voice
+/// for Discord ([`is_discord`]), else nothing. The main mix never counts.
+pub fn role_of(label: &str, sources: &[AudioSource]) -> SourceRole {
+    let label = label.trim();
+    if label.eq_ignore_ascii_case("Main mix") {
+        return SourceRole::None;
+    }
+    let set = sources
+        .iter()
+        .filter(|source| source.label.trim().eq_ignore_ascii_case(label))
+        .map(|source| source.role)
+        .find(|role| *role != SourceRole::None);
+    match set {
+        Some(role) => role,
+        None if is_discord(label, sources) => SourceRole::Voice,
+        None => SourceRole::None,
+    }
+}
+
+/// Does a copy for the public leave this track out?
+pub fn leaves_out(label: &str, sources: &[AudioSource], leave: LeaveOut) -> bool {
+    match role_of(label, sources) {
+        SourceRole::Voice => leave.voice,
+        SourceRole::Music => leave.music,
+        SourceRole::None => false,
+    }
+}
+
 /// A clip's sound mixed again from its own tracks, with some left out — for a
 /// copy that leaves the PC without them. The clip itself is not touched.
 #[derive(Debug, Clone, PartialEq)]
@@ -491,10 +552,10 @@ fn kept_tracks(
     Some(kept)
 }
 
-/// What "Mute Discord voices when sharing" makes of a clip's sound.
+/// What leaving voice chat and music out makes of a clip's sound.
 #[derive(Debug, Clone, PartialEq)]
 pub enum WithoutDiscord {
-    /// Nothing to leave out: no separate Discord track — Discord in the main
+    /// Nothing to leave out: no separate track for it — voices in the main
     /// mix cannot be taken out of it — or a single track with the mix saved
     /// into the file.
     Unchanged,
@@ -505,14 +566,14 @@ pub enum WithoutDiscord {
     Impossible,
 }
 
-/// The clip's sound without its Discord track (setting "Mute Discord voices
-/// when sharing").
+/// The clip's sound without its voice and music tracks, as `leave` says
+/// (Settings → Sharing).
 ///
 /// The store first. Without one, a clip from before the store still carries
 /// its tracks inside the MP4, and they are pulled out as the editor would.
 /// A store folder without a complete index lost its tracks: nothing can be
 /// told about it, and that is said rather than passed over.
-pub fn without_discord(clip: &Clip, sources: &[AudioSource]) -> WithoutDiscord {
+pub fn without_discord(clip: &Clip, sources: &[AudioSource], leave: LeaveOut) -> WithoutDiscord {
     let edit = clip.edit.as_ref();
     if clip.screenshot || edit.is_some_and(|edit| edit.baked) {
         return WithoutDiscord::Unchanged;
@@ -535,7 +596,9 @@ pub fn without_discord(clip: &Clip, sources: &[AudioSource]) -> WithoutDiscord {
         }
     };
     let mix = edit.map(|edit| edit.tracks.as_slice()).unwrap_or(&[]);
-    match kept_tracks(&tracks, mix, |track| is_discord(&track.label, sources)) {
+    match kept_tracks(&tracks, mix, |track| {
+        leaves_out(&track.label, sources, leave)
+    }) {
         Some(tracks) => WithoutDiscord::Remix(Remix {
             tracks,
             start_ms: clip.original.map(|original| original.start_ms).unwrap_or(0),
@@ -699,6 +762,7 @@ mod tests {
             muted: false,
             solo: false,
             separate_track: true,
+            role: SourceRole::None,
         }
     }
 
@@ -738,6 +802,111 @@ mod tests {
             *mode = crate::model::ProcessMode::Exclude;
         }
         assert!(!is_discord("Everything else", &[all_but]));
+    }
+
+    fn marked(label: &str, role: SourceRole) -> AudioSource {
+        AudioSource {
+            role,
+            kind: SourceKind::InputDevice {
+                device_id: "d".into(),
+            },
+            ..process(label, None)
+        }
+    }
+
+    fn kept_by(labels: &[&str], sources: &[AudioSource], leave: LeaveOut) -> Vec<String> {
+        let tracks: Vec<ClipTrack> = labels
+            .iter()
+            .enumerate()
+            .map(|(i, label)| track(i as u32, label))
+            .collect();
+        match kept_tracks(&tracks, &[], |t| leaves_out(&t.label, sources, leave)) {
+            Some(kept) => kept
+                .into_iter()
+                .map(|(path, _)| path.to_string_lossy().to_string())
+                .collect(),
+            None => tracks
+                .iter()
+                .map(|t| t.preview_path.clone().unwrap())
+                .collect(),
+        }
+    }
+
+    const BOTH: LeaveOut = LeaveOut {
+        voice: true,
+        music: true,
+    };
+
+    #[test]
+    fn a_public_copy_drops_the_roles_the_settings_name() {
+        let sources = [
+            marked("GoXLR Chat", SourceRole::Voice),
+            marked("Spotify", SourceRole::Music),
+            marked("Microphone", SourceRole::None),
+        ];
+        let labels = ["Main mix", "Microphone", "GoXLR Chat", "Spotify"];
+        assert_eq!(kept_by(&labels, &sources, BOTH), ["t/0.m4a", "t/1.m4a"]);
+        let voice = LeaveOut {
+            voice: true,
+            music: false,
+        };
+        assert_eq!(
+            kept_by(&labels, &sources, voice),
+            ["t/0.m4a", "t/1.m4a", "t/3.m4a"]
+        );
+        let music = LeaveOut {
+            voice: false,
+            music: true,
+        };
+        assert_eq!(
+            kept_by(&labels, &sources, music),
+            ["t/0.m4a", "t/1.m4a", "t/2.m4a"]
+        );
+        // Both off: every track goes.
+        assert_eq!(kept_by(&labels, &sources, LeaveOut::default()).len(), 4);
+    }
+
+    #[test]
+    fn discord_counts_as_voice_without_a_role_and_the_main_mix_never_does() {
+        let labels = ["Main mix", "Discord"];
+        assert_eq!(kept_by(&labels, &[], BOTH), ["t/0.m4a"]);
+        let music_only = LeaveOut {
+            voice: false,
+            music: true,
+        };
+        assert_eq!(kept_by(&labels, &[], music_only).len(), 2);
+        // A role set on the source wins over the guess from its process.
+        let spotify_in_discord = [marked("Discord", SourceRole::Music)];
+        assert_eq!(kept_by(&labels, &spotify_in_discord, music_only).len(), 1);
+        // Marking the main mix does nothing: the game is in it too.
+        let odd = [marked("Main mix", SourceRole::Voice)];
+        assert_eq!(kept_by(&["Main mix", "Microphone"], &odd, BOTH).len(), 2);
+    }
+
+    #[test]
+    fn a_role_is_found_by_the_tracks_name_whatever_its_case() {
+        let sources = [marked("Chat Mix", SourceRole::Voice)];
+        assert!(leaves_out(" chat mix ", &sources, BOTH));
+        assert!(!leaves_out("Chat", &sources, BOTH));
+    }
+
+    #[test]
+    fn copies_of_each_kind_lie_apart() {
+        let voice = LeaveOut {
+            voice: true,
+            music: false,
+        };
+        let music = LeaveOut {
+            voice: false,
+            music: true,
+        };
+        assert_eq!(LeaveOut::default().folder(), None);
+        let folders = [voice.folder(), music.folder(), BOTH.folder()];
+        assert!(folders.iter().all(Option::is_some));
+        assert_ne!(folders[0], folders[1]);
+        assert_ne!(folders[1], folders[2]);
+        assert_ne!(folders[0], folders[2]);
+        assert_eq!(voice.folder(), Some("without-discord"));
     }
 
     #[test]

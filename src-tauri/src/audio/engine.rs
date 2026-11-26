@@ -601,6 +601,7 @@ mod tests {
             muted: false,
             solo: false,
             separate_track,
+            role: crate::model::SourceRole::None,
         }
     }
 
