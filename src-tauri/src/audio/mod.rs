@@ -1216,6 +1216,7 @@ mod tests {
             muted,
             solo,
             separate_track: separate,
+            role: crate::model::SourceRole::None,
         }
     }
 

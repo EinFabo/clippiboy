@@ -225,7 +225,23 @@ export function shareEntries(
     before?: BeforeShare;
   },
 ): MenuEntry[] {
-  const entries: MenuEntry[] = copyEntries(clip, before);
+  const entries: MenuEntry[] = [];
+  // What goes public (links, Copy for Discord, the channel post) is shown in
+  // plain sight, where it goes out from. A still has no sound to leave out.
+  if (!clip.screenshot) {
+    const { config, patchConfig } = useEngine.getState();
+    const leaveOut = config.publicMuteVoice ?? true;
+    entries.push(
+      {
+        kind: "item",
+        label: "Leave out voice chat",
+        checked: leaveOut,
+        onSelect: () => void patchConfig({ publicMuteVoice: !leaveOut }),
+      },
+      { kind: "separator" },
+    );
+  }
+  entries.push(...copyEntries(clip, before));
   entries.push({
     kind: "item",
     label: "Send to a friend…",

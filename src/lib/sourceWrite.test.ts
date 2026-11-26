@@ -12,6 +12,7 @@ const row = (id: string, change: Partial<AudioSource> = {}): AudioSource => ({
   muted: false,
   solo: false,
   separateTrack: false,
+  role: "none",
   ...change,
 });
 

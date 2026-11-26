@@ -11,6 +11,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 
+import { IconCheck } from "@/components/icons";
 import { cn } from "@/lib/cn";
 import { placeMenu, type Anchor } from "@/lib/menuPlace";
 import { menuOwns } from "@/lib/viewer";
@@ -25,6 +26,8 @@ export type MenuEntry =
       shortcut?: string;
       danger?: boolean;
       disabled?: boolean;
+      /** A switch: ticked or not. Selecting still just calls `onSelect`. */
+      checked?: boolean;
       onSelect: () => void;
     }
   | { kind: "separator" };
@@ -278,7 +281,8 @@ function Surface({
             <button
               key={index}
               data-index={index}
-              role="menuitem"
+              role={entry.checked === undefined ? "menuitem" : "menuitemcheckbox"}
+              aria-checked={entry.checked}
               disabled={entry.disabled}
               onMouseEnter={() => setActive(index)}
               onMouseLeave={() => setActive(-1)}
@@ -297,6 +301,7 @@ function Surface({
                 {entry.icon}
               </span>
               <span className="min-w-0 flex-1 truncate">{entry.label}</span>
+              {entry.checked && <IconCheck className="h-4 w-4 shrink-0 text-accent-bright" />}
               {entry.shortcut && (
                 <span className="shrink-0 text-xs text-ink-faint tabular-nums">
                   {entry.shortcut}

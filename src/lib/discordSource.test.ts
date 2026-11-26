@@ -19,6 +19,7 @@ const src = (kind: SourceKind, enabled = true): AudioSource => ({
   muted: false,
   solo: false,
   separateTrack: true,
+  role: "none",
 });
 const app = (exe: string | null, mode: "include" | "exclude" = "include") =>
   src({ type: "process", pid: 1, exe, mode });

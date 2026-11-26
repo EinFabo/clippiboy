@@ -19,6 +19,7 @@ const added = (exe: string | null): AudioSource => ({
   muted: false,
   solo: false,
   separateTrack: false,
+  role: "none",
 });
 
 test("an application that is a source already is marked, whatever the case", () => {

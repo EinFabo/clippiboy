@@ -18,6 +18,7 @@ const src = (kind: SourceKind): AudioSource => ({
   muted: false,
   solo: false,
   separateTrack: true,
+  role: "none",
 });
 const discord = { pid: 7, name: "Discord", exe: "Discord.exe" };
 const facts = (over: Partial<QuickFacts> = {}): QuickFacts => ({

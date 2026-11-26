@@ -1984,6 +1984,7 @@ mod tests {
             muted: false,
             solo: false,
             separate_track: separate,
+            role: crate::model::SourceRole::None,
         }
     }
 

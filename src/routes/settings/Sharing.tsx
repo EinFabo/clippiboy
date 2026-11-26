@@ -33,10 +33,16 @@ export function SharingTab() {
             onChange={(discordLimit) => patchConfig({ discordLimit })}
           />
         </Row>
-        <Row label="Mute Discord voices when sharing">
+        <Row label="Leave out voice chat">
           <Toggle
-            checked={config.muteDiscordOnShare ?? false}
-            onChange={(muteDiscordOnShare) => patchConfig({ muteDiscordOnShare })}
+            checked={config.publicMuteVoice ?? true}
+            onChange={(publicMuteVoice) => patchConfig({ publicMuteVoice })}
+          />
+        </Row>
+        <Row label="Leave out music">
+          <Toggle
+            checked={config.publicMuteMusic ?? true}
+            onChange={(publicMuteMusic) => patchConfig({ publicMuteMusic })}
           />
         </Row>
         <Row

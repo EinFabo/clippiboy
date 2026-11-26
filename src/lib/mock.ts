@@ -98,6 +98,7 @@ export const mockConfig: AppConfig = {
       muted: false,
       solo: false,
       separateTrack: false,
+      role: "none",
     },
     {
       id: "src-discord",
@@ -108,6 +109,7 @@ export const mockConfig: AppConfig = {
       muted: false,
       solo: false,
       separateTrack: true,
+      role: "none",
     },
     {
       id: "src-mic",
@@ -118,6 +120,7 @@ export const mockConfig: AppConfig = {
       muted: false,
       solo: false,
       separateTrack: true,
+      role: "none",
     },
   ],
   clipDir: "C:\\Users\\user\\Videos\\ClippiBoy",
@@ -227,7 +230,8 @@ export const mockConfig: AppConfig = {
     virtualCamera: false,
   },
   discordLimit: "free",
-  muteDiscordOnShare: false,
+  publicMuteVoice: true,
+  publicMuteMusic: true,
   deleteOlderThanDays: 0,
   streamerMode: "off",
   webhookAutoPost: false,
