@@ -117,6 +117,8 @@ impl Library {
         // old clip would go straight back (`cleanup.rs`). Not part of `Clip`:
         // nothing else needs it.
         self.add_column("kept_since", "INTEGER")?;
+        // The markers inside the clip, ms as a JSON array (`Clip::markers`).
+        self.add_column("markers", "TEXT")?;
         Ok(())
     }
 
@@ -597,7 +599,7 @@ pub fn remove_file_patiently(path: &Path, attempts: u32) -> std::io::Result<()> 
 
 const CLIP_COLUMNS: &str = "SELECT id, path, created_at, duration_ms, game, width, height,
     size_bytes, thumb_path, title, description, edit, original, favorite, screenshot, recording,
-    facecam FROM clips";
+    facecam, markers FROM clips";
 
 /// One `CLIP_COLUMNS` row as a clip, tags left empty. Shared by `list` and
 /// `get`, so the two cannot drift apart. It costs a file check per row
@@ -611,8 +613,8 @@ fn put_row(conn: &Connection, verb: &str, clip: &Clip) -> rusqlite::Result<()> {
             "{verb} INTO clips
              (id, path, created_at, duration_ms, game, width, height, size_bytes,
               thumb_path, title, description, edit, original, favorite, screenshot,
-              recording, facecam)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)"
+              recording, facecam, markers)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)"
         ),
         params![
             clip.id,
@@ -632,6 +634,7 @@ fn put_row(conn: &Connection, verb: &str, clip: &Clip) -> rusqlite::Result<()> {
             clip.screenshot,
             clip.recording,
             encode_facecam(clip.facecam.as_ref()),
+            encode_markers(&clip.markers),
         ],
     )?;
     Ok(())
@@ -676,7 +679,20 @@ fn row_to_clip(row: &rusqlite::Row) -> rusqlite::Result<Clip> {
         facecam: decode_facecam(row.get::<_, Option<String>>(16)?),
         // Filled in by the caller, from the table of their own.
         tags: Vec::new(),
+        markers: decode_markers(row.get::<_, Option<String>>(17)?),
     })
+}
+
+/// Markers as stored: none is no value, so a row without them stays as small
+/// as before.
+fn encode_markers(markers: &[u64]) -> Option<String> {
+    (!markers.is_empty()).then(|| serde_json::to_string(markers).unwrap_or_default())
+}
+
+/// Unreadable markers are none: they must never cost the clip its row.
+fn decode_markers(text: Option<String>) -> Vec<u64> {
+    text.and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -716,6 +732,7 @@ mod tests {
             screenshot: false,
             recording: false,
             tags: Vec::new(),
+            markers: Vec::new(),
         }
     }
 
@@ -992,6 +1009,22 @@ mod tests {
         let stored = lib.get("a").unwrap().unwrap();
         assert_eq!(stored.duration_ms, 12_000);
         assert_eq!(stored.size_bytes, 4_711);
+    }
+
+    /// A clip's markers come back with it; one without keeps none, and a
+    /// broken entry costs the markers, not the row.
+    #[test]
+    fn markers_survive_the_roundtrip() {
+        let lib = Library::in_memory().unwrap();
+        let mut marked = clip("a", 1);
+        marked.markers = vec![4_000, 12_500];
+        lib.insert(&marked).unwrap();
+        lib.insert(&clip("b", 2)).unwrap();
+
+        assert_eq!(lib.get("a").unwrap().unwrap().markers, vec![4_000, 12_500]);
+        assert!(lib.get("b").unwrap().unwrap().markers.is_empty());
+        assert_eq!(encode_markers(&[]), None);
+        assert!(decode_markers(Some("[1,".into())).is_empty());
     }
 
     /// A recording has to come back as one, or it would be filed with the clips.

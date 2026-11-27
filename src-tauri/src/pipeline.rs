@@ -816,6 +816,13 @@ impl Shared {
     pub fn qpc_of(&self, pts_us: i64) -> i64 {
         self.base_100ns.load(Ordering::Acquire) + pts_us * 10
     }
+
+    /// What the buffer holds that can be saved, from its oldest to its newest
+    /// moment on the QPC clock — where markers are kept and ranges cut.
+    pub fn span_100ns(&self) -> Option<(i64, i64)> {
+        let span = self.packets.lock().span_us()?;
+        Some((self.qpc_of(span.0), self.qpc_of(span.1)))
+    }
 }
 
 /// Everything needed to write a clip — grabbed in one go so the locks are not
@@ -1426,6 +1433,22 @@ impl Pipeline {
     /// line up.
     pub fn snapshot(&self, seconds: u32) -> Result<ClipSnapshot, String> {
         let packets = self.shared.packets.lock().snapshot(seconds);
+        self.snapshot_of(packets)
+    }
+
+    /// Grab the moments from `from_100ns` to `to_100ns` on the QPC clock — a
+    /// range picked around a marker. Cut like [`Self::snapshot`]: on the
+    /// keyframe at or before the start, the audio at the same QPC.
+    pub fn snapshot_between(&self, from_100ns: i64, to_100ns: i64) -> Result<ClipSnapshot, String> {
+        let packets = {
+            let ring = self.shared.packets.lock();
+            let base = self.shared.base_100ns.load(Ordering::Acquire);
+            ring.snapshot_range((from_100ns - base) / 10, (to_100ns - base) / 10)
+        };
+        self.snapshot_of(packets)
+    }
+
+    fn snapshot_of(&self, packets: Vec<EncodedPacket>) -> Result<ClipSnapshot, String> {
         if packets.is_empty() {
             return Err("The replay buffer is still empty.".into());
         }

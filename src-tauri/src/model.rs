@@ -471,6 +471,12 @@ pub fn default_record_hotkey() -> String {
     "Ctrl+Shift+R".into()
 }
 
+/// F flags the moment. Not M: Ctrl+Shift+M is Discord's mute, and a hotkey
+/// registered here takes it away from Discord's window.
+pub fn default_mark_hotkey() -> String {
+    "Ctrl+Shift+F".into()
+}
+
 /// Alt+Z belongs to NVIDIA on most machines, so the console takes the next
 /// letter over.
 pub fn default_console_hotkey() -> String {
@@ -738,6 +744,9 @@ pub struct AppConfig {
     /// Open the console over the game.
     #[serde(default = "default_console_hotkey")]
     pub console_hotkey: String,
+    /// Set a marker in the buffer, to cut around in the console later.
+    #[serde(default = "default_mark_hotkey")]
+    pub mark_hotkey: String,
     /// A second binding for each action, beside the one above — a mouse
     /// button or another key. Empty is none; a config from before has none.
     /// Both slots take keys and mouse buttons only: controller bindings live
@@ -753,6 +762,8 @@ pub struct AppConfig {
     pub record_hotkey_alt: String,
     #[serde(default)]
     pub console_hotkey_alt: String,
+    #[serde(default)]
+    pub mark_hotkey_alt: String,
     /// The controller bindings: one set for every pad, and optionally one per
     /// pad type standing in for it on those pads.
     #[serde(default)]
@@ -1017,6 +1028,8 @@ pub struct PadBindings {
     pub record: String,
     #[serde(default)]
     pub console: String,
+    #[serde(default)]
+    pub mark: String,
 }
 
 impl PadBindings {
@@ -1028,6 +1041,7 @@ impl PadBindings {
             Action::Screenshot => &self.screenshot,
             Action::Record => &self.record,
             Action::Console => &self.console,
+            Action::Mark => &self.mark,
         }
     }
 
@@ -1039,6 +1053,7 @@ impl PadBindings {
             Action::Screenshot => &mut self.screenshot,
             Action::Record => &mut self.record,
             Action::Console => &mut self.console,
+            Action::Mark => &mut self.mark,
         }
     }
 
@@ -1141,6 +1156,7 @@ impl AppConfig {
             Action::Screenshot => (&self.screenshot_hotkey, &self.screenshot_hotkey_alt),
             Action::Record => (&self.record_hotkey, &self.record_hotkey_alt),
             Action::Console => (&self.console_hotkey, &self.console_hotkey_alt),
+            Action::Mark => (&self.mark_hotkey, &self.mark_hotkey_alt),
         };
         if self.pad_last_used().is_some() && !pad.trim().is_empty() {
             pad
@@ -1284,6 +1300,12 @@ pub struct Clip {
     /// of their own (`tags`), not in a column — see `Library::set_tags`.
     #[serde(default)]
     pub tags: Vec<String>,
+    /// The markers set inside it (`markers`), in ms from the start of the
+    /// file as it was saved — the untouched one, as [`Self::original`] counts:
+    /// after a trim the player shifts them by `original.start_ms`. Its
+    /// chapters say the same.
+    #[serde(default)]
+    pub markers: Vec<u64>,
 }
 
 /// A clip in Recently deleted (`trash.rs`): the clip as it was, its `path`

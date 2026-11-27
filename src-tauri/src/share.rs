@@ -1728,6 +1728,7 @@ fn file_clip(
         screenshot: meta.screenshot,
         recording: meta.recording,
         tags: vec![crate::clips::from_tag(from)],
+        markers: Vec::new(),
     };
     let state = app.state::<AppState>();
     let guard = state.library.lock();

@@ -30,6 +30,7 @@ import { useClipMix } from "@/lib/useClipMix";
 import { isHidden, onHidden } from "@/lib/hidden";
 import { cn } from "@/lib/cn";
 import { asksBeforeTrim, sameCut, snapTrim } from "@/lib/editRules";
+import { clipMarkerSeconds } from "@/lib/markers";
 import { beforeSharing, leaving as closing, sliderOwns, typesText } from "@/lib/viewer";
 import { guardViewer } from "@/lib/viewerGuard";
 import { useShare } from "@/lib/share";
@@ -993,6 +994,8 @@ export function ClipPlayer({
   if (!clip) return null;
 
   const progress = duration > 0 ? (time / duration) * 100 : 0;
+  // Ticks on the timeline, on the file as it stands (after a trim too).
+  const marks = clipMarkerSeconds(clip, duration);
 
   // The camera's controls: in the editing pane, and in fullscreen over the
   // picture, where the pane is gone.
@@ -1325,6 +1328,7 @@ export function ClipPlayer({
                   duration={duration}
                   trim={trim}
                   waveform={waveform}
+                  marks={marks}
                   onSeek={(ratio) => seekTo(ratio * duration)}
                   onTrim={setTrim}
                 />
@@ -1404,6 +1408,7 @@ export function ClipPlayer({
             duration={duration}
             trim={trim}
             waveform={waveform}
+            marks={marks}
             onSeek={(ratio) => seekTo(ratio * duration)}
             onTrim={setTrim}
           />

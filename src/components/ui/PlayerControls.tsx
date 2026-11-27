@@ -110,6 +110,7 @@ export function Scrubber({
   duration,
   trim,
   waveform,
+  marks,
   onSeek,
   onTrim,
 }: {
@@ -124,6 +125,8 @@ export function Scrubber({
   trim?: Trim;
   /** Bild der Tonspur; fehlt, solange ffmpeg noch zeichnet. */
   waveform?: string;
+  /** The clip's markers, in seconds — ticks that seek there. */
+  marks?: number[];
   onSeek: (ratio: number) => void;
   onTrim?: (trim: Trim) => void;
 }) {
@@ -217,6 +220,26 @@ export function Scrubber({
           style={{ width: `${progress}%` }}
         />
       </div>
+
+      {duration > 0 &&
+        marks?.map((at, index) => (
+          <button
+            key={`${index}-${at}`}
+            aria-label={`Marker ${index + 1}`}
+            title={`Marker ${index + 1} · ${clock(at)}`}
+            onClick={(event) => {
+              event.stopPropagation();
+              onSeek(Math.min(1, Math.max(0, at / duration)));
+            }}
+            className="group/mark absolute inset-y-1 w-3 -translate-x-1/2 cursor-pointer"
+            style={{ left: `${percent(at)}%` }}
+          >
+            <span
+              className="absolute top-1/2 left-1/2 h-3.5 w-[3px] -translate-x-1/2 -translate-y-1/2
+                rounded-pill bg-white/85 transition-[height] group-hover/mark:h-5"
+            />
+          </button>
+        ))}
 
       {trim && onTrim && (
         <>

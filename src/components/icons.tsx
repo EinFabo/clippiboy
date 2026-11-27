@@ -320,3 +320,10 @@ export const IconRetry = ({ className = base }: P) => (
     <path d="M4 4v4.5h4.5" />
   </svg>
 );
+
+export const IconFlag = ({ className = base }: P) => (
+  <svg viewBox="0 0 24 24" fill="none" className={className} strokeWidth="1.8" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M5 21V4" />
+    <path d="M5 4.5c4-2 7 2 14 0v9c-7 2-10-2-14 0" />
+  </svg>
+);

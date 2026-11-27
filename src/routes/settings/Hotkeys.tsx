@@ -169,6 +169,7 @@ const ROWS: Array<{
     first: "consoleHotkey",
     second: "consoleHotkeyAlt",
   },
+  { label: "Mark moment", action: "mark", first: "markHotkey", second: "markHotkeyAlt" },
 ];
 
 /** Said once each, the first time such a binding is saved (the core sets the

@@ -311,6 +311,18 @@ pub struct AppState {
     pub audio_gone: Mutex<Vec<String>>,
     /// Whether the clip drive is below its low line (`room`).
     pub low_space: Mutex<crate::room::LowSpace>,
+    /// The markers set with "Mark moment", oldest first (`markers`). In
+    /// memory only, pruned to what the buffer and a running recording reach.
+    markers: Mutex<Vec<crate::markers::Marker>>,
+}
+
+/// What a save cuts out of the buffer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Cut {
+    /// The last seconds; `None` for the configured clip length.
+    Last(Option<u32>),
+    /// A range picked around a marker, on the QPC clock.
+    Range { from_100ns: i64, to_100ns: i64 },
 }
 
 /// Keeps a flag raised for as long as it lives and lowers it when dropped —
@@ -1066,6 +1078,7 @@ impl AppState {
             trouble: Mutex::new(Vec::new()),
             audio_gone: Mutex::new(Vec::new()),
             low_space: Mutex::new(crate::room::LowSpace::default()),
+            markers: Mutex::new(Vec::new()),
             camera: crate::camtrack::CamTrack::new(),
             recording_cam: Mutex::new(None),
             vcam: crate::vcam::Vcam::new(),
@@ -1987,13 +2000,27 @@ impl AppState {
     /// The clip, and when the facecam is on for clips, the game's window the
     /// cam is cut by afterwards with the game's keyframe interval in frames.
     pub fn save_clip(&self, seconds: Option<u32>) -> Result<(Clip, Option<CamSave>), String> {
+        self.save_cut(Cut::Last(seconds))
+    }
+
+    /// [`Self::save_clip`] for any [`Cut`]: the last seconds, or a range
+    /// picked around a marker — the same clip either way.
+    pub fn save_cut(&self, cut: Cut) -> Result<(Clip, Option<CamSave>), String> {
         let config = self.config_snapshot();
         // A length asked for from outside (a Stream Deck key set to 2:30) can
         // outlast a buffer shortened since; the buffer is all there is.
-        let seconds = seconds
-            .map(|asked| asked.min(config.buffer.seconds))
-            .unwrap_or_else(|| config::effective_clip_seconds(&config.buffer))
-            .max(1);
+        let seconds = match cut {
+            Cut::Last(seconds) => seconds
+                .map(|asked| asked.min(config.buffer.seconds))
+                .unwrap_or_else(|| config::effective_clip_seconds(&config.buffer))
+                .max(1),
+            // How far back the game is looked for: to the range's start.
+            Cut::Range { from_100ns, .. } => {
+                ((crate::audio::capture::now_100ns() - from_100ns).max(0)
+                    / crate::markers::SECOND_100NS) as u32
+                    + 1
+            }
+        };
         // The buffer keeps what it has; the same press works once ffmpeg is in.
         if !crate::tools::is_ready() && !crate::muxer::available() {
             return Err(crate::tools::not_ready_reason());
@@ -2021,8 +2048,24 @@ impl AppState {
                 .as_ref()
                 .filter(|_| self.buffer_wanted())
                 .ok_or_else(|| "The replay buffer is not running.".to_string())?;
-            pipeline.snapshot(seconds)?
+            match cut {
+                Cut::Last(_) => pipeline.snapshot(seconds)?,
+                Cut::Range {
+                    from_100ns,
+                    to_100ns,
+                } => {
+                    let span = pipeline
+                        .shared
+                        .span_100ns()
+                        .ok_or_else(|| "The replay buffer is still empty.".to_string())?;
+                    let (from, to) = crate::markers::clamp_range(from_100ns, to_100ns, span)
+                        .ok_or_else(|| "The replay buffer is still empty.".to_string())?;
+                    pipeline.snapshot_between(from, to)?
+                }
+            }
         };
+        // The markers inside what was cut, from its first frame on.
+        let markers = self.markers_between(snapshot.start_100ns, snapshot.end_100ns());
 
         // Not the snapshot but the game detected while buffering — when saving
         // via the button, ClippiBoy is in the foreground.
@@ -2055,6 +2098,7 @@ impl AppState {
             snapshot,
             clip_id: id.clone(),
             output,
+            markers_ms: markers.clone(),
         })?;
 
         Ok((
@@ -2081,6 +2125,7 @@ impl AppState {
                 screenshot: false,
                 recording: false,
                 tags: Vec::new(),
+                markers,
             },
             cam,
         ))
@@ -2190,11 +2235,75 @@ impl AppState {
             screenshot: true,
             recording: false,
             tags: Vec::new(),
+            markers: Vec::new(),
         })
     }
 }
 
 impl AppState {
+    /// From when on markers are wanted: the buffer's oldest moment, or the
+    /// running recording's start where that lies further back.
+    fn markers_keep_from(&self) -> Option<i64> {
+        let shared = self.shared.lock().clone().filter(|_| self.buffer_wanted());
+        let buffer = shared
+            .and_then(|shared| shared.span_100ns())
+            .map(|span| span.0);
+        let recording = self.recorder.lock().as_ref().map(|r| r.start_100ns);
+        crate::markers::keep_from(buffer, recording)
+    }
+
+    /// The markers as they still stand, pruned first.
+    fn markers_now(&self) -> Vec<crate::markers::Marker> {
+        let keep_from = self.markers_keep_from();
+        let mut markers = self.markers.lock();
+        crate::markers::prune(&mut markers, keep_from);
+        markers.clone()
+    }
+
+    /// The markers between two moments, in ms from the first.
+    fn markers_between(&self, from_100ns: i64, to_100ns: i64) -> Vec<u64> {
+        crate::markers::offsets_in(&self.markers_now(), from_100ns, to_100ns)
+    }
+
+    /// "Mark moment": keep a marker at this instant, next to the ring. Its
+    /// number among the markers standing, for the banner.
+    pub fn mark_moment(&self) -> Result<usize, String> {
+        if !self.is_buffering() && !self.is_recording() {
+            return Err("The replay buffer is not running.".into());
+        }
+        let marker = crate::markers::Marker {
+            at_100ns: crate::audio::capture::now_100ns(),
+            wall_ms: now_ms(),
+        };
+        let keep_from = self.markers_keep_from();
+        let mut markers = self.markers.lock();
+        markers.push(marker);
+        crate::markers::prune(&mut markers, keep_from);
+        Ok(markers.len())
+    }
+
+    /// The buffer's span with the markers inside it, for the console. `None`
+    /// while there is no buffer to cut from.
+    pub fn marker_timeline(&self) -> Option<crate::markers::Timeline> {
+        let shared = self
+            .shared
+            .lock()
+            .clone()
+            .filter(|_| self.buffer_wanted())?;
+        let (oldest, newest) = shared.span_100ns()?;
+        let markers = self
+            .markers_now()
+            .into_iter()
+            .filter(|marker| marker.at_100ns >= oldest)
+            .collect();
+        Some(crate::markers::Timeline {
+            oldest_100ns: oldest,
+            newest_100ns: newest,
+            now_100ns: crate::audio::capture::now_100ns(),
+            markers,
+        })
+    }
+
     /// Start a recording by hand. Brings the pipeline up if the buffer is not
     /// running; it goes down again with the recording.
     ///
@@ -2362,7 +2471,10 @@ impl AppState {
         let game = self.game_for(length);
         // Whatever `finish` could persist: capture and the REC state end here
         // either way, the folder stays for `recover_recordings`.
-        let meta = recorder.finish(separate, game);
+        // Those set during it go into the recording (`finish` keeps the ones
+        // from its start on).
+        let markers = self.markers.lock().clone();
+        let meta = recorder.finish(separate, game, &markers);
         if !self.buffer_wanted() {
             self.halt_pipeline();
         }
@@ -2517,6 +2629,7 @@ impl AppState {
                 .iter()
                 .map(|name| crate::clips::friend_tag(name))
                 .collect(),
+            markers: meta.markers_ms.clone(),
         })
     }
 
@@ -2876,7 +2989,7 @@ mod tests {
                 ..recorder::Meta::default()
             };
             let recorder = Recorder::start(&clip_dir, meta, &[], Vec::new(), 0, true).unwrap();
-            recorder.finish(Vec::new(), None);
+            recorder.finish(Vec::new(), None, &[]);
             recorder.dir.clone()
         };
         let (held, free) = (folder("held"), folder("free"));

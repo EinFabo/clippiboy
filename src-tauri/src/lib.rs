@@ -32,6 +32,7 @@ pub mod health;
 pub mod inputpoll;
 pub mod links;
 pub mod logging;
+pub mod markers;
 pub mod mft;
 pub mod model;
 pub mod muxer;
@@ -184,6 +185,12 @@ pub fn save_clip_and_notify(
     app: &tauri::AppHandle,
     seconds: Option<u32>,
 ) -> Result<model::Clip, String> {
+    save_cut_and_notify(app, state::Cut::Last(seconds))
+}
+
+/// [`save_clip_and_notify`] for any cut — the console's range around a
+/// marker comes through here, with the same banner, sound and filing.
+pub fn save_cut_and_notify(app: &tauri::AppHandle, cut: state::Cut) -> Result<model::Clip, String> {
     let state = app.state::<AppState>();
 
     // Debounce before anything happens: if a save is already running, the key
@@ -204,14 +211,20 @@ pub fn save_clip_and_notify(
     overlay::show(app, BannerKind::Clip, "Saving clip…", None);
 
     let asked_at = std::time::Instant::now();
-    let mut outcome = state.save_clip(seconds);
+    let mut outcome = state.save_cut(cut);
     if let Err(err) = &outcome {
-        if room::out_of_space(err) && make_room_for_save(app, &state, seconds) {
-            // The moment asked for began before the clearing: the clip reaches
-            // back to it, and takes the seconds since on top.
-            let late = asked_at.elapsed().as_secs() as u32 + 1;
+        if room::out_of_space(err) && make_room_for_save(app, &state, cut_length(&state, cut)) {
             log::info!("saving once more after clearing Recently deleted");
-            outcome = state.save_clip(Some(save_length(&state, seconds) + late));
+            outcome = state.save_cut(match cut {
+                // The moment asked for began before the clearing: the clip
+                // reaches back to it, and takes the seconds since on top.
+                state::Cut::Last(seconds) => {
+                    let late = asked_at.elapsed().as_secs() as u32 + 1;
+                    state::Cut::Last(Some(save_length(&state, seconds) + late))
+                }
+                // A range stays where it was picked.
+                range => range,
+            });
         }
     }
     match outcome {
@@ -262,12 +275,23 @@ fn save_length(state: &AppState, seconds: Option<u32>) -> u32 {
         .max(1)
 }
 
+/// The seconds a cut writes.
+fn cut_length(state: &AppState, cut: state::Cut) -> u32 {
+    match cut {
+        state::Cut::Last(seconds) => save_length(state, seconds),
+        state::Cut::Range {
+            from_100ns,
+            to_100ns,
+        } => ((to_100ns - from_100ns).max(0) / markers::SECOND_100NS) as u32 + 1,
+    }
+}
+
 /// A save ran out of room: clear the oldest of Recently deleted until it has
 /// its room (`room::to_clear`) — never a favourite, never anything that is not
 /// in Recently deleted. Whether anything went; the caller saves once more then.
-fn make_room_for_save(app: &tauri::AppHandle, state: &AppState, seconds: Option<u32>) -> bool {
+fn make_room_for_save(app: &tauri::AppHandle, state: &AppState, seconds: u32) -> bool {
     let config = state.config_snapshot();
-    let clip = room::clip_bytes(config.recording.bitrate_kbps, save_length(state, seconds));
+    let clip = room::clip_bytes(config.recording.bitrate_kbps, seconds);
     // Read now, not the ten-second reading: this thread may wait on the drive.
     let free = disk::free_bytes(std::path::Path::new(&config.clip_dir)).unwrap_or(0);
     let cleared = commands::clear_for_room(app, &config.clip_dir, room::to_free(free, clip));
@@ -353,6 +377,30 @@ pub fn quit(app: &tauri::AppHandle) {
         state.stop_pipeline();
         app.exit(0);
     });
+}
+
+/// "Mark moment": keep a marker in the buffer, and say so quietly — a small
+/// banner, no sound: the game goes on, the cut comes later in the console.
+pub fn mark_moment_and_notify(app: &tauri::AppHandle) {
+    let state = app.state::<AppState>();
+    match state.mark_moment() {
+        Ok(number) => {
+            log::info!("marker {number} set");
+            let config = state.config_snapshot();
+            let console = config.console_hotkey_spoken();
+            let detail = if config.console_enabled && !console.is_empty() {
+                format!("Marker {number} · {console} to cut")
+            } else {
+                format!("Marker {number}")
+            };
+            overlay::show(app, BannerKind::Info, "Moment marked", Some(detail));
+            let _ = app.emit("markers-changed", ());
+        }
+        Err(err) => {
+            notify(app, "error", err.clone());
+            overlay::show(app, BannerKind::Error, "No marker set", Some(err));
+        }
+    }
 }
 
 /// Take a screenshot and report the result.
@@ -1766,6 +1814,11 @@ pub fn run_hotkey(app: &tauri::AppHandle, action: inputpoll::Action, opener: con
             // Stopping writes the whole recording out — not on the hotkey thread.
             std::thread::spawn(move || toggle_recording_and_notify(&app));
         }
+        Action::Mark => {
+            // Quick, but the banner waits on the main thread.
+            let app = app.clone();
+            std::thread::spawn(move || mark_moment_and_notify(&app));
+        }
         Action::ToggleBuffer => {
             // On a thread of its own, like every other hotkey. Run on the main
             // thread, starting or stopping the capture froze every window
@@ -1778,7 +1831,7 @@ pub fn run_hotkey(app: &tauri::AppHandle, action: inputpoll::Action, opener: con
 }
 
 /// Register the global hotkeys (save, screenshot, recording, buffer on/off,
-/// console).
+/// console, marker).
 ///
 /// Called at startup and after every change. Hence unregistering everything
 /// first: otherwise the old assignment would stay active as well. An empty
@@ -1825,6 +1878,8 @@ pub fn register_hotkeys(app: &tauri::AppHandle) -> Result<(), String> {
             Action::ToggleBuffer,
             config.toggle_buffer_hotkey_alt.as_str(),
         ),
+        (Action::Mark, config.mark_hotkey.as_str()),
+        (Action::Mark, config.mark_hotkey_alt.as_str()),
     ];
 
     let mut failed: Vec<String> = Vec::new();
@@ -2855,6 +2910,8 @@ pub fn run() {
             commands::start_buffer,
             commands::stop_buffer,
             commands::save_clip,
+            commands::marker_timeline,
+            commands::save_marked_range,
             commands::toggle_recording,
             commands::close_console,
             commands::show_clip_in_app,

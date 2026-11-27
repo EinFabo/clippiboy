@@ -2543,6 +2543,7 @@ pub(crate) mod tests {
             screenshot: false,
             recording: false,
             tags: Vec::new(),
+            markers: Vec::new(),
         }
     }
 

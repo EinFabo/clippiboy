@@ -57,11 +57,13 @@ pub fn default_config() -> AppConfig {
         screenshot_hotkey: crate::model::default_screenshot_hotkey(),
         record_hotkey: crate::model::default_record_hotkey(),
         console_hotkey: crate::model::default_console_hotkey(),
+        mark_hotkey: crate::model::default_mark_hotkey(),
         save_clip_hotkey_alt: String::new(),
         toggle_buffer_hotkey_alt: String::new(),
         screenshot_hotkey_alt: String::new(),
         record_hotkey_alt: String::new(),
         console_hotkey_alt: String::new(),
+        mark_hotkey_alt: String::new(),
         pad_profiles: Default::default(),
         pad_families_seen: Vec::new(),
         pad_last_used: None,
@@ -234,6 +236,7 @@ pub fn migrate_pad_bindings(config: &mut AppConfig) -> bool {
             ),
             Action::Record => (&mut config.record_hotkey, &mut config.record_hotkey_alt),
             Action::Console => (&mut config.console_hotkey, &mut config.console_hotkey_alt),
+            Action::Mark => (&mut config.mark_hotkey, &mut config.mark_hotkey_alt),
         };
         for slot in [&mut *first, &mut *second] {
             if !is_pad(slot) {
@@ -895,6 +898,32 @@ mod tests {
         let back: AudioSource =
             serde_json::from_value(serde_json::to_value(&voice).unwrap()).unwrap();
         assert_eq!(back.role, crate::model::SourceRole::Voice);
+    }
+
+    /// Markers came in 1.1: a config from before gets the key, which sits on
+    /// no other action's default.
+    #[test]
+    fn the_marker_key_comes_to_an_old_config_and_clashes_with_no_default() {
+        let mut written = serde_json::to_value(default_config()).unwrap();
+        let object = written.as_object_mut().unwrap();
+        object.remove("markHotkey").expect("named so in JSON");
+        object.remove("markHotkeyAlt").expect("named so in JSON");
+        object["padProfiles"]["all"]
+            .as_object_mut()
+            .unwrap()
+            .remove("mark");
+        let config: AppConfig = serde_json::from_value(written).expect("a 1.0.2 config loads");
+        assert_eq!(config.mark_hotkey, "Ctrl+Shift+F");
+        assert_eq!(config.mark_hotkey_alt, "");
+        assert_eq!(config.pad_profiles.all.mark, "");
+        let others = [
+            &config.save_clip_hotkey,
+            &config.toggle_buffer_hotkey,
+            &config.screenshot_hotkey,
+            &config.record_hotkey,
+            &config.console_hotkey,
+        ];
+        assert!(others.iter().all(|other| **other != config.mark_hotkey));
     }
 
     fn pad_config(slots: &[(&str, &str)]) -> AppConfig {

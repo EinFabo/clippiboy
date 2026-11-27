@@ -681,6 +681,12 @@
           "markdownDescription": "Enables the list_trash command without any pre-configured scope."
         },
         {
+          "description": "Enables the marker_timeline command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-marker-timeline",
+          "markdownDescription": "Enables the marker_timeline command without any pre-configured scope."
+        },
+        {
           "description": "Enables the open_camera_privacy command without any pre-configured scope.",
           "type": "string",
           "const": "allow-open-camera-privacy",
@@ -781,6 +787,12 @@
           "type": "string",
           "const": "allow-save-clip",
           "markdownDescription": "Enables the save_clip command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the save_marked_range command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-save-marked-range",
+          "markdownDescription": "Enables the save_marked_range command without any pre-configured scope."
         },
         {
           "description": "Enables the screenshot_edit command without any pre-configured scope.",
@@ -1335,6 +1347,12 @@
           "markdownDescription": "Denies the list_trash command without any pre-configured scope."
         },
         {
+          "description": "Denies the marker_timeline command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-marker-timeline",
+          "markdownDescription": "Denies the marker_timeline command without any pre-configured scope."
+        },
+        {
           "description": "Denies the open_camera_privacy command without any pre-configured scope.",
           "type": "string",
           "const": "deny-open-camera-privacy",
@@ -1435,6 +1453,12 @@
           "type": "string",
           "const": "deny-save-clip",
           "markdownDescription": "Denies the save_clip command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the save_marked_range command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-save-marked-range",
+          "markdownDescription": "Denies the save_marked_range command without any pre-configured scope."
         },
         {
           "description": "Denies the screenshot_edit command without any pre-configured scope.",

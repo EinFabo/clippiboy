@@ -135,6 +135,12 @@ pub struct Meta {
     /// as zeros: nothing of them is in the track files.
     #[serde(default)]
     pub audio_gaps: Vec<AudioGap>,
+    /// The markers set during the recording, in ms on the finished file
+    /// (`markers::recording_offsets`) — its chapters. Settled at the stop;
+    /// a recording finished after a crash has none, as markers live in
+    /// memory only.
+    #[serde(default)]
+    pub markers_ms: Vec<u64>,
 }
 
 /// A hole in the picture, in microseconds from the recording's first frame.
@@ -717,7 +723,12 @@ impl Recorder {
     /// `separate` and `game` are taken now rather than at the start: the track
     /// assignment may have been changed, and a game detected half way should
     /// still claim the recording.
-    pub fn finish(&self, separate: Vec<String>, game: Option<String>) -> Meta {
+    pub fn finish(
+        &self,
+        separate: Vec<String>,
+        game: Option<String>,
+        markers: &[crate::markers::Marker],
+    ) -> Meta {
         // Dropping the sender ends the writer's loop once the queue is empty.
         self.jobs.lock().take();
         if let Some(writer) = self.writer.lock().take() {
@@ -761,6 +772,12 @@ impl Recorder {
             .flatten()
             .map(|span| span.saturating_sub(closed));
         meta.largest_step_us = Some(self.largest_step_us.load(Ordering::Relaxed));
+        meta.markers_ms = crate::markers::recording_offsets(
+            markers,
+            self.start_100ns,
+            &meta.video_gaps,
+            meta.span_us,
+        );
         // A description that cannot be written (drive gone, file held) must not
         // keep the recording open: the caller still gets it, and the folder
         // stays for the next start.
@@ -1242,6 +1259,7 @@ pub fn finalize(
         &meta.id,
         output,
         Some(length_ms),
+        &meta.markers_ms,
         &|share| on_progress(0.1 + share * 0.9),
     );
     let result = match result {
@@ -1358,7 +1376,7 @@ mod tests {
         let backlog = vec![frame(0, true), frame(16_666, false), frame(516_666, false)];
         let recorder = Recorder::start(&dir, meta, &[], backlog, 0, true).unwrap();
         assert_eq!(
-            recorder.finish(Vec::new(), None).largest_step_us,
+            recorder.finish(Vec::new(), None, &[]).largest_step_us,
             Some(500_000)
         );
         let _ = std::fs::remove_dir_all(&dir);
@@ -1388,7 +1406,7 @@ mod tests {
         recorder.end_window(6);
         assert_eq!(recorder.tracks_in_mix(&[]), 2);
         assert_eq!(recorder.tracks_in_mix(&["mic".to_string()]), 1);
-        let _ = recorder.finish(Vec::new(), None);
+        let _ = recorder.finish(Vec::new(), None, &[]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1551,7 +1569,7 @@ mod tests {
         };
         let backlog = vec![frame(0, true), frame(16_666, false), frame(516_666, false)];
         let recorder = Recorder::start(&dir, meta, &[], backlog, 0, true).unwrap();
-        let _ = recorder.finish(Vec::new(), None);
+        let _ = recorder.finish(Vec::new(), None, &[]);
         let written = std::fs::read(dir.join(WORK_DIR).join("t").join(VIDEO_TS)).unwrap();
         assert_eq!(ts::read_pts(&written), vec![63_000, 64_500, 109_500]);
         let _ = std::fs::remove_dir_all(&dir);
@@ -1574,7 +1592,7 @@ mod tests {
         assert_eq!(read_meta(&work).unwrap().fps, 60);
         assert!(!work.join(VIDEO_TS).exists() && !work.join(VIDEO_FILE).exists());
         let recorder = Recorder::attach(prepared, &[0, 0, 0, 1], vec![frame(0, true)], 0, true);
-        recorder.finish(Vec::new(), None);
+        recorder.finish(Vec::new(), None, &[]);
         assert!(work.join(VIDEO_TS).is_file());
         assert!(!work.join(VIDEO_FILE).exists());
         assert_eq!(
@@ -1607,7 +1625,7 @@ mod tests {
         recorder.video(&frame(33_333, false));
         assert_eq!(recorder.frames(), 2);
         assert_eq!(recorder.end_video(), Some(16_666));
-        recorder.finish(Vec::new(), None);
+        recorder.finish(Vec::new(), None, &[]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1657,7 +1675,7 @@ mod tests {
             .map(|pts| frame(pts, pts % 600_000_000 == 0))
             .to_vec();
         let recorder = Recorder::start(&dir, meta, &[], backlog, 0, true).unwrap();
-        let _ = recorder.finish(Vec::new(), None);
+        let _ = recorder.finish(Vec::new(), None, &[]);
         let written = std::fs::read(dir.join(WORK_DIR).join("g").join(VIDEO_TS)).unwrap();
         assert_eq!(ts::read_pts(&written), vec![63_000, 64_500, 66_000, 67_500]);
         let _ = std::fs::remove_dir_all(&dir);
@@ -1675,7 +1693,7 @@ mod tests {
         };
         let header = [0u8, 0, 0, 1, 0x67, 0x42];
         let recorder = Recorder::start(&dir, meta, &header, vec![frame(0, true)], 0, true).unwrap();
-        let _ = recorder.finish(Vec::new(), None);
+        let _ = recorder.finish(Vec::new(), None, &[]);
         let written = std::fs::read(dir.join(WORK_DIR).join("h").join(VIDEO_TS)).unwrap();
         assert_eq!(ts::read_pts(&written), vec![63_000]);
         let together = [&header[..], &[0u8, 1]].concat();
@@ -1700,7 +1718,7 @@ mod tests {
         let backlog = vec![frame(0, true), frame(50_000, false), frame(16_666, false)];
         let header = [0u8, 0, 0, 1, 0x67];
         let recorder = Recorder::start(&dir, meta, &header, backlog, 0, false).unwrap();
-        let _ = recorder.finish(Vec::new(), None);
+        let _ = recorder.finish(Vec::new(), None, &[]);
         let folder = dir.join(WORK_DIR).join("r");
         assert!(!folder.join(VIDEO_TS).exists());
         let raw = std::fs::read(folder.join(VIDEO_FILE)).unwrap();
@@ -1789,7 +1807,7 @@ mod tests {
             recorder.audio(&ring, &[3i16; 960]);
         }
         recorder.end_window(480);
-        let _ = recorder.finish(Vec::new(), None);
+        let _ = recorder.finish(Vec::new(), None, &[]);
         assert_eq!(recorder.queued.load(Ordering::Relaxed), 0);
         assert!(recorder.failure().is_none());
         // After the stop nothing is counted for a job that goes nowhere.
@@ -1809,7 +1827,7 @@ mod tests {
         let recorder = Recorder::start(&dir, meta, &[], Vec::new(), 0, true).unwrap();
         // A folder where the temp file goes: the write fails like a full or vanished drive.
         std::fs::create_dir_all(recorder.dir.join("meta.json.tmp")).unwrap();
-        let meta = recorder.finish(Vec::new(), Some("Valorant".into()));
+        let meta = recorder.finish(Vec::new(), Some("Valorant".into()), &[]);
         assert_eq!(meta.frames, Some(0));
         assert_eq!(meta.game.as_deref(), Some("Valorant"));
         assert!(
@@ -1880,7 +1898,7 @@ mod tests {
         assert!(recorder.begin_window(std::slice::from_ref(&ring), 0));
         recorder.audio(&ring, &[0; 960]);
         ring.set_label("New".into());
-        let meta = recorder.finish(vec!["mic".into()], None);
+        let meta = recorder.finish(vec!["mic".into()], None, &[]);
         assert_eq!(meta.tracks[0].label, "New");
         assert_eq!(
             read_meta(&recorder.dir).unwrap().tracks[0].label,
@@ -1916,7 +1934,7 @@ mod tests {
         recorder.audio(&mic, &[9i16; 12]);
         recorder.end_window(6);
 
-        let meta = recorder.finish(vec!["mic".into()], None);
+        let meta = recorder.finish(vec!["mic".into()], None, &[]);
         let rec = dir.join(WORK_DIR).join("t");
         let game_track = samples(&rec.join(&meta.tracks[0].file));
         let mic_track = samples(&rec.join(&meta.tracks[1].file));
@@ -1946,7 +1964,7 @@ mod tests {
         };
         let recorder = Recorder::start(&dir, meta, &[], Vec::new(), 2500, true).unwrap();
         assert!(!recorder.begin_window(&[ring_with("game")], 1250));
-        let _ = recorder.finish(Vec::new(), None);
+        let _ = recorder.finish(Vec::new(), None, &[]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1971,7 +1989,7 @@ mod tests {
             let recorder = Recorder::start(&dir, meta, &[], Vec::new(), 0, true).unwrap();
             let on_disk = read_meta(&recorder.dir).unwrap();
             assert_eq!(on_disk.friends, vec!["Luca".to_string()]);
-            let meta = recorder.finish(Vec::new(), stop_game.map(String::from));
+            let meta = recorder.finish(Vec::new(), stop_game.map(String::from), &[]);
             assert_eq!(!meta.friends.is_empty(), kept, "stop in {stop_game:?}");
             assert_eq!(read_meta(&recorder.dir).unwrap().friends, meta.friends);
             let _ = std::fs::remove_dir_all(&dir);
@@ -1997,7 +2015,7 @@ mod tests {
         let after = (0..60).map(|k| frame(600_000_000 + k * 16_666, k == 0));
         let recorder =
             Recorder::start(&dir, meta, &[], before.chain(after).collect(), 0, true).unwrap();
-        let meta = recorder.finish(Vec::new(), None);
+        let meta = recorder.finish(Vec::new(), None, &[]);
         assert_eq!(
             meta.video_gaps,
             vec![VideoGap {
@@ -2031,7 +2049,7 @@ mod tests {
             frame(1_516_666, false),
         ];
         let recorder = Recorder::start(&dir, meta, &[], backlog, 0, true).unwrap();
-        let meta = recorder.finish(Vec::new(), None);
+        let meta = recorder.finish(Vec::new(), None, &[]);
         assert!(meta.video_gaps.is_empty());
         assert_eq!(meta.span_us, Some(1_533_332));
         let _ = std::fs::remove_dir_all(&dir);
@@ -2057,7 +2075,7 @@ mod tests {
         assert!(recorder.begin_window(std::slice::from_ref(&game), 6_000_001_250));
         recorder.audio(&game, &[8i16; 12]);
         recorder.end_window(6);
-        let meta = recorder.finish(Vec::new(), None);
+        let meta = recorder.finish(Vec::new(), None, &[]);
         let track = samples(&dir.join(WORK_DIR).join("n").join(&meta.tracks[0].file));
         assert_eq!(track.len(), 36, "zeros were written for the sleep");
         assert_eq!(
@@ -2093,7 +2111,7 @@ mod tests {
         recorder.audio(&game, &[8i16; 12]);
         recorder.audio(&mic, &[9i16; 12]);
         recorder.end_window(6);
-        let meta = recorder.finish(Vec::new(), None);
+        let meta = recorder.finish(Vec::new(), None, &[]);
         let rec = dir.join(WORK_DIR).join("j");
         let mic_track = samples(&rec.join(&meta.tracks[1].file));
         assert_eq!(mic_track.len(), 36, "the sleep was padded in");

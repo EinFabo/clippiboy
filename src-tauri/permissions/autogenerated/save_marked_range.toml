@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-save-marked-range"
+description = "Enables the save_marked_range command without any pre-configured scope."
+commands.allow = ["save_marked_range"]
+
+[[permission]]
+identifier = "deny-save-marked-range"
+description = "Denies the save_marked_range command without any pre-configured scope."
+commands.deny = ["save_marked_range"]

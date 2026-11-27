@@ -42,15 +42,18 @@ pub enum Action {
     Record,
     ToggleBuffer,
     Console,
+    /// Keep a marker in the buffer (`markers`).
+    Mark,
 }
 
 impl Action {
-    pub const ALL: [Action; 5] = [
+    pub const ALL: [Action; 6] = [
         Action::SaveClip,
         Action::ToggleBuffer,
         Action::Screenshot,
         Action::Record,
         Action::Console,
+        Action::Mark,
     ];
 }
 
