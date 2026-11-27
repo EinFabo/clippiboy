@@ -38,7 +38,7 @@ import type { AudioProcess, AudioSource, SourceKind } from "@/lib/types";
 import { announce } from "@/lib/announce";
 import { appRows, deviceAdded } from "@/lib/appPicker";
 import { api, inTauri } from "@/lib/ipc";
-import { startsAsVoice, withRole } from "@/lib/sourceRole";
+import { effectiveRole, ownTrackLocked, ownTrackLockedReason, startsAsVoice, withRole } from "@/lib/sourceRole";
 
 /**
  * Does the source get a track of its own by default?
@@ -336,13 +336,17 @@ export function AudioMixer() {
         {
           kind: "item",
           label: "Voice chat",
-          checked: source.role === "voice",
+          checked: effectiveRole(source) === "voice",
+          // The Discord app is voice chat for the core, whatever the menu says.
+          ...(source.role === "none" && effectiveRole(source) === "voice"
+            ? { disabled: true, title: "Discord is always voice chat" }
+            : {}),
           onSelect: () => void upsertSource(withRole(source, "voice")),
         },
         {
           kind: "item",
           label: "Music",
-          checked: source.role === "music",
+          checked: effectiveRole(source) === "music",
           onSelect: () => void upsertSource(withRole(source, "music")),
         },
         { kind: "separator" },
@@ -550,7 +554,12 @@ export function AudioMixer() {
                   <button
                     aria-label={`Own track for ${source.label}`}
                     aria-pressed={source.separateTrack}
-                    title="Main mix, or an audio track of its own in the clip"
+                    title={
+                      ownTrackLocked(source)
+                        ? ownTrackLockedReason(source)
+                        : "Main mix, or an audio track of its own in the clip"
+                    }
+                    disabled={ownTrackLocked(source)}
                     onClick={() =>
                       void upsertSource({
                         ...source,
@@ -558,7 +567,7 @@ export function AudioMixer() {
                       })
                     }
                     className={cn(
-                      "inline-flex h-[26px] w-[84px] shrink-0 items-center justify-center rounded-pill border text-xs whitespace-nowrap transition-colors duration-150",
+                      "inline-flex h-[26px] w-[84px] shrink-0 items-center justify-center rounded-pill border text-xs whitespace-nowrap transition-colors duration-150 disabled:cursor-not-allowed",
                       source.separateTrack
                         ? "border-accent/60 bg-accent/15 text-accent-bright"
                         : "border-line-strong text-ink-faint hover:text-ink",

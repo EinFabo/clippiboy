@@ -24,6 +24,7 @@ import { discordMb } from "@/lib/discord";
 import { toast } from "@/lib/toastBus";
 import { planExport } from "@/lib/exportPlan";
 import { isDiscordBusy, setDiscordBusy } from "@/lib/discordCopies";
+import { leaveOutEntries } from "@/lib/leaveOutEntry";
 import { timeLeft, useLinks } from "@/lib/links";
 import { linkReason, shareAsLinkLabel } from "@/lib/linkReason";
 import { postLabel, useWebhook, webhookApi } from "@/lib/webhook";
@@ -225,22 +226,12 @@ export function shareEntries(
     before?: BeforeShare;
   },
 ): MenuEntry[] {
-  const entries: MenuEntry[] = [];
-  // What goes public (links, Copy for Discord, the channel post) is shown in
-  // plain sight, where it goes out from. A still has no sound to leave out.
-  if (!clip.screenshot) {
-    const { config, patchConfig } = useEngine.getState();
-    const leaveOut = config.publicMuteVoice ?? true;
-    entries.push(
-      {
-        kind: "item",
-        label: "Leave out voice chat",
-        checked: leaveOut,
-        onSelect: () => void patchConfig({ publicMuteVoice: !leaveOut }),
-      },
-      { kind: "separator" },
-    );
-  }
+  const { config, patchConfig } = useEngine.getState();
+  const entries: MenuEntry[] = leaveOutEntries(
+    !!clip.screenshot,
+    config.publicMuteVoice ?? true,
+    (change) => void patchConfig(change),
+  );
   entries.push(...copyEntries(clip, before));
   entries.push({
     kind: "item",
