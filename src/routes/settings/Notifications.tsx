@@ -191,6 +191,12 @@ export function NotificationsTab() {
               </div>
             </Row>
           </SettingsGroup>
+          <Row label="Warn over the game when recording breaks">
+            <Toggle
+              checked={overlay.warnOnTrouble}
+              onChange={(warnOnTrouble) => patchOverlay({ warnOnTrouble })}
+            />
+          </Row>
           <Row label="Friend banners while I'm playing">
             <Segmented
               value={friends.notifyWhilePlaying ? "all" : "clips"}

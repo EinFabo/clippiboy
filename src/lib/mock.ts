@@ -10,7 +10,9 @@ import type {
   Clip,
   ClipTrack,
   EncoderInfo,
+  LowSpace,
   Trashed,
+  Trouble,
 } from "./types";
 
 export const mockDevices: AudioDevice[] = [
@@ -166,6 +168,7 @@ export const mockConfig: AppConfig = {
     monitor: null,
     monitorStableId: null,
     followActiveScreen: false,
+    warnOnTrouble: true,
   },
   trayHintShown: false,
   padButtonHintShown: false,
@@ -449,3 +452,51 @@ export const mockTracks: ClipTrack[] = [
   { index: 1, label: "Discord", channels: 2, previewPath: "mock/1.m4a" },
   { index: 2, label: "Mikrofon", channels: 2, previewPath: "mock/2.m4a" },
 ];
+
+/**
+ * The warning states for the browser mode, by `?mock=` in the address:
+ * `trouble` (a source and the picture lost while buffering), `buffer-down`
+ * (the buffer stopped on its own during a game) and `low-space` (the clip
+ * drive below its line). Nothing extra without it.
+ */
+export function mockStatus(search: string): {
+  bufferActive?: boolean;
+  bufferedSeconds?: number;
+  detectedGame?: string;
+  detectedGameSince?: number;
+  trouble?: Trouble[];
+  lowSpace?: LowSpace | null;
+} {
+  const wanted = new URLSearchParams(search).get("mock")?.split(",") ?? [];
+  const out: ReturnType<typeof mockStatus> = {};
+  if (wanted.includes("trouble")) {
+    Object.assign(out, {
+      bufferActive: true,
+      bufferedSeconds: 74,
+      detectedGame: "Counter-Strike 2",
+      detectedGameSince: 0,
+      trouble: [
+        {
+          cause: "video",
+          title: "Recording froze",
+          detail: "No new picture from the screen \u2014 stop and start the buffer",
+        },
+        { cause: "audio", title: "Audio source not recording", detail: "Mikrofon \u2014 see the mixer" },
+      ],
+    });
+  }
+  if (wanted.includes("buffer-down")) {
+    Object.assign(out, {
+      bufferActive: false,
+      detectedGame: "Counter-Strike 2",
+      detectedGameSince: 0,
+      trouble: [
+        { cause: "buffer", title: "Replay buffer stopped", detail: "It went off by itself \u2014 start it again" },
+      ],
+    });
+  }
+  if (wanted.includes("low-space")) {
+    out.lowSpace = { freeBytes: 3.4 * 1024 ** 3, drop: 1 };
+  }
+  return out;
+}

@@ -209,6 +209,8 @@ export interface OverlayConfig {
   monitorStableId: string | null;
   /** Follow the foreground window instead of a fixed screen. */
   followActiveScreen: boolean;
+  /** Banner and error sound when recording breaks on its own. */
+  warnOnTrouble: boolean;
 }
 
 /**
@@ -757,6 +759,24 @@ export interface EngineStatus {
   vcam: VcamStatus | null;
   /** Streamer mode is in effect right now. */
   streamer: boolean;
+  /** What broke and stands right now — the Overview's card shows it. */
+  trouble: Trouble[];
+  /** The clip drive is below its low line; `null` while it is not. */
+  lowSpace: LowSpace | null;
+}
+
+/** Something that broke on its own: the buffer, the picture or a sound source. */
+export interface Trouble {
+  cause: "buffer" | "video" | "audio";
+  title: string;
+  detail: string;
+}
+
+/** The clip drive is low on room. `drop` counts the drops below the line: the
+ *  card shows once per drop. */
+export interface LowSpace {
+  freeBytes: number;
+  drop: number;
 }
 
 /** A rectangle in pixels of a screenshot's original. */

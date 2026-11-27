@@ -1171,6 +1171,29 @@ pub fn configuration_warnings(
     out
 }
 
+/// The switched-on sources whose own device is not connected: a microphone
+/// unplugged, a headset switched off. Sources that follow the Windows default
+/// device go with whatever the default is, so they are never on this list.
+pub fn disconnected(sources: &[AudioSource], devices: &[crate::model::AudioDevice]) -> Vec<String> {
+    use crate::model::DeviceKind;
+    sources
+        .iter()
+        .filter(|source| source.enabled)
+        .filter(|source| {
+            let (device_id, kind) = match &source.kind {
+                SourceKind::OutputDevice { device_id } => (device_id, DeviceKind::Output),
+                SourceKind::InputDevice { device_id } => (device_id, DeviceKind::Input),
+                _ => return false,
+            };
+            !device_id.is_empty()
+                && !devices
+                    .iter()
+                    .any(|device| device.kind == kind && &device.id == device_id)
+        })
+        .map(|source| source.id.clone())
+        .collect()
+}
+
 /// Every source the buffer records — one track each, in the order they sit in
 /// the mixer.
 ///
@@ -1426,6 +1449,30 @@ mod tests {
         let sources = vec![labelled("sys", "Speakers (Realtek)", output(""))];
         let devices = vec![device("dev-1", "Speakers (Realtek)", true)];
         assert!(configuration_warnings(&sources, &devices, false, true).is_empty());
+    }
+
+    #[test]
+    fn disconnected_names_the_sources_whose_device_is_gone() {
+        let mic = |id: &str| SourceKind::InputDevice {
+            device_id: id.into(),
+        };
+        let mut off = labelled("off", "Old mic", mic("in-gone"));
+        off.enabled = false;
+        let sources = vec![
+            labelled("music", "Music (GoXLR)", output("dev-gone")),
+            labelled("speakers", "Speakers", output("dev-1")),
+            labelled("default", "Windows default", output("")),
+            labelled("mic", "Mic", mic("in-gone")),
+            // An input with the id of an output that is there: still gone.
+            labelled("mixed", "Mixed up", mic("dev-1")),
+            off,
+            labelled("game", "Game", SourceKind::Game),
+        ];
+        let devices = vec![device("dev-1", "Speakers", true)];
+        assert_eq!(
+            disconnected(&sources, &devices),
+            vec!["music".to_string(), "mic".into(), "mixed".into()]
+        );
     }
 
     #[test]

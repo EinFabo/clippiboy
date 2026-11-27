@@ -326,6 +326,10 @@ pub struct OverlayConfig {
     /// playing across changing monitors, but the banner jumps around then.
     #[serde(default)]
     pub follow_active_screen: bool,
+    /// Banner and error sound when recording breaks on its own — the buffer
+    /// stops, a source or the picture is lost (`health`).
+    #[serde(default = "yes")]
+    pub warn_on_trouble: bool,
 }
 
 impl Default for OverlayConfig {
@@ -343,6 +347,7 @@ impl Default for OverlayConfig {
             monitor: None,
             monitor_stable_id: None,
             follow_active_screen: false,
+            warn_on_trouble: true,
         }
     }
 }
@@ -1431,6 +1436,34 @@ pub struct TrimOriginals {
     pub bytes: u64,
 }
 
+/// Something that broke and stands right now (`health`), as the Overview's
+/// status card shows it and the banner over the game said it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Trouble {
+    pub cause: TroubleCause,
+    pub title: String,
+    pub detail: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum TroubleCause {
+    Buffer,
+    Video,
+    Audio,
+}
+
+/// The clip drive is below its low line (`room::low_line`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LowSpace {
+    pub free_bytes: u64,
+    /// Which drop below the line this is — the window shows its card once
+    /// per drop.
+    pub drop: u32,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EngineStatus {
@@ -1484,6 +1517,12 @@ pub struct EngineStatus {
     /// Streamer mode is in effect right now (`streamer::active`).
     #[serde(default)]
     pub streamer: bool,
+    /// What broke and stands right now — see [`Trouble`].
+    #[serde(default)]
+    pub trouble: Vec<Trouble>,
+    /// The clip drive is low on room; `None` while it is not.
+    #[serde(default)]
+    pub low_space: Option<LowSpace>,
 }
 
 /// What the cam track is doing, for the Facecam tab and the health log.
