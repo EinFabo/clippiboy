@@ -352,6 +352,18 @@ impl ReplayBuffer {
         }
     }
 
+    /// What can be saved, as pts: from the first keyframe a cut may begin on
+    /// to the newest packet. `None` while there is none, as for
+    /// [`Self::buffered_seconds`].
+    pub fn span_us(&self) -> Option<(i64, i64)> {
+        if self.cut_seq.is_some() {
+            return None;
+        }
+        self.keyframes
+            .front()
+            .map(|(_, pts)| (*pts, self.newest_pts.max(*pts)))
+    }
+
     /// The keyframes a cut may begin on: none from before a jump in time.
     fn usable_keyframes(&self) -> impl DoubleEndedIterator<Item = &(u64, i64)> {
         let cut = self.cut_seq.unwrap_or(0);
@@ -644,6 +656,18 @@ mod tests {
         assert!(buf.reorders());
         buf.clear();
         assert!(!buf.reorders(), "a clear starts afresh");
+    }
+
+    #[test]
+    fn the_span_runs_from_the_first_keyframe_to_the_newest_packet() {
+        let mut buf = ReplayBuffer::new(30, NO_LIMIT);
+        assert_eq!(buf.span_us(), None);
+        buf.push(packet(VIDEO_TRACK, 0, false, 10));
+        assert_eq!(buf.span_us(), None, "no keyframe yet");
+        fill(&mut buf, 5);
+        let (oldest, newest) = buf.span_us().unwrap();
+        assert_eq!(newest, buf.newest_pts());
+        assert!(buf.packets.iter().any(|p| p.keyframe && p.pts_us == oldest));
     }
 
     #[test]

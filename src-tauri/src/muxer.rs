@@ -167,6 +167,8 @@ pub struct ClipRequest {
     /// are filed by it.
     pub clip_id: String,
     pub output: PathBuf,
+    /// The markers inside the clip, ms from its start — its chapters.
+    pub markers_ms: Vec<u64>,
 }
 
 /// One audio input for [`encode`].
@@ -342,6 +344,7 @@ pub fn build(request: ClipRequest) -> Result<ClipResult, String> {
         &request.clip_id,
         request.output,
         Some(snapshot.audio_frames as u64 * 1000 / SAMPLE_RATE as u64),
+        &request.markers_ms,
         &|_| {},
     );
     let _ = std::fs::remove_file(&video_path);
@@ -467,6 +470,7 @@ pub fn encode(
     clip_id: &str,
     output: PathBuf,
     length_ms: Option<u64>,
+    markers_ms: &[u64],
     on_progress: &dyn Fn(f32),
 ) -> Result<ClipResult, String> {
     if let Some(parent) = output.parent() {
@@ -502,8 +506,30 @@ pub fn encode(
             .collect();
     }
 
+    // The markers as chapters, in the same run: the clip is not written
+    // twice for them. A file that cannot be written costs the chapters, never
+    // the clip.
+    let chapters = length_ms
+        .and_then(|length| crate::markers::ffmetadata(markers_ms, length))
+        .and_then(|text| {
+            let path = output.with_file_name(scratch_name(clip_id, "chapters.txt"));
+            match std::fs::write(&path, text) {
+                Ok(()) => Some(path),
+                Err(err) => {
+                    log::warn!("chapters not written: {err}");
+                    None
+                }
+            }
+        });
+
     let mut command = ffmpeg();
-    command.args(arguments(video, wavs, &pending, &stem_outputs));
+    command.args(arguments(
+        video,
+        wavs,
+        &pending,
+        &stem_outputs,
+        chapters.as_deref(),
+    ));
     let outcome = run_reporting(
         &mut command,
         "writing the clip",
@@ -511,6 +537,9 @@ pub fn encode(
         length_ms,
         on_progress,
     );
+    if let Some(chapters) = &chapters {
+        let _ = std::fs::remove_file(chapters);
+    }
 
     // Everything from here that says "no" has to leave the half-written file
     // behind it gone, not lying in the clip folder.
@@ -585,6 +614,7 @@ pub(crate) fn arguments(
     wavs: &[AudioInput],
     pending: &Path,
     stem_outputs: &[PathBuf],
+    chapters: Option<&Path>,
 ) -> Vec<String> {
     let path = |path: &Path| path.to_string_lossy().to_string();
 
@@ -630,6 +660,11 @@ pub(crate) fn arguments(
         args.push("-i".into());
         args.push(path(&input.path));
     }
+    // The markers, as chapters: one more input with no streams in it.
+    if let Some(chapters) = chapters {
+        args.extend(["-f", "ffmetadata", "-i"].map(String::from));
+        args.push(path(chapters));
+    }
     if let Some(filter) = &filter {
         args.push("-filter_complex".into());
         args.push(filter.clone());
@@ -666,6 +701,10 @@ pub(crate) fn arguments(
     // finished file through once more to do it — at 40 Mbit/s and a two-minute
     // buffer, flatly twice the wait after the key press. Playback and trimming do
     // not need it.
+    if chapters.is_some() {
+        args.push("-map_chapters".into());
+        args.push((wavs.len() + 1).to_string());
+    }
     args.push(path(pending));
 
     // Further outputs: the individual tracks, input by input.
@@ -674,6 +713,11 @@ pub(crate) fn arguments(
         args.push(format!("{index}:a"));
         args.extend(["-c:a", "aac", "-b:a", "192k", "-aac_coder", AAC_CODER].map(String::from));
         args.extend(["-movflags", "+faststart"].map(String::from));
+        // ffmpeg hands the first input's chapters to every output; a track
+        // has no use for them.
+        if chapters.is_some() {
+            args.extend(["-map_chapters", "-1"].map(String::from));
+        }
         args.push(path(stem));
     }
     args
@@ -958,6 +1002,7 @@ mod tests {
             &two_wavs(),
             Path::new("C:/c/x.part.mp4"),
             &two_stems(),
+            None,
         );
         let expected = [
             "-y", "-hide_banner", "-loglevel", "error",
@@ -984,6 +1029,57 @@ mod tests {
         assert_eq!(args.len(), expected.len(), "{args:?}");
     }
 
+    /// Markers: the chapters come in as one more input, an ffmetadata file,
+    /// and go to the clip alone — not to the stems.
+    #[test]
+    fn markers_go_into_the_clip_as_chapters() {
+        let args = arguments(
+            &raw("C:/c/x.part.h264", "60"),
+            &two_wavs(),
+            Path::new("C:/c/x.part.mp4"),
+            &two_stems(),
+            Some(Path::new("C:/c/x.chapters.txt")),
+        );
+        let at = |want: &[&str]| {
+            args.windows(want.len())
+                .position(|w| w == want)
+                .unwrap_or_else(|| panic!("{want:?} missing: {args:?}"))
+        };
+        let input = at(&["-f", "ffmetadata", "-i", "C:/c/x.chapters.txt"]);
+        assert!(
+            input > at(&["-i", "C:/c/mic.pcm"]),
+            "after the sound: {args:?}"
+        );
+        assert!(input < at(&["-filter_complex"]), "{args:?}");
+        let clip = at(&["C:/c/x.part.mp4"]);
+        let chapters = at(&["-map_chapters", "3"]);
+        assert!(chapters < clip, "{args:?}");
+        let first_stem = at(&["C:/d/0.m4a"]);
+        assert!(at(&["-map", "1:a"]) > clip);
+        assert_eq!(
+            args.windows(2)
+                .filter(|w| w == &["-map_chapters", "-1"])
+                .count(),
+            2,
+            "{args:?}"
+        );
+        assert!(at(&["-map_chapters", "-1"]) < first_stem);
+        // Without markers nothing of it.
+        let plain = arguments(
+            &raw("C:/c/x.part.h264", "60"),
+            &two_wavs(),
+            Path::new("C:/c/x.part.mp4"),
+            &two_stems(),
+            None,
+        );
+        assert!(
+            !plain
+                .iter()
+                .any(|a| a.contains("chapters") || a == "ffmetadata"),
+            "{plain:?}"
+        );
+    }
+
     /// One input keeps no stems, and the clip is the only output.
     #[test]
     fn a_single_input_writes_the_clip_alone() {
@@ -993,6 +1089,7 @@ mod tests {
             wavs,
             Path::new("C:/c/x.part.mp4"),
             &[],
+            None,
         );
         assert_eq!(
             args.last().map(String::as_str),
@@ -1015,6 +1112,7 @@ mod tests {
             &two_wavs(),
             Path::new("C:/c/x.part.mp4"),
             &two_stems(),
+            None,
         );
         assert_eq!(
             args.iter().filter(|a| *a == "-avoid_negative_ts").count(),
@@ -1138,7 +1236,7 @@ mod tests {
     #[test]
     fn a_timestamped_input_is_read_without_a_rate() {
         let input = VideoInput::Timestamped("C:/c/x.part.ts".into());
-        let args = arguments(&input, &[], Path::new("C:/c/x.part.mp4"), &[]);
+        let args = arguments(&input, &[], Path::new("C:/c/x.part.mp4"), &[], None);
         assert!(args
             .windows(4)
             .any(|w| w == ["-f", "mpegts", "-i", "C:/c/x.part.ts"]));

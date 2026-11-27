@@ -11,6 +11,7 @@ import type {
   ClipTrack,
   EncoderInfo,
   LowSpace,
+  MarkerTimeline,
   Trashed,
   Trouble,
 } from "./types";
@@ -131,13 +132,15 @@ export const mockConfig: AppConfig = {
   screenshotHotkey: "Ctrl+Shift+P",
   recordHotkey: "Ctrl+Shift+R",
   consoleHotkey: "Alt+C",
+  markHotkey: "Ctrl+Shift+F",
   saveClipHotkeyAlt: "",
   toggleBufferHotkeyAlt: "",
   screenshotHotkeyAlt: "",
   recordHotkeyAlt: "",
   consoleHotkeyAlt: "",
+  markHotkeyAlt: "",
   padProfiles: {
-    all: { saveClip: "", toggleBuffer: "", screenshot: "", record: "", console: "" },
+    all: { saveClip: "", toggleBuffer: "", screenshot: "", record: "", console: "", mark: "" },
     xbox: null,
     playstation: null,
     nintendo: null,
@@ -263,6 +266,7 @@ export const mockClips: Clip[] = [
     screenshot: false,
     recording: false,
     tags: ["ace", "clutch"],
+    markers: [6_400, 21_800],
   },
   {
     id: "c2",
@@ -499,4 +503,18 @@ export function mockStatus(search: string): {
     out.lowSpace = { freeBytes: 3.4 * 1024 ** 3, drop: 1 };
   }
   return out;
+}
+
+/** A buffer of two minutes with three markers in it, for the console's
+    Markers section in the browser. */
+export function mockMarkerTimeline(): MarkerTimeline {
+  const second = 10_000_000;
+  const now = 3_600 * second;
+  const at = (ago: number) => ({ at100ns: now - ago * second, wallMs: Date.now() - ago * 1000 });
+  return {
+    oldest100ns: now - 120 * second,
+    newest100ns: now,
+    now100ns: now,
+    markers: [at(84), at(41), at(12)],
+  };
 }

@@ -649,7 +649,7 @@ export const useEngine = create<EngineState>((set, get) => ({
     }
     // Deliberately without an optimistic update: if registering fails, the old
     // assignment should stand, and the error belongs on that row.
-    // All ten go together: the core checks them against each other.
+    // All twelve go together: the core checks them against each other.
     const next = { ...get().config, ...changes };
     outbox.offer(
       await api.setHotkeys({
@@ -658,11 +658,13 @@ export const useEngine = create<EngineState>((set, get) => ({
         screenshot: next.screenshotHotkey,
         record: next.recordHotkey,
         console: next.consoleHotkey,
+        mark: next.markHotkey,
         saveClipAlt: next.saveClipHotkeyAlt,
         toggleBufferAlt: next.toggleBufferHotkeyAlt,
         screenshotAlt: next.screenshotHotkeyAlt,
         recordAlt: next.recordHotkeyAlt,
         consoleAlt: next.consoleHotkeyAlt,
+        markAlt: next.markHotkeyAlt,
         pads: pads ?? next.padProfiles,
       }),
     );

@@ -18,6 +18,7 @@ import type {
   Clip,
   ClipProgress,
   ClipTrack,
+  MarkerTimeline,
   EncoderInfo,
   EngineStatus,
   LevelMap,
@@ -111,6 +112,11 @@ export const api = {
   startBuffer: () => invoke<void>("start_buffer"),
   stopBuffer: () => invoke<void>("stop_buffer"),
   saveClip: (seconds?: number) => invoke<Clip>("save_clip", { seconds }),
+  /** The buffer's span and the markers in it; `null` without a buffer. */
+  markerTimeline: () => invoke<MarkerTimeline | null>("marker_timeline"),
+  /** Save exactly this range (QPC, 100 ns), like any other clip. */
+  saveMarkedRange: (from100ns: number, to100ns: number) =>
+    invoke<Clip>("save_marked_range", { from: from100ns, to: to100ns }),
   takeScreenshot: () => invoke<Clip>("take_screenshot"),
   /** Start or stop a recording; says whether one runs afterwards. Stopping
       only comes back once the file is written. */

@@ -247,6 +247,8 @@ pub fn set_config(
         || previous.screenshot_hotkey_alt != next.screenshot_hotkey_alt
         || previous.record_hotkey_alt != next.record_hotkey_alt
         || previous.console_hotkey_alt != next.console_hotkey_alt
+        || previous.mark_hotkey != next.mark_hotkey
+        || previous.mark_hotkey_alt != next.mark_hotkey_alt
         || previous.pad_profiles != next.pad_profiles
         || previous.console_enabled != next.console_enabled
     {
@@ -295,6 +297,10 @@ pub struct HotkeySet {
     pub screenshot: String,
     pub record: String,
     pub console: String,
+    /// Came in 1.1. A caller that leaves it out keeps the binding as it is
+    /// rather than losing it.
+    #[serde(default)]
+    pub mark: Option<String>,
     #[serde(default)]
     pub save_clip_alt: String,
     #[serde(default)]
@@ -305,6 +311,8 @@ pub struct HotkeySet {
     pub record_alt: String,
     #[serde(default)]
     pub console_alt: String,
+    #[serde(default)]
+    pub mark_alt: Option<String>,
     #[serde(default)]
     pub pads: Option<crate::model::PadProfiles>,
 }
@@ -343,24 +351,29 @@ fn apply_hotkeys(
         screenshot,
         record,
         console,
+        mark,
         save_clip_alt,
         toggle_buffer_alt,
         screenshot_alt,
         record_alt,
         console_alt,
+        mark_alt,
         pads,
     } = hotkeys;
+    let previous = state.config_snapshot();
     let mut written = [
         save_clip,
         toggle_buffer,
         screenshot,
         record,
         console,
+        mark.unwrap_or_else(|| previous.mark_hotkey.clone()),
         save_clip_alt,
         toggle_buffer_alt,
         screenshot_alt,
         record_alt,
         console_alt,
+        mark_alt.unwrap_or_else(|| previous.mark_hotkey_alt.clone()),
     ];
     let mut parsed: Vec<crate::bindings::Binding> = Vec::new();
     for one in written.iter_mut() {
@@ -376,7 +389,7 @@ fn apply_hotkeys(
         *one = binding.to_string();
         parsed.push(binding);
     }
-    // Every pair, first and second bindings alike — with ten the clash can
+    // Every pair, first and second bindings alike — with twelve the clash can
     // sit anywhere among them. Two unbound ones do not clash, and neither do
     // the same key tapped and held: that is what holding is for. The same
     // binding twice on one action is a clash too: it would fire twice.
@@ -391,7 +404,6 @@ fn apply_hotkeys(
     if crate::bindings::clashes(&keyed) {
         return Err("Two hotkeys are on the same key combination.".into());
     }
-    let previous = state.config_snapshot();
     let pads = match pads {
         Some(pads) => clean_pad_profiles(pads)?,
         None => previous.pad_profiles.clone(),
@@ -404,7 +416,7 @@ fn apply_hotkeys(
         })
         .filter_map(|text| crate::bindings::parse(&text).ok())
         .collect();
-    let [save_clip, toggle_buffer, screenshot, record, console, save_clip_alt, toggle_buffer_alt, screenshot_alt, record_alt, console_alt] =
+    let [save_clip, toggle_buffer, screenshot, record, console, mark, save_clip_alt, toggle_buffer_alt, screenshot_alt, record_alt, console_alt, mark_alt] =
         written;
 
     let mut config = previous.clone();
@@ -430,6 +442,8 @@ fn apply_hotkeys(
     config.screenshot_hotkey_alt = screenshot_alt;
     config.record_hotkey_alt = record_alt;
     config.console_hotkey_alt = console_alt;
+    config.mark_hotkey = mark;
+    config.mark_hotkey_alt = mark_alt;
     let next = state.replace_config(config);
 
     match crate::register_hotkeys(app) {
@@ -446,6 +460,8 @@ fn apply_hotkeys(
             rollback.screenshot_hotkey_alt = previous.screenshot_hotkey_alt;
             rollback.record_hotkey_alt = previous.record_hotkey_alt;
             rollback.console_hotkey_alt = previous.console_hotkey_alt;
+            rollback.mark_hotkey = previous.mark_hotkey;
+            rollback.mark_hotkey_alt = previous.mark_hotkey_alt;
             rollback.pad_profiles = previous.pad_profiles;
             state.replace_config(rollback);
             let _ = crate::register_hotkeys(app);
@@ -1120,6 +1136,29 @@ pub async fn toggle_recording(app: tauri::AppHandle) -> Result<bool> {
 #[tauri::command]
 pub async fn save_clip(app: tauri::AppHandle, seconds: Option<u32>) -> Result<Clip> {
     blocking(move || -> Result<Clip> { crate::save_clip_and_notify(&app, seconds) }).await
+}
+
+/// The buffer's span and the markers in it, for the console's Markers
+/// section. `None` while no buffer runs.
+#[tauri::command]
+pub fn marker_timeline(state: State<'_, AppState>) -> Option<crate::markers::Timeline> {
+    state.marker_timeline()
+}
+
+/// Save exactly the range picked around a marker (QPC, 100 ns) — the same
+/// path, banner and sound as any other clip.
+#[tauri::command]
+pub async fn save_marked_range(app: tauri::AppHandle, from: i64, to: i64) -> Result<Clip> {
+    blocking(move || -> Result<Clip> {
+        crate::save_cut_and_notify(
+            &app,
+            crate::state::Cut::Range {
+                from_100ns: from,
+                to_100ns: to,
+            },
+        )
+    })
+    .await
 }
 
 /// One picture from the recording source, like the hotkey and the tray entry.
@@ -3737,6 +3776,7 @@ mod tests {
             screenshot: false,
             recording: false,
             tags: Vec::new(),
+            markers: Vec::new(),
         }
     }
 

@@ -244,6 +244,8 @@ export interface AppConfig {
   recordHotkey: string;
   /** Open the console over the game. */
   consoleHotkey: string;
+  /** Set a marker in the buffer, to cut around in the console. */
+  markHotkey: string;
   /** A second binding per action beside the first; empty is none. Both take
       keys and mouse buttons only — controllers have {@link padProfiles}. */
   saveClipHotkeyAlt: string;
@@ -251,6 +253,7 @@ export interface AppConfig {
   screenshotHotkeyAlt: string;
   recordHotkeyAlt: string;
   consoleHotkeyAlt: string;
+  markHotkeyAlt: string;
   /** Controller bindings: one set for every pad, and optionally one per pad
       type standing in for it on those pads. */
   padProfiles: PadProfiles;
@@ -624,6 +627,25 @@ export interface Clip {
    * regardless of case and sorts them; the gallery filters by one at a time.
    */
   tags: string[];
+  /** Markers set inside it, ms from the start of the file as saved — the
+      untouched one: after a trim they shift by `original.startMs`. Empty
+      for clips from before 1.1. */
+  markers?: number[];
+}
+
+/** A marker in the buffer (`markers.rs`), on the QPC clock (100 ns). */
+export interface Marker {
+  at100ns: number;
+  wallMs: number;
+}
+
+/** The buffer as the console's Markers section draws it (`marker_timeline`). */
+export interface MarkerTimeline {
+  oldest100ns: number;
+  newest100ns: number;
+  /** When this was read, on the same clock. */
+  now100ns: number;
+  markers: Marker[];
 }
 
 /**
@@ -869,14 +891,16 @@ export type HotkeyField =
   | "screenshotHotkey"
   | "recordHotkey"
   | "consoleHotkey"
+  | "markHotkey"
   | "saveClipHotkeyAlt"
   | "toggleBufferHotkeyAlt"
   | "screenshotHotkeyAlt"
   | "recordHotkeyAlt"
-  | "consoleHotkeyAlt";
+  | "consoleHotkeyAlt"
+  | "markHotkeyAlt";
 
 /** The actions a hotkey can do, as a controller profile names them. */
-export type PadAction = "saveClip" | "toggleBuffer" | "screenshot" | "record" | "console";
+export type PadAction = "saveClip" | "toggleBuffer" | "screenshot" | "record" | "console" | "mark";
 
 /** One controller profile: a `Pad:` binding per action, "" for none. */
 export type PadBindings = Record<PadAction, string>;
@@ -929,11 +953,13 @@ export interface HotkeySet {
   screenshot: string;
   record: string;
   console: string;
+  mark: string;
   saveClipAlt: string;
   toggleBufferAlt: string;
   screenshotAlt: string;
   recordAlt: string;
   consoleAlt: string;
+  markAlt: string;
   /** The controller profiles, checked together with the keys. */
   pads: PadProfiles;
 }

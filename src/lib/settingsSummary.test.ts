@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { bannerSummary, blockedSummary, camAppearsSummary, camPositionSummary, controllerSummary, soundsSummary, streamDeckSummary } from "./settingsSummary.ts";
 import type { PadBindings, PadProfiles } from "./types.ts";
 
-const none: PadBindings = { saveClip: "", toggleBuffer: "", screenshot: "", record: "", console: "" };
+const none: PadBindings = { saveClip: "", toggleBuffer: "", screenshot: "", record: "", console: "", mark: "" };
 const profiles = (over: Partial<PadProfiles> = {}): PadProfiles => ({
   all: { ...none, saveClip: "Pad:South", console: "Pad:Guide" },
   xbox: null,

@@ -2,12 +2,21 @@ import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { api, events, fileUrl, inTauri } from "@/lib/ipc";
 import { clipName, formatDuration, formatSize } from "@/lib/format";
-import type { AppConfig, AudioSource, Clip, ConsoleStyle, EngineStatus, FacecamConfig, FriendUser } from "@/lib/types";
+import type {
+  AppConfig,
+  AudioSource,
+  Clip,
+  ConsoleStyle,
+  EngineStatus,
+  FacecamConfig,
+  FriendUser,
+  MarkerTimeline,
+} from "@/lib/types";
 import { camBox, startCamPreview } from "@/lib/facecam";
 import { Outbox } from "@/lib/outbox";
 import { changedFields, sourceWrite } from "@/lib/sourceWrite";
 import { cn } from "@/lib/cn";
-import { mockClips, mockConfig } from "@/lib/mock";
+import { mockClips, mockConfig, mockMarkerTimeline } from "@/lib/mock";
 import { useGrants } from "@/lib/useGrants";
 import { sliderOwns, typesText } from "@/lib/viewer";
 import {
@@ -16,6 +25,7 @@ import {
   IconCamera,
   IconClips,
   IconCopy,
+  IconFlag,
   IconFriends,
   IconHeart,
   IconPencil,
@@ -46,6 +56,8 @@ import { postLabel, useWebhook, webhookApi } from "@/lib/webhook";
 import { TREND_SECONDS, TrendChart, useTrend } from "./Trend";
 import { TROUBLE_LINES, TroubleStrip, troubles, useAudioTrouble } from "./Trouble";
 import { useConsoleNav } from "./useNav";
+import { clipMarkerSeconds, type Range } from "@/lib/markers";
+import { MarkersPanel } from "./Markers";
 
 /** How many clips the strip shows. Beyond that the window in the app is the
  *  better place — this is meant to be read at a glance mid-game. */
@@ -79,7 +91,7 @@ const RESTING: EngineStatus = {
   lowSpace: null,
 };
 
-type Panel = "clips" | "audio" | "perf" | "friends" | null;
+type Panel = "clips" | "audio" | "perf" | "friends" | "markers" | null;
 
 /** What the core sends with `console-opened` (`console::Layout`). */
 interface OpenedPayload {
@@ -164,6 +176,12 @@ export function Console() {
   const [scale, setScale] = useState(1);
   const [bottomInset, setBottomInset] = useState(0);
   const [clips, setClips] = useState<Clip[]>(inTauri ? [] : mockClips.slice(0, RECENT));
+  /** The buffer and its markers, for the Markers section — none without a
+   *  buffer. Read on opening, on a new marker, and every second while the
+   *  section is open (the bar moves on with the buffer). */
+  const [timeline, setTimeline] = useState<MarkerTimeline | null>(
+    inTauri ? null : mockMarkerTimeline(),
+  );
   /** The Discord channel clips can be posted to, if one is connected. */
   const webhook = useWebhook();
   /** Die eingestellten Tonquellen — allein für den Warnstreifen. Der Kern
@@ -330,6 +348,15 @@ export function Console() {
     if (!hidden.current) void loadClips();
   }, [loadClips]);
 
+  const loadMarkers = useCallback(async () => {
+    if (!inTauri) return;
+    try {
+      setTimeline(await api.markerTimeline());
+    } catch {
+      setTimeline(null);
+    }
+  }, []);
+
   /** Die Blende ist durch — jetzt darf der Kern das Fenster verstecken. Zwei
    *  Bilder Abstand, damit das letzte, leere Bild auch auf dem Schirm war:
    *  `animationend` sagt nur, dass es berechnet ist. Kommt zweimal (Ereignis
@@ -397,6 +424,10 @@ export function Console() {
         trendPush(e.payload);
       }),
       listen<Clip>("clip-saved", () => refreshClips()),
+      // A marker set with the console open shows at once.
+      listen("markers-changed", () => {
+        if (!hidden.current) void loadMarkers();
+      }),
       // Gelöscht oder geändert, egal in welchem Fenster — auch die eigenen
       // Änderungen kommen hierüber zurück, sonst bliebe die Liste alt.
       events.onClipsChanged(() => refreshClips()),
@@ -492,6 +523,7 @@ export function Console() {
       setGlow(payload.glow);
       setStyle(payload.style);
       void loadClips();
+      void loadMarkers();
       // The buffer length may have been changed in the app in the meantime;
       // this is the moment it takes hold.
       void api
@@ -508,7 +540,7 @@ export function Console() {
     return () => {
       offs.forEach((off) => void off.then((fn) => fn()));
     };
-  }, [loadClips, refreshClips, trendPush, trendRecord, trendCommit, close, outbox]);
+  }, [loadClips, loadMarkers, refreshClips, trendPush, trendRecord, trendCommit, close, outbox]);
 
   /** Open something above the dock — a panel, or the player. The window is the
    *  screen and never changes size, so this is nothing but state. */
@@ -544,6 +576,20 @@ export function Console() {
     setPanel(null);
     setPlayingId(null);
   }, [panel]);
+
+  // The Markers section follows the buffer while it is open.
+  useEffect(() => {
+    if (panel !== "markers" || !inTauri) return;
+    const timer = window.setInterval(() => {
+      if (!hidden.current) void loadMarkers();
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [panel, loadMarkers]);
+  const marked = (timeline?.markers.length ?? 0) > 0;
+  // The last marker fell out of the buffer, or the buffer went off.
+  useEffect(() => {
+    if (panel === "markers" && !marked) back();
+  }, [panel, marked, back]);
 
   // Escape backs out one step at a time, and closes the console at the end.
   // The controller's back button goes the same way (`useNav`).
@@ -602,6 +648,11 @@ export function Console() {
     run("shot", async () => {
       await api.takeScreenshot();
       say("Screenshot saved");
+    });
+  const saveRange = (range: Range) =>
+    run("range", async () => {
+      await api.saveMarkedRange(range.from, range.to);
+      say("Clip saved");
     });
 
   /** Eine Tonquelle ändern: lauter, leiser, stumm.
@@ -911,6 +962,12 @@ export function Console() {
       >
         <FriendsPanel latest={clips[0] ?? null} onSend={sendTo} onError={say} />
       </Sheet>
+    ) : which === "markers" ? (
+      <Sheet title="Markers" hint="Pick one · drag the ends" leaving={leaving}>
+        {timeline && (
+          <MarkersPanel timeline={timeline} busy={busy === "range"} onSave={saveRange} />
+        )}
+      </Sheet>
     ) : which === "audio" ? (
       <Sheet
         title="Audio"
@@ -1205,6 +1262,21 @@ export function Console() {
             >
               <IconClips className="h-6 w-6" />
             </DockButton>
+            {marked && (
+              <DockButton
+                label="Markers"
+                tab
+                active={panel === "markers"}
+                onClick={() => (panel === "markers" ? back() : void show("markers"))}
+              >
+                <span className="relative">
+                  <IconFlag className="h-6 w-6" />
+                  <span className="absolute -top-1 -right-2 grid h-4 min-w-4 place-items-center rounded-pill bg-accent px-1 text-[10px] font-bold text-white">
+                    {timeline?.markers.length}
+                  </span>
+                </span>
+              </DockButton>
+            )}
             <DockButton
               label="Audio"
               tab
@@ -1524,6 +1596,7 @@ function ClipStage({
                 fillRef={fill}
                 knobRef={knob}
                 duration={duration}
+                marks={clipMarkerSeconds(clip, duration)}
                 onSeek={(ratio) => seekTo(ratio * duration)}
               />
             </div>

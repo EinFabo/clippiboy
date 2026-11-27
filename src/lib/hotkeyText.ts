@@ -259,7 +259,7 @@ export function hotkeyLabel(value: string, family: PadFamily = "xbox"): string {
 // every pad, and per pad type one that replaces `all` on those pads entirely.
 
 /** The actions, in the order the settings list them. */
-export const PAD_ACTIONS: PadAction[] = ["saveClip", "toggleBuffer", "screenshot", "record", "console"];
+export const PAD_ACTIONS: PadAction[] = ["saveClip", "toggleBuffer", "screenshot", "record", "console", "mark"];
 
 /** The pad types that can have a profile, in tab order. */
 export const PROFILE_TYPES: ProfileType[] = ["xbox", "playstation", "nintendo"];
@@ -279,6 +279,7 @@ const KEYBOARD_FIELDS: Record<PadAction, [HotkeyField, HotkeyField]> = {
   screenshot: ["screenshotHotkey", "screenshotHotkeyAlt"],
   record: ["recordHotkey", "recordHotkeyAlt"],
   console: ["consoleHotkey", "consoleHotkeyAlt"],
+  mark: ["markHotkey", "markHotkeyAlt"],
 };
 
 /** Is anything bound in any profile? */

@@ -158,7 +158,7 @@ test("switching tap and hold swaps with the action sharing the input", () => {
   assert.deepEqual(switchMode(pair, "saveClip", false), {});
 });
 
-const none: PadBindings = { saveClip: "", toggleBuffer: "", screenshot: "", record: "", console: "" };
+const none: PadBindings = { saveClip: "", toggleBuffer: "", screenshot: "", record: "", console: "", mark: "" };
 const profiles = (over: Partial<PadProfiles> = {}): PadProfiles => ({
   all: none,
   xbox: null,

@@ -49,6 +49,8 @@ fn main() {
         "start_buffer",
         "stop_buffer",
         "save_clip",
+        "marker_timeline",
+        "save_marked_range",
         "toggle_recording",
         "close_console",
         "show_clip_in_app",
