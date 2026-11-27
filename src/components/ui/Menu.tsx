@@ -26,6 +26,8 @@ export type MenuEntry =
       shortcut?: string;
       danger?: boolean;
       disabled?: boolean;
+      /** Hover text, e.g. why the item is disabled. */
+      title?: string;
       /** A switch: ticked or not. Selecting still just calls `onSelect`. */
       checked?: boolean;
       onSelect: () => void;
@@ -284,13 +286,14 @@ function Surface({
               role={entry.checked === undefined ? "menuitem" : "menuitemcheckbox"}
               aria-checked={entry.checked}
               disabled={entry.disabled}
+              title={entry.title}
               onMouseEnter={() => setActive(index)}
               onMouseLeave={() => setActive(-1)}
               onClick={() => run(entry)}
               className={cn(
                 "mx-1.5 flex h-9 w-[calc(100%-0.75rem)] items-center gap-2.5 rounded-inner px-2.5",
                 "text-left text-[13px] font-medium transition-colors duration-100",
-                "disabled:pointer-events-none disabled:opacity-35",
+                entry.title ? "disabled:opacity-35" : "disabled:pointer-events-none disabled:opacity-35",
                 entry.danger ? "text-live" : "text-ink",
                 active === index && (entry.danger ? "bg-live/15" : "bg-hover"),
               )}
