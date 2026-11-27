@@ -14,6 +14,7 @@ import { Toasts } from "./components/Toasts";
 import { ClipPicker, SharePicker, Transfers } from "./components/Share";
 import { UpdateNotice } from "./components/UpdateNotice";
 import { FfmpegNotice } from "./components/FfmpegNotice";
+import { SpaceNotice } from "./components/SpaceNotice";
 import { UsageNotice } from "./components/UsageNotice";
 import { DiscordNotice } from "./components/DiscordNotice";
 import { TextMenu } from "./components/TextMenu";
@@ -157,6 +158,7 @@ export default function App() {
               empty and hidden, and nothing moves. */}
           <div data-notices className="mx-auto w-full max-w-[1180px] px-8 pt-10 empty:hidden">
             <FfmpegNotice />
+            <SpaceNotice />
             <UpdateNotice />
             <UsageNotice />
             <DiscordNotice onNavigate={setRoute} />

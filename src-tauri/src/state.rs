@@ -86,6 +86,11 @@ impl RestartQueue {
         }
     }
 
+    /// Is a worker restarting the buffer right now?
+    pub fn busy(&self) -> bool {
+        self.running.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
     /// The worker died mid-pass: the next request starts a new one. A
     /// request it left pending is kept for that one.
     pub fn abandon(&self) {
@@ -296,6 +301,16 @@ pub struct AppState {
     /// would be cut in two), so a buffer that goes on behind the recording
     /// does on a fresh one. Lowered by every launch of the pipeline.
     capture_stale: std::sync::atomic::AtomicBool,
+    /// What has been said about recording that broke, and when (`health`).
+    pub health: Mutex<crate::health::Health>,
+    /// What broke and stands right now, as the last look worded it — read
+    /// out on every status.
+    pub trouble: Mutex<Vec<crate::model::Trouble>>,
+    /// The switched-on sources whose device is not connected
+    /// (`audio::disconnected`), on the two-second tick beside `source_notes`.
+    pub audio_gone: Mutex<Vec<String>>,
+    /// Whether the clip drive is below its low line (`room`).
+    pub low_space: Mutex<crate::room::LowSpace>,
 }
 
 /// Keeps a flag raised for as long as it lives and lowers it when dropped —
@@ -421,6 +436,9 @@ pub struct AutoBuffer {
     started: std::sync::atomic::AtomicBool,
     /// Switched off by the user — do not touch again until the game is gone.
     suppressed: std::sync::atomic::AtomicBool,
+    /// Started by the user and not stopped since — the warnings count it as
+    /// meant to run, whatever the automation is set to (`health::Check`).
+    by_hand: std::sync::atomic::AtomicBool,
     /// How many checks in a row have seen no game.
     missing: std::sync::atomic::AtomicU32,
     /// How many checks in a row have seen the secure desktop.
@@ -719,6 +737,7 @@ impl AutoBuffer {
         self.decisions.fetch_add(1, SeqCst);
         self.started.store(false, SeqCst);
         self.suppressed.store(false, SeqCst);
+        self.by_hand.store(true, SeqCst);
         self.start_succeeded();
     }
 
@@ -729,7 +748,19 @@ impl AutoBuffer {
         self.decisions.fetch_add(1, SeqCst);
         self.started.store(false, SeqCst);
         self.suppressed.store(true, SeqCst);
+        self.by_hand.store(false, SeqCst);
         self.for_lock.store(false, SeqCst);
+    }
+
+    /// The user started the buffer by hand and has not stopped it since.
+    pub fn by_hand(&self) -> bool {
+        self.by_hand.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// The automation stands back: the user stopped the buffer by hand, or
+    /// its failed starts made it give up — until the game ends.
+    pub fn held_off(&self) -> bool {
+        self.suppressed.load(std::sync::atomic::Ordering::SeqCst)
     }
 
     /// The automation's start found the buffer running already — started by
@@ -992,6 +1023,8 @@ impl AppState {
             cam: None,
             vcam: None,
             streamer: false,
+            trouble: Vec::new(),
+            low_space: None,
         };
         let audio = Arc::new(AudioEngine::new());
         let mut history = std::collections::VecDeque::new();
@@ -1029,6 +1062,10 @@ impl AppState {
             restarts: RestartQueue::default(),
             settings_waiting: std::sync::atomic::AtomicBool::new(false),
             capture_stale: std::sync::atomic::AtomicBool::new(false),
+            health: Mutex::new(crate::health::Health::new(std::time::Instant::now())),
+            trouble: Mutex::new(Vec::new()),
+            audio_gone: Mutex::new(Vec::new()),
+            low_space: Mutex::new(crate::room::LowSpace::default()),
             camera: crate::camtrack::CamTrack::new(),
             recording_cam: Mutex::new(None),
             vcam: crate::vcam::Vcam::new(),
@@ -1883,6 +1920,17 @@ impl AppState {
         status.free_bytes = match self.free_bytes.load(std::sync::atomic::Ordering::Relaxed) {
             0 => None,
             bytes => Some(bytes),
+        };
+        status.trouble = self.trouble.lock().clone();
+        status.low_space = {
+            let low = self.low_space.lock();
+            match (low.below(), status.free_bytes) {
+                (true, Some(free_bytes)) => Some(crate::model::LowSpace {
+                    free_bytes,
+                    drop: low.drops(),
+                }),
+                _ => None,
+            }
         };
         status
     }
@@ -3474,6 +3522,33 @@ mod tests {
             auto.poll(false, false, false);
         }
         assert_eq!(auto.poll(true, true, false), AutoAction::Start);
+    }
+
+    /// What the warnings read (`health::Check`): whose buffer it is.
+    #[test]
+    fn the_automation_knows_whose_buffer_it_is() {
+        let auto = AutoBuffer::default();
+        assert!(!auto.by_hand() && !auto.held_off());
+        auto.manual_start();
+        assert!(auto.by_hand() && !auto.held_off());
+        auto.manual_stop();
+        assert!(!auto.by_hand() && auto.held_off());
+        // The end of the game lifts the stop; nobody's start is left.
+        for _ in 0..GRACE_POLLS {
+            auto.poll(false, false, false);
+        }
+        assert!(!auto.by_hand() && !auto.held_off());
+        // The automation's own start is not one by hand.
+        assert_eq!(auto.poll(true, true, false), AutoAction::Start);
+        assert!(!auto.by_hand());
+        // Giving up after failed starts holds it off too.
+        for _ in 0..MAX_START_FAILURES {
+            auto.start_failed();
+        }
+        assert!(auto.held_off());
+        // A start by hand afterwards is the user's again.
+        auto.manual_start();
+        assert!(auto.by_hand() && !auto.held_off());
     }
 
     /// ST-9: a buffer switched off by hand stays off while the game runs,

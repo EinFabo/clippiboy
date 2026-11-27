@@ -52,6 +52,7 @@ export function Dashboard({ onNavigate }: { onNavigate: (r: Route) => void }) {
     recordingProgress,
     toggleRecording,
     screenFallback,
+    trouble,
     targets,
     encoders,
   } = useEngine(
@@ -75,6 +76,7 @@ export function Dashboard({ onNavigate }: { onNavigate: (r: Route) => void }) {
       recordingProgress: s.recordingProgress,
       toggleRecording: s.toggleRecording,
       screenFallback: s.screenFallback,
+      trouble: s.trouble,
       targets: s.targets,
       encoders: s.encoders,
     })),
@@ -194,7 +196,7 @@ export function Dashboard({ onNavigate }: { onNavigate: (r: Route) => void }) {
       <Card
         className={cn(
           "grid grid-cols-[1fr_auto] items-center gap-x-6 gap-y-3.5 px-6 py-5",
-          off && "border-warn/40 bg-warn/10",
+          (off || trouble.length > 0) && "border-warn/40 bg-warn/10",
         )}
       >
         <div className="flex min-w-0 items-center gap-3.5">
@@ -247,6 +249,26 @@ export function Dashboard({ onNavigate }: { onNavigate: (r: Route) => void }) {
             </Button>
           </div>
         )}
+        {/* What broke on its own — the same words the banner over the game
+            said, for as long as it stands. */}
+        {trouble.map((item) => (
+          <div
+            key={item.cause}
+            title={item.detail}
+            className="col-span-full flex items-center gap-3 rounded-inner border border-warn/40 bg-warn/10 py-2 pr-2 pl-3.5"
+          >
+            <span className="h-2 w-2 shrink-0 rounded-pill bg-warn" />
+            <p className="min-w-0 flex-1 truncate text-[13px] font-medium text-warn">
+              {item.title}
+              <span className="font-normal text-ink-muted"> · {item.detail}</span>
+            </p>
+            {item.cause === "audio" && (
+              <Button size="sm" className="shrink-0" onClick={() => onNavigate("audio")}>
+                Open mixer
+              </Button>
+            )}
+          </div>
+        ))}
       </Card>
 
       {/* Until now only the recording page said so, and nobody has that open

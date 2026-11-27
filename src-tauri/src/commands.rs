@@ -1791,6 +1791,39 @@ pub fn purge_expired(app: &tauri::AppHandle) {
     }
 }
 
+/// A save ran out of room: delete for good the oldest of Recently deleted
+/// until `need` bytes are free on the clip folder's drive — which ones,
+/// `room::to_clear` decides. How many went.
+pub(crate) fn clear_for_room(app: &tauri::AppHandle, clip_dir: &str, need: u64) -> usize {
+    let state = app.state::<AppState>();
+    let all = crate::clips::with_library(&state.library, |lib| lib.trashed())
+        .and_then(std::result::Result::ok)
+        .unwrap_or_default();
+    let dir = Path::new(clip_dir);
+    let items: Vec<crate::room::Deleted> = all
+        .iter()
+        .map(|trashed| crate::room::Deleted {
+            id: trashed.clip.id.clone(),
+            deleted_at: trashed.deleted_at,
+            bytes: trashed.clip.size_bytes,
+            favorite: trashed.clip.favorite,
+            on_drive: crate::disk::same_volume(Path::new(&trashed.clip.path), dir),
+        })
+        .collect();
+    let mut gone = 0;
+    for id in crate::room::to_clear(&items, need) {
+        match purge_one(&state.library, &id) {
+            Ok(()) => gone += 1,
+            Err(err) => log::warn!("deleted clip '{id}' not cleared to make room: {err}"),
+        }
+    }
+    if gone > 0 {
+        log::info!("{gone} clip(s) cleared from Recently deleted to make room for a save");
+        announce_change(app);
+    }
+    gone
+}
+
 fn purge(state: &State<'_, AppState>, id: &str) -> Result<()> {
     purge_one(&state.library, id)
 }

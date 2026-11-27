@@ -36,6 +36,8 @@ import type {
   UpdateInfo,
   UpdateProgress,
   FfmpegStatus,
+  LowSpace,
+  Trouble,
 } from "./lib/types";
 
 export type SettingsTab =
@@ -103,6 +105,10 @@ export interface EngineState {
   /** The screen standing in for a chosen one that is not connected — see
       `EngineStatus.screenFallback`. */
   screenFallback: string | null;
+  /** What broke on its own and stands right now — `EngineStatus.trouble`. */
+  trouble: Trouble[];
+  /** The clip drive is low on room — `EngineStatus.lowSpace`. */
+  lowSpace: LowSpace | null;
   /** Bytes the packet ring currently holds — against the memory budget. */
   bufferBytes: number;
   /** What the encoder really does about bitrate. `null` while nothing runs. */
@@ -320,6 +326,8 @@ export const useEngine = create<EngineState>((set, get) => ({
   recordingProgress: null,
   bufferedSeconds: 0,
   screenFallback: null,
+  trouble: [],
+  lowSpace: null,
   cameras: [],
   camerasLoaded: false,
   appVersion: null,
@@ -391,6 +399,8 @@ export const useEngine = create<EngineState>((set, get) => ({
         clips: mock.mockClips,
         trash: mock.mockTrash,
         appVersion: "0.1.0",
+        // `?mock=…` shows the warning states the core can report.
+        ...mock.mockStatus(window.location.search),
       });
       setInterval(() => {
         const levels: LevelMap = {};
@@ -493,6 +503,8 @@ export const useEngine = create<EngineState>((set, get) => ({
           recordingBytes: s.recordingBytes,
           bufferedSeconds: s.bufferedSeconds,
           screenFallback: s.screenFallback,
+          trouble: s.trouble ?? [],
+          lowSpace: s.lowSpace ?? null,
           camStatus: s.cam ?? null,
           vcamStatus: s.vcam ?? null,
           bufferBytes: s.bufferBytes,

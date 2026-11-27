@@ -28,6 +28,7 @@ pub mod game;
 pub mod gpu;
 #[cfg(test)]
 mod grants;
+pub mod health;
 pub mod inputpoll;
 pub mod links;
 pub mod logging;
@@ -41,6 +42,7 @@ pub mod presence;
 pub mod preview;
 pub mod reccam;
 pub mod recorder;
+pub mod room;
 pub mod sdl;
 pub mod secret;
 pub mod share;
@@ -201,7 +203,18 @@ pub fn save_clip_and_notify(
     // a second and a third time in that window.
     overlay::show(app, BannerKind::Clip, "Saving clip…", None);
 
-    match state.save_clip(seconds) {
+    let asked_at = std::time::Instant::now();
+    let mut outcome = state.save_clip(seconds);
+    if let Err(err) = &outcome {
+        if room::out_of_space(err) && make_room_for_save(app, &state, seconds) {
+            // The moment asked for began before the clearing: the clip reaches
+            // back to it, and takes the seconds since on top.
+            let late = asked_at.elapsed().as_secs() as u32 + 1;
+            log::info!("saving once more after clearing Recently deleted");
+            outcome = state.save_clip(Some(save_length(&state, seconds) + late));
+        }
+    }
+    match outcome {
         Ok((mut clip, cam)) => {
             let seconds = clip.duration_ms / 1000;
             if let Some(library) = state.library.lock().as_ref() {
@@ -230,12 +243,51 @@ pub fn save_clip_and_notify(
             Ok(clip)
         }
         Err(err) => {
+            let err = room::explain(&err, &state.config_snapshot().clip_dir);
             notify(app, "error", err.clone());
             sounds::play(app, SoundKind::Error);
             overlay::show(app, BannerKind::Error, "Clip failed", Some(err.clone()));
             Err(err)
         }
     }
+}
+
+/// The length a save of `seconds` writes (`None`: the configured one), as
+/// `AppState::save_clip` works it out.
+fn save_length(state: &AppState, seconds: Option<u32>) -> u32 {
+    let buffer = state.config_snapshot().buffer;
+    seconds
+        .map(|asked| asked.min(buffer.seconds))
+        .unwrap_or_else(|| config::effective_clip_seconds(&buffer))
+        .max(1)
+}
+
+/// A save ran out of room: clear the oldest of Recently deleted until it has
+/// its room (`room::to_clear`) — never a favourite, never anything that is not
+/// in Recently deleted. Whether anything went; the caller saves once more then.
+fn make_room_for_save(app: &tauri::AppHandle, state: &AppState, seconds: Option<u32>) -> bool {
+    let config = state.config_snapshot();
+    let clip = room::clip_bytes(config.recording.bitrate_kbps, save_length(state, seconds));
+    // Read now, not the ten-second reading: this thread may wait on the drive.
+    let free = disk::free_bytes(std::path::Path::new(&config.clip_dir)).unwrap_or(0);
+    let cleared = commands::clear_for_room(app, &config.clip_dir, room::to_free(free, clip));
+    if cleared == 0 {
+        log::warn!(
+            "the clip drive is full, and Recently deleted holds nothing that would make room"
+        );
+        return false;
+    }
+    refresh_free_bytes(state);
+    notify(
+        app,
+        "ok",
+        if cleared == 1 {
+            "Cleared 1 clip from Recently deleted to make room".to_string()
+        } else {
+            format!("Cleared {cleared} clips from Recently deleted to make room")
+        },
+    );
+    true
 }
 
 /// How long Quit and the update restart wait for a running save or edit.
@@ -344,6 +396,7 @@ pub fn take_screenshot_and_notify(app: &tauri::AppHandle) -> Result<model::Clip,
             Ok(clip)
         }
         Err(err) => {
+            let err = room::explain(&err, &state.config_snapshot().clip_dir);
             notify(app, "error", err.clone());
             sounds::play(app, SoundKind::Error);
             overlay::show(
@@ -381,6 +434,7 @@ pub fn start_recording_and_notify(app: &tauri::AppHandle) {
             report_audio_trouble(app);
         }
         Err(err) => {
+            let err = room::explain(&err, &state.config_snapshot().clip_dir);
             notify(app, "error", err.clone());
             sounds::play(app, SoundKind::Error);
             overlay::show(
@@ -409,6 +463,7 @@ pub fn stop_recording_and_notify(app: &tauri::AppHandle) -> Result<model::Clip, 
             return Err(err);
         }
         Err(err) => {
+            let err = room::explain(&err, &state.config_snapshot().clip_dir);
             overlay::set_recording(app, state.is_recording());
             notify(app, "error", err.clone());
             sounds::play(app, SoundKind::Error);
@@ -458,6 +513,7 @@ pub fn stop_recording_and_notify(app: &tauri::AppHandle) -> Result<model::Clip, 
             Ok(clip)
         }
         Err(err) => {
+            let err = room::explain(&err, &state.config_snapshot().clip_dir);
             notify(app, "error", err.clone());
             sounds::play(app, SoundKind::Error);
             overlay::show(
@@ -693,9 +749,19 @@ fn buffer_started(app: &tauri::AppHandle) {
 }
 
 fn buffer_failed(app: &tauri::AppHandle, err: String) {
+    said(app, health::Cause::Buffer);
     notify(app, "error", err.clone());
     sounds::play(app, SoundKind::Error);
     overlay::show(app, BannerKind::Error, "Buffer will not start", Some(err));
+}
+
+/// A banner has just said `cause`: the warnings do not say it again
+/// (`health::Health::noted`).
+fn said(app: &tauri::AppHandle, cause: health::Cause) {
+    app.state::<AppState>()
+        .health
+        .lock()
+        .noted(cause, std::time::Instant::now());
 }
 
 /// Say what is wrong with the sound, at the moment recording starts.
@@ -727,9 +793,10 @@ fn report_audio_trouble(app: &tauri::AppHandle) {
     // Worked out fresh rather than read from the two-second cache: after a boot
     // the buffer starts before that tick has run even once, and a boot is
     // exactly when a device has gone missing.
+    let devices = audio::devices::list_devices();
     let notes: std::collections::HashMap<String, String> = audio::configuration_warnings(
         &sources,
-        &audio::devices::list_devices(),
+        &devices,
         state.current_game.lock().is_some(),
         true,
     )
@@ -759,6 +826,12 @@ fn report_audio_trouble(app: &tauri::AppHandle) {
     let mut names = names;
     names.sort();
     let detail = format!("{} — see the mixer", names.join(", "));
+    // Said here: the warnings do not say the same sources again.
+    let errored: Vec<String> = errors.keys().cloned().collect();
+    let broken = health::broken_audio(&sources, &errored, &audio::disconnected(&sources, &devices));
+    for id in broken {
+        said(app, health::Cause::Audio(id));
+    }
     notify(app, "error", format!("{headline}: {detail}"));
     overlay::show(app, BannerKind::Error, headline, Some(detail));
 }
@@ -1035,9 +1108,7 @@ fn watch_topology(app: &tauri::AppHandle, settled: &capture::Fingerprint) {
                 .is_some_and(|at_start| capture::needs_restart(&at_start, &settled))
         };
         if let Err(err) = state.restart_capture(still) {
-            notify(&app, "error", err.clone());
-            sounds::play(&app, SoundKind::Error);
-            overlay::show(&app, BannerKind::Error, "Buffer will not start", Some(err));
+            buffer_failed(&app, err);
         }
     });
 }
@@ -1046,6 +1117,42 @@ fn watch_topology(app: &tauri::AppHandle, settled: &capture::Fingerprint) {
 /// stall watch is armed by it for a minute ([`watch_stall`]).
 static STALL_WATCH: std::sync::Mutex<state::StallWatch> =
     std::sync::Mutex::new(state::StallWatch::new());
+
+/// The same watch over the fresh capture a stall restart brought up. It
+/// restarts nothing: firing, it means the recovery did not bring the picture
+/// back ([`STALLED`]).
+static STALL_PROOF: std::sync::Mutex<state::StallWatch> =
+    std::sync::Mutex::new(state::StallWatch::new());
+
+/// The capture (by its start) found dead after its recovery, and when —
+/// cleared by [`video_stalled`] once a picture comes or the capture is another.
+static STALLED: std::sync::Mutex<Option<(std::time::Instant, std::time::Instant)>> =
+    std::sync::Mutex::new(None);
+
+fn mark_stalled(capture: std::time::Instant, at: std::time::Instant) {
+    *STALLED
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some((capture, at));
+}
+
+/// Is the running capture one [`mark_stalled`] found dead, with no picture
+/// since? `health::Check::video_stalled`.
+fn video_stalled(state: &AppState) -> bool {
+    let mut stalled = STALLED
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let Some((capture, at)) = *stalled else {
+        return false;
+    };
+    let still = state.is_buffering()
+        && state.shared.lock().as_ref().is_some_and(|shared| {
+            shared.started == capture && shared.last_new_frame().is_none_or(|last| last <= at)
+        });
+    if !still {
+        *stalled = None;
+    }
+    still
+}
 
 fn arm_stall_watch(why: &'static str) {
     STALL_WATCH
@@ -1104,19 +1211,22 @@ fn watch_stall(app: &tauri::AppHandle) {
     }
     let last_new = shared.last_new_frame();
     let now = std::time::Instant::now();
+    let game_on_screen = || {
+        game::foreground_game_screen()
+            .is_some_and(|device| capture::is_screen(&recorded, &device, &capture::list_monitors()))
+    };
+    let unrecovered = STALL_PROOF
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .check(last_new, shared.started, game_on_screen, now);
+    if unrecovered.is_some() {
+        log::warn!("the fresh capture after the stall restart delivers nothing either");
+        mark_stalled(shared.started, now);
+    }
     let fired = STALL_WATCH
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .check(
-            last_new,
-            shared.started,
-            || {
-                game::foreground_game_screen().is_some_and(|device| {
-                    capture::is_screen(&recorded, &device, &capture::list_monitors())
-                })
-            },
-            now,
-        );
+        .check(last_new, shared.started, game_on_screen, now);
     let Some((armed_at, why)) = fired else {
         return;
     };
@@ -1125,6 +1235,8 @@ fn watch_stall(app: &tauri::AppHandle) {
     }
     if !capture_budget_allows("the capture delivers nothing") {
         CAPTURE_RESTARTING.store(false, Ordering::SeqCst);
+        // No restart left to bring it back.
+        mark_stalled(shared.started, now);
         return;
     }
     let quiet =
@@ -1138,10 +1250,18 @@ fn watch_stall(app: &tauri::AppHandle) {
     std::thread::spawn(move || {
         let _restarting = state::FlagGuard::raise(&CAPTURE_RESTARTING);
         let state = app.state::<AppState>();
-        if let Err(err) = state.restart_capture(|| true) {
-            notify(&app, "error", err.clone());
-            sounds::play(&app, SoundKind::Error);
-            overlay::show(&app, BannerKind::Error, "Buffer will not start", Some(err));
+        match state.restart_capture(|| true) {
+            // The fresh capture is watched in turn: should it deliver nothing
+            // either, the picture is lost (`video_stalled`).
+            Ok(true) => STALL_PROOF
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .arm(
+                    std::time::Instant::now(),
+                    "the restart for a stalled capture",
+                ),
+            Ok(false) => {}
+            Err(err) => buffer_failed(&app, err),
         }
     });
 }
@@ -1208,11 +1328,7 @@ fn watch_screen(app: &tauri::AppHandle) {
                     };
                     overlay::show(&app, BannerKind::Info, title, Some(detail));
                 }
-                Err(err) => {
-                    notify(&app, "error", err.clone());
-                    sounds::play(&app, SoundKind::Error);
-                    overlay::show(&app, BannerKind::Error, "Buffer will not start", Some(err));
-                }
+                Err(err) => buffer_failed(&app, err),
             }
         }
         CAPTURE_RESTARTING.store(false, Ordering::SeqCst);
@@ -1342,9 +1458,7 @@ fn watch_encoder(app: &tauri::AppHandle) {
                 if stopped_recording {
                     notify(&app, "error", format!("Recording stopped: {stop_body}"));
                 }
-                notify(&app, "error", err.clone());
-                sounds::play(&app, SoundKind::Error);
-                overlay::show(&app, BannerKind::Error, "Buffer will not start", Some(err));
+                buffer_failed(&app, err);
             }
         }
         CAPTURE_RESTARTING.store(false, Ordering::SeqCst);
@@ -1382,6 +1496,10 @@ fn apply_auto_buffer(app: &tauri::AppHandle, playing: bool, game_alive: bool) {
     // the question of *when* recording is wanted arise at all.
     let signals = lock_signals();
     let locked = signals.any();
+    SCREEN_DARK.store(
+        locked || signals.woke || signals.display_off || signals.display_back,
+        std::sync::atomic::Ordering::SeqCst,
+    );
     // The events a capture has been seen to die in without a word: the stall
     // watch keeps an eye on the capture after each (`watch_stall`).
     {
@@ -1468,8 +1586,7 @@ fn apply_auto_buffer(app: &tauri::AppHandle, playing: bool, game_alive: bool) {
                 true
             });
             if let Err(err) = restarted {
-                notify(&app, "error", err.clone());
-                overlay::show(&app, BannerKind::Error, "Buffer will not start", Some(err));
+                buffer_failed(&app, err);
             }
         }
         state::AutoAction::Nothing => {}
@@ -1891,6 +2008,125 @@ fn guard_recording_room(app: &tauri::AppHandle) {
     }
 }
 
+/// Say once per drop below the line that the clip drive runs low
+/// (`room::low_line`): over the game when one is in front. The main window's
+/// card (`EngineStatus::low_space`) waits either way.
+fn watch_room(app: &tauri::AppHandle) {
+    let state = app.state::<AppState>();
+    let free = state.free_bytes.load(std::sync::atomic::Ordering::Relaxed);
+    let config = state.config_snapshot();
+    let clip = room::clip_bytes(
+        config.recording.bitrate_kbps,
+        config::effective_clip_seconds(&config.buffer),
+    );
+    let line = room::low_line(clip);
+    if !state.low_space.lock().observe(free, line) {
+        return;
+    }
+    let drive = room::drive_label(&config.clip_dir);
+    log::warn!(
+        "the clip drive {drive} is running low: {} free, the line is {}",
+        format::size(free),
+        format::size(line)
+    );
+    if state.current_game.lock().is_none() {
+        return;
+    }
+    let trash: u64 = clips::with_library(&state.library, |lib| lib.trashed())
+        .and_then(std::result::Result::ok)
+        .unwrap_or_default()
+        .iter()
+        .map(|trashed| trashed.clip.size_bytes)
+        .sum();
+    let left = format!("{} left on {drive}", format::size(free));
+    let detail = if trash > 0 {
+        format!("{left} · {} in Recently deleted", format::size(trash))
+    } else {
+        left
+    };
+    overlay::show(
+        app,
+        BannerKind::Error,
+        "Clip drive almost full",
+        Some(detail),
+    );
+}
+
+/// Set on each round of the buffer automation: the screen cannot be trusted
+/// right now — locked, the secure desktop in front, just woken, the display
+/// off or just back on.
+static SCREEN_DARK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Say so when recording breaks on its own — `health` has what counts and
+/// what keeps it quiet; this gathers the look and does the talking. On the
+/// two-second tick, after the automation and the watchers have had their go.
+fn watch_health(app: &tauri::AppHandle, playing: bool) {
+    use std::sync::atomic::Ordering;
+    let state = app.state::<AppState>();
+    if state.quitting.load(Ordering::SeqCst) {
+        return;
+    }
+    let config = state.config_snapshot();
+    let errored: Vec<String> = state.audio.errors().into_keys().collect();
+    let gone = state.audio_gone.lock().clone();
+    let check = health::Check {
+        busy: AUTO_STARTING.load(Ordering::SeqCst)
+            || CAPTURE_RESTARTING.load(Ordering::SeqCst)
+            || state.restarts.busy()
+            // A recording's stop, which may bring the buffer a fresh capture.
+            || (state.recording_or_closing() && !state.is_recording()),
+        dark: SCREEN_DARK.load(Ordering::SeqCst)
+            || state.auto.screen_locked()
+            || state.auto.display_pending(),
+        buffer_on: state.status.lock().buffer_active,
+        by_hand: state.auto.by_hand(),
+        held_off: state.auto.held_off(),
+        auto_start: config.buffer.auto_start,
+        only_in_game: config.only_buffer_in_game,
+        playing,
+        broken_audio: health::broken_audio(&config.sources, &errored, &gone),
+        video_stalled: video_stalled(&state),
+    };
+    let verdict = state.health.lock().check(
+        &check,
+        config.overlay.warn_on_trouble,
+        std::time::Instant::now(),
+    );
+    let label = |id: &str| {
+        config
+            .sources
+            .iter()
+            .find(|source| source.id == id)
+            .map(|source| source.label.clone())
+            .unwrap_or_else(|| id.to_string())
+    };
+    *state.trouble.lock() = health::troubles(&verdict.showing, label);
+    let said = health::troubles(&verdict.announce, label);
+    let Some(first) = said.first() else {
+        return;
+    };
+    for trouble in &said {
+        log::warn!(
+            "recording broke: {} \u{2014} {}",
+            trouble.title,
+            trouble.detail
+        );
+        notify(
+            app,
+            "error",
+            format!("{}: {}", trouble.title, trouble.detail),
+        );
+    }
+    // One banner stands at a time: the first is the one to act on.
+    sounds::play(app, SoundKind::Error);
+    overlay::show(
+        app,
+        BannerKind::Error,
+        first.title.clone(),
+        Some(first.detail.clone()),
+    );
+}
+
 /// Sends levels (20 Hz) and status data (1 Hz) to the UI.
 fn spawn_ui_updates(app: &tauri::AppHandle) {
     let handle = app.clone();
@@ -1968,6 +2204,7 @@ fn spawn_ui_updates(app: &tauri::AppHandle) {
                 // einem Netzlaufwerk stehen zu bleiben.
                 refresh_free_bytes(&state);
                 guard_recording_room(&handle);
+                watch_room(&handle);
             }
             // Every 2 s, look which game is running in the foreground.
             if tick.is_multiple_of(40) {
@@ -1986,12 +2223,14 @@ fn spawn_ui_updates(app: &tauri::AppHandle) {
                 // because it has to enumerate the endpoints.
                 {
                     let sources = state.config_snapshot().sources;
+                    let devices = audio::devices::list_devices();
                     let mut notes = audio::configuration_warnings(
                         &sources,
-                        &audio::devices::list_devices(),
+                        &devices,
                         tick_game.held.is_some(),
                         state.is_buffering(),
                     );
+                    *state.audio_gone.lock() = audio::disconnected(&sources, &devices);
                     // The ones for the mixer's rows alone (`audio::Note`).
                     let mut mixer_notes = std::collections::HashMap::new();
                     // One process snapshot, and only where an application source
@@ -2054,6 +2293,8 @@ fn spawn_ui_updates(app: &tauri::AppHandle) {
                 watch_screen(&handle);
                 watch_stall(&handle);
                 watch_encoder(&handle);
+                // Last: what the automation and the watchers could not mend.
+                watch_health(&handle, tick_game.playing);
             }
             // If the recording reports a problem, somebody has to hear about it.
             // Without this the app appears to keep buffering, and only pressing
@@ -2088,6 +2329,7 @@ fn spawn_ui_updates(app: &tauri::AppHandle) {
                 match state.recording_failure() {
                     Some(err) => {
                         if !STOPPING_FOR_FAILURE.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                            let err = room::explain(&err, &state.config_snapshot().clip_dir);
                             notify(&handle, "error", format!("Recording stopped: {err}"));
                             let handle = handle.clone();
                             std::thread::spawn(move || {

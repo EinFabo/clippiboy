@@ -1,5 +1,5 @@
 /** The cards at the top of the main window, most important first. */
-export const NOTICE_ORDER = ["ffmpeg", "update", "usage", "discord"] as const;
+export const NOTICE_ORDER = ["ffmpeg", "space", "update", "usage", "discord"] as const;
 export type NoticeId = (typeof NOTICE_ORDER)[number];
 export type Wants = Partial<Record<NoticeId, boolean>>;
 

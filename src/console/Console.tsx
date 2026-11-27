@@ -75,6 +75,8 @@ const RESTING: EngineStatus = {
   cam: null,
   vcam: null,
   streamer: false,
+  trouble: [],
+  lowSpace: null,
 };
 
 type Panel = "clips" | "audio" | "perf" | "friends" | null;

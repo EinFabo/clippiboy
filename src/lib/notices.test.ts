@@ -15,6 +15,14 @@ test("the order is ffmpeg, update, usage, Discord whatever the order of asking",
     "discord",
   ]);
 });
+test("a full clip drive comes right after ffmpeg", () => {
+  assert.deepEqual(queue({ discord: true, space: true, update: true, ffmpeg: true }), [
+    "ffmpeg",
+    "space",
+    "update",
+    "discord",
+  ]);
+});
 test("the most important one shows first", () => {
   assert.deepEqual(current({ usage: true, discord: true }, null), { id: "usage", index: 0, count: 2 });
 });
