@@ -17,6 +17,16 @@ export interface PendingShare {
 /** As long as a sign-in waits for Discord's answer (the server's state lives ten minutes). */
 export const PENDING_SHARE_MS = 10 * 60_000;
 
+/**
+ * Whether a share has to wait for a sign-in. A share link goes up through the
+ * friends server; a post to the connected channel goes with the webhook's own
+ * token and needs none — only its fallback for a clip over 20 MB, a link,
+ * does, and that says so itself (`webhook.rs`).
+ */
+export function needsSignIn(kind: PendingKind, signedIn: boolean): boolean {
+  return kind === "link" && !signedIn;
+}
+
 export function signInShareLabel(kind: PendingKind): string {
   return kind === "link" ? "Sign in to share as link" : "Sign in to post";
 }
