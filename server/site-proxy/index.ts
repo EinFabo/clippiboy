@@ -1,6 +1,6 @@
 import { addressKey } from "../src/limits";
 import { downloadName, isBot, refFromPath, utcDay } from "../src/telemetry";
-import { downloadCeiling, HOME, ORIGIN, rewriteLocation, validRelease, withSecurityHeaders } from "./rules";
+import { downloadCeiling, HOME, ORIGIN, rewriteLocation, toApi, validRelease, withSecurityHeaders } from "./rules";
 
 const RELEASES = "https://github.com/EinFabo/clippiboy/releases/latest";
 
@@ -24,13 +24,8 @@ export default {
     if (request.method !== "GET" && request.method !== "HEAD") {
       return new Response("Method not allowed", { status: 405, headers: { Allow: "GET, HEAD" } });
     }
-    // A share link's page (the video on it loads from api.clippiboy.com
-    // directly), someone's invite link, and "Add <name> as friend" on either.
-    // The click's cookie is for all of clippiboy.com, so sign-in on the API
-    // reads it.
-    if (/^\/c\/[a-z0-9]+(\/add)?$/.test(url.pathname) || /^\/i\/[A-Za-z0-9-]{8,9}(\/add)?$/.test(url.pathname)) {
-      return env.API.fetch(request);
-    }
+    // Share, invite and group links' pages and their clicks (`toApi`).
+    if (toApi(url.pathname)) return env.API.fetch(request);
     if (url.pathname === "/stats.json") {
       return stats(request, env, ctx);
     }

@@ -39,6 +39,7 @@ import {
   sharePage,
   shareQuota,
   sweep,
+  PAGE_ORIGIN,
 } from "./links";
 import { addressKey, dialAs, readLimited, writeBudget } from "./limits";
 import { CLOSE_DELETING } from "./hubrules";
@@ -52,8 +53,28 @@ import {
   type PairStatus,
   type RequestOutcome,
 } from "./friendrules";
-import { clearInviteCookie, cookieValue, INVITE_COOKIE, inviteTarget, verifyInvite } from "./invite";
+import {
+  clearGroupCookie,
+  clearInviteCookie,
+  cookieValue,
+  GROUP_COOKIE,
+  INVITE_COOKIE,
+  inviteTarget,
+  verifyGroupTicket,
+  verifyInvite,
+} from "./invite";
 import { invitePage, inviteSecret, shareInvite } from "./invitepages";
+import { groupPage, openGroup } from "./grouppages";
+import {
+  createRule,
+  groupAtSignIn,
+  GROUP_TTL_MS,
+  joinRule,
+  MAX_ACTIVE_GROUPS,
+  MAX_GROUP_MEMBERS,
+  newGroupCode,
+  normalizeGroupCode,
+} from "./groups";
 import {
   fresh,
   grantedWebhook,
@@ -113,6 +134,13 @@ export default {
         env.DB.prepare("DELETE FROM sessions WHERE last_used < ?").bind(Date.now() - SESSION_IDLE_MS).run(),
         // A pair's rest after a withdrawn or declined request, once it is over.
         env.DB.prepare("DELETE FROM request_cooldowns WHERE ends_at <= ?").bind(Date.now()).run(),
+        // Group links past their seven days, and who joined them, as the privacy page says.
+        env.DB.batch([
+          env.DB.prepare(
+            "DELETE FROM group_members WHERE code IN (SELECT code FROM group_links WHERE expires_at <= ?)",
+          ).bind(Date.now()),
+          env.DB.prepare("DELETE FROM group_links WHERE expires_at <= ?").bind(Date.now()),
+        ]),
       ]).then((outcomes) => {
         for (const outcome of outcomes) {
           if (outcome.status === "rejected") console.error("cron", outcome.reason);
@@ -177,6 +205,13 @@ async function route(request: Request, env: Env): Promise<Response> {
   }
   const shareAdd = path.match(/^\/c\/([a-z0-9]+)\/add$/);
   if (shareAdd && (method === "GET" || method === "HEAD")) return shareInvite(request, env, shareAdd[1]);
+  // Group links (groups.ts): the page, and "Join" there.
+  const groupLink = path.match(/^\/g\/([A-Za-z0-9]{12})(\/join)?$/);
+  if (groupLink && (method === "GET" || method === "HEAD")) {
+    // Each one looks a code up: counted per address, so nobody tries codes in bulk.
+    if (!(await underLimit(request, env, "group"))) return page("Slow down", "Wait a minute, then open the link again.");
+    return groupPage(request, env, groupLink[1], !!groupLink[2]);
+  }
 
   // Anonymous on purpose: a ping never carries the account.
   if (path === "/t/ping" && method === "POST") {
@@ -281,6 +316,16 @@ async function route(request: Request, env: Env): Promise<Response> {
     if (accept && method === "POST") return json(await acceptRequest(env, me, other));
     if (!accept && method === "DELETE") return json(await removeFriend(env, me, other));
   }
+  if (path === "/groups" && method === "GET") return json(await listGroups(env, me));
+  if (path === "/groups" && method === "POST") return json(await createGroup(env, me));
+  const group = path.match(/^\/groups\/([A-Za-z0-9]+)(\/join)?$/);
+  if (group) {
+    const [, raw, join] = group;
+    const code = normalizeGroupCode(raw);
+    if (!code) throw new HttpError(404, "This group link has expired or was taken back.");
+    if (join && method === "POST") return json(await joinGroup(env, me, code));
+    if (!join && method === "DELETE") return json(await revokeGroup(env, me, code));
+  }
   const block = path.match(/^\/blocks\/([0-9a-f-]{36})$/);
   if (block) {
     const other = block[1];
@@ -307,7 +352,7 @@ async function spend(env: Env, me: string, budget: "share" | "connect" | "friend
 async function underLimit(
   request: Request,
   env: Env,
-  route: "auth" | "callback" | "ping" | "exchange" | "invite" | "webhook" | "delete" | "ws",
+  route: "auth" | "callback" | "ping" | "exchange" | "invite" | "group" | "webhook" | "delete" | "ws",
 ): Promise<boolean> {
   const address = request.headers.get("CF-Connecting-IP") ?? "unknown";
   return (await env.ANON_LIMIT.limit({ key: `${route}:${addressKey(address)}` })).success;
@@ -494,17 +539,25 @@ async function authCallback(request: Request, url: URL, env: Env): Promise<Respo
   }
 
   const invited = await inviteAtSignIn(request, env, userId);
+  const grouped = await groupAtSignInFor(request, env, userId);
   const back = `clippiboy://auth?code=${oneTime}`;
   const cookies = [stateCookie("")];
-  // Spent once read, whatever came of it: one request per invite.
+  // Spent once read, whatever came of it: one request per invite, one join per ticket.
   if (invited.present) cookies.push(clearInviteCookie());
+  if (grouped.present) cookies.push(clearGroupCookie());
   const friend =
     invited.outcome === "accept"
       ? `You and ${invited.name} are friends now. `
       : invited.outcome === "send"
         ? `Friend request sent to ${invited.name}. `
         : "";
-  return page("Signed in", `${friend}Back to ClippiBoy — you can close this tab.`, back, cookies);
+  const joined =
+    grouped.friends === null
+      ? ""
+      : grouped.friends === 0
+        ? "You joined the group. "
+        : `You joined the group — ${grouped.friends} new ${grouped.friends === 1 ? "friend" : "friends"}. `;
+  return page("Signed in", `${friend}${joined}Back to ClippiBoy — you can close this tab.`, back, cookies);
 }
 
 /**
@@ -540,6 +593,36 @@ async function inviteAtSignIn(
     return { present: true, outcome: outcome.kind, name: target.display_name };
   } catch (err) {
     console.error("invite", err);
+    return none;
+  }
+}
+
+/**
+ * The group a ticket cookie names (invite.ts, groups.ts), joined at sign-in —
+ * only by an account made after the click (`groupAtSignIn`), by the same rule
+ * and limits as a join from the app. A forged, expired or refused ticket is
+ * dropped without a word; it never fails the sign-in.
+ */
+async function groupAtSignInFor(
+  request: Request,
+  env: Env,
+  me: string,
+): Promise<{ present: boolean; friends: number | null }> {
+  const token = cookieValue(request.headers.get("Cookie"), GROUP_COOKIE);
+  const none = { present: token !== null, friends: null };
+  const secret = inviteSecret(env);
+  if (!token || !secret) return none;
+  try {
+    const ticket = await verifyGroupTicket(secret, token, Date.now());
+    const self = await userById(env.DB, me);
+    const code = groupAtSignIn(ticket, { createdAt: self?.created_at ?? 0 });
+    if (!code) return none;
+    if (!(await env.USER_LIMIT.limit({ key: me })).success) return none;
+    await spend(env, me, "friend");
+    const { friends } = await joinGroup(env, me, code);
+    return { present: true, friends };
+  } catch (err) {
+    if (!(err instanceof HttpError)) console.error("group", err);
     return none;
   }
 }
@@ -987,6 +1070,152 @@ async function blockUser(env: Env, me: string, other: string) {
   if (removed) await notify(env, noticeFor(removed, null), me, other);
   else if (blocked.meta.changes > 0) await notify(env, "lists", me);
   return { ok: true };
+}
+
+// --- Group links ----------------------------------------------------------------
+//
+// groups.ts has the rules; these read and write them. A link's members are
+// kept only while it lives: taking it back or its seven days running out
+// deletes them with it. The friendships it made stay.
+
+const groupUrl = (code: string) => `${PAGE_ORIGIN}/g/${code}`;
+
+/** The user's own links still open, the newest first, with how many joined. */
+async function listGroups(env: Env, me: string) {
+  const { results } = await env.DB.prepare(
+    `SELECT g.code, g.created_at, g.expires_at, COUNT(m.user_id) AS members
+       FROM group_links g LEFT JOIN group_members m ON m.code = g.code
+      WHERE g.owner = ? AND g.expires_at > ?
+      GROUP BY g.code ORDER BY g.created_at DESC`,
+  )
+    .bind(me, Date.now())
+    .all<{ code: string; created_at: number; expires_at: number; members: number }>();
+  return {
+    groups: results.map((row) => ({
+      code: row.code,
+      url: groupUrl(row.code),
+      createdAt: row.created_at,
+      expiresAt: row.expires_at,
+      members: row.members,
+    })),
+    max: MAX_ACTIVE_GROUPS,
+  };
+}
+
+async function createGroup(env: Env, me: string) {
+  const now = Date.now();
+  const active = await env.DB.prepare("SELECT COUNT(*) AS n FROM group_links WHERE owner = ? AND expires_at > ?")
+    .bind(me, now)
+    .first<{ n: number }>();
+  const refused = createRule(active?.n ?? 0);
+  if (refused) throw new HttpError(refused.status, refused.message);
+  const code = newGroupCode();
+  // The owner is its first member: whoever joins becomes their friend too.
+  await env.DB.batch([
+    env.DB.prepare("INSERT INTO group_links (code, owner, created_at, expires_at) VALUES (?, ?, ?, ?)").bind(
+      code,
+      me,
+      now,
+      now + GROUP_TTL_MS,
+    ),
+    env.DB.prepare("INSERT INTO group_members (code, user_id, joined_at) VALUES (?, ?, ?)").bind(code, me, now),
+  ]);
+  return listGroups(env, me);
+}
+
+/** Only the owner's own; one that is gone already is fine. The friendships it made stay. */
+async function revokeGroup(env: Env, me: string, code: string) {
+  await env.DB.batch([
+    env.DB.prepare(
+      "DELETE FROM group_members WHERE code = ? AND EXISTS (SELECT 1 FROM group_links WHERE code = ? AND owner = ?)",
+    ).bind(code, code, me),
+    env.DB.prepare("DELETE FROM group_links WHERE code = ? AND owner = ?").bind(code, me),
+  ]);
+  return listGroups(env, me);
+}
+
+/**
+ * Joins `me` to the link and makes them friends with its members as
+ * `joinRule` says, then tells everyone who gained a friend — with a fresh
+ * presence snapshot, as any new friendship does.
+ */
+async function joinGroup(env: Env, me: string, code: string): Promise<{ friends: number; members: number }> {
+  const now = Date.now();
+  const group = await openGroup(env.DB, code, now);
+  const { results: members } = group
+    ? await env.DB.prepare(
+        `SELECT m.user_id AS id, (u.banned_at IS NOT NULL) AS banned
+           FROM group_members m JOIN users u ON u.id = m.user_id
+          WHERE m.code = ? ORDER BY m.joined_at, m.user_id`,
+      )
+        .bind(code)
+        .all<{ id: string; banned: number }>()
+    : { results: [] as { id: string; banned: number }[] };
+  const ids = members.map((m) => m.id).filter((id) => id !== me);
+  const blocked = new Set<string>();
+  const existing: Record<string, "pending" | "accepted"> = {};
+  const friendCounts: Record<string, number> = {};
+  if (ids.length > 0) {
+    const list = ids.map((_, i) => `?${i + 2}`).join(", ");
+    const [blocks, rows, ...counts] = await env.DB.batch<Record<string, unknown>>([
+      env.DB.prepare(
+        `SELECT CASE WHEN blocker = ?1 THEN blocked ELSE blocker END AS id FROM blocks
+          WHERE (blocker = ?1 AND blocked IN (${list})) OR (blocked = ?1 AND blocker IN (${list}))`,
+      ).bind(me, ...ids),
+      env.DB.prepare(
+        "SELECT CASE WHEN user_a = ?1 THEN user_b ELSE user_a END AS id, status FROM friendships WHERE user_a = ?1 OR user_b = ?1",
+      ).bind(me),
+      // One count per person, each through its own index.
+      ...[me, ...ids].map((id) =>
+        env.DB.prepare(
+          `SELECT ?1 AS id,
+                  (SELECT COUNT(*) FROM friendships WHERE user_a = ?1 AND status = 'accepted') +
+                  (SELECT COUNT(*) FROM friendships WHERE user_b = ?1 AND status = 'accepted') AS n`,
+        ).bind(id),
+      ),
+    ]);
+    for (const row of blocks.results) blocked.add(row.id as string);
+    for (const row of rows.results) existing[row.id as string] = row.status as "pending" | "accepted";
+    for (const count of counts) {
+      const row = count.results[0];
+      if (row) friendCounts[row.id as string] = row.n as number;
+    }
+  }
+  const outcome = joinRule({
+    me,
+    group: group ? { owner: { id: group.owner, banned: group.owner_banned === 1 }, expiresAt: group.expires_at } : null,
+    members: members.map((m) => ({ id: m.id, banned: m.banned === 1 })),
+    blocked,
+    existing,
+    friendCounts,
+    now,
+  });
+  if (outcome.kind === "refuse") throw new HttpError(outcome.status, outcome.message);
+  // In only while there is room and the link still lives — another join or a
+  // revoke in the meantime is read again here, in the one statement.
+  const joined = await env.DB.prepare(
+    `INSERT INTO group_members (code, user_id, joined_at)
+     SELECT ?1, ?2, ?3
+      WHERE (SELECT COUNT(*) FROM group_members WHERE code = ?1) < ?4
+        AND EXISTS (SELECT 1 FROM group_links WHERE code = ?1 AND expires_at > ?3)
+     ON CONFLICT (code, user_id) DO NOTHING`,
+  )
+    .bind(code, me, now, MAX_GROUP_MEMBERS)
+    .run();
+  if (joined.meta.changes !== 1) throw new HttpError(409, "This group is full.");
+  if (outcome.befriend.length > 0) {
+    await env.DB.batch(
+      outcome.befriend.map((other) => {
+        const [a, b] = pair(me, other);
+        return env.DB.prepare(
+          `INSERT INTO friendships (user_a, user_b, requester, status, created_at) VALUES (?, ?, ?, 'accepted', ?)
+           ON CONFLICT (user_a, user_b) DO UPDATE SET status = 'accepted'`,
+        ).bind(a, b, me, now);
+      }),
+    );
+    await notify(env, "presence", me, ...outcome.befriend);
+  }
+  return { friends: outcome.befriend.length, members: members.length + 1 };
 }
 
 /** The fingerprint a deleted account leaves behind, or null when the secret is missing. */

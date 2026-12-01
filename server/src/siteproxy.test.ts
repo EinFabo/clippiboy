@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { downloadCeiling, DOWNLOADS, DOWNLOADS_PER_DAY, rewriteLocation, SITE_CSP, validRelease, withSecurityHeaders } from "../site-proxy/rules.ts";
+import { downloadCeiling, DOWNLOADS, DOWNLOADS_PER_DAY, rewriteLocation, SITE_CSP, toApi, validRelease, withSecurityHeaders } from "../site-proxy/rules.ts";
 
 const setup = `${DOWNLOADS}v1.0.0/ClippiBoy_1.0.0_x64-setup.exe`;
 
@@ -66,4 +66,13 @@ test("downloads are counted up to a ceiling a day, set by the var or the default
   assert.equal(downloadCeiling("500"), 500);
   for (const junk of [undefined, "", "0", "-3", "1.5", "lots"]) assert.equal(downloadCeiling(junk), DOWNLOADS_PER_DAY, String(junk));
   assert.equal(DOWNLOADS_PER_DAY, 2000);
+});
+
+test("share pages, invite links and group links go to the API, nothing else", () => {
+  for (const path of ["/c/abc123", "/c/abc123/add", "/i/K7QXM2PD", "/i/K7QX-M2PD/add", "/g/K7QXM2PDABCD", "/g/k7qxm2pdabcd/join"]) {
+    assert.equal(toApi(path), true, path);
+  }
+  for (const path of ["/", "/privacy.html", "/g/", "/g/K7QXM2PDABCD/add", "/g/K7QXM2PDABCDE", "/g/K7QX/join", "/i/abc", "/groups", "/c/ABC"]) {
+    assert.equal(toApi(path), false, path);
+  }
 });

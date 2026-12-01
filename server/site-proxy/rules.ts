@@ -61,6 +61,20 @@ export function rewriteLocation(location: string): string {
 }
 
 /**
+ * Paths the API answers on clippiboy.com itself: a share link's page (the
+ * video on it loads from api.clippiboy.com directly), someone's invite link,
+ * a group link, and the click on each that leaves a cookie for all of
+ * clippiboy.com — so sign-in on the API reads it.
+ */
+export function toApi(pathname: string): boolean {
+  return (
+    /^\/c\/[a-z0-9]+(\/add)?$/.test(pathname) ||
+    /^\/i\/[A-Za-z0-9-]{8,9}(\/add)?$/.test(pathname) ||
+    /^\/g\/[A-Za-z0-9]{12}(\/join)?$/.test(pathname)
+  );
+}
+
+/**
  * The site's own policy. Everything it loads is its own (main.js, style.css,
  * the font, the pictures); main.js reads /stats.json and release.json here and
  * only falls back to the GitHub API without the latter. No inline script or

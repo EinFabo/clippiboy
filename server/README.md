@@ -73,7 +73,8 @@ for pings. Signed-in routes that change something count per account:
 - `CONNECT_LIMIT`, 2 a minute: starting "Connect channel";
 - `FRIEND_LIMIT`, 10 a minute: a friend request that writes (a refused one
   does not count, so mistyped names never run into it), unfriending or
-  declining, blocking and unblocking, the "accept requests" switch.
+  declining, blocking and unblocking, the "accept requests" switch, and
+  making, taking back or joining a group link.
 
 A request withdrawn or declined (by hand or with a block) rests the pair for
 ten minutes: neither may ask the other again before (`request_cooldowns`,
@@ -106,9 +107,34 @@ from channel starts, each at its full limit around the clock. That is more
 than half the free writes — one account cannot take the rest down, two
 together still could. Workers Paid lifts the ceiling altogether.
 
+## Group links
+
+`clippiboy.com/g/<code>` (`groups.ts`, migration 0018) brings a whole group
+in at once: whoever joins becomes friends with everyone who joined before,
+its owner included — joining the same link is everybody's consent — except
+where either side blocked the other, someone is suspended, or either side
+has 200 friends (`MAX_FRIENDS`). Each pair is told as for any new friendship
+(lists and a fresh presence snapshot), and the app says "You and … are
+friends now" for friends that came without a request.
+
+A link lives seven days, takes 25 people (the owner is the first), and its
+owner may have three at once and take one back (`GET`/`POST /groups`,
+`DELETE /groups/<code>`). The code is twelve characters (about 59 bits) and
+the page is counted per address like an invite (`ANON_LIMIT`, route
+`group`), so codes are not guessed. The page names nobody, only how many
+joined. Taking a link back or its time running out (the hourly cron)
+deletes it with its members; the friendships stay.
+
+Two ways in, as with invite links: "Join" on the page (`/g/<code>/join`,
+only a click on our own page) leaves a signed `cb_group` cookie for the
+whole domain, and a sign-in by an account made after that click joins
+(`groupAtSignIn`); "Open ClippiBoy" hands the code to an app that is signed
+in already, which asks and then calls `POST /groups/<code>/join`. The site
+proxy passes both paths through.
+
 ## Test
 
-`scripts/e2e.mjs` runs the whole flow with two seeded test accounts against a
+`scripts/e2e.mjs` runs the whole flow with three seeded test accounts against a
 local `wrangler dev` — see the comment at the top:
 
 ```sh
@@ -122,7 +148,8 @@ A sign-in's start signs its state with the Discord client secret, so for
 `wrangler dev` `.dev.vars` needs one too — any value will do locally:
 `DISCORD_CLIENT_SECRET="local-dev-not-a-secret"`. Opening the live connection
 is limited to ten a minute per account, and a run opens seven for the first
-one: leave a minute between runs.
+one: leave a minute between runs. Before the group links it rests a minute
+itself, since the steps before spend the friend limit.
 
 It goes to `http://127.0.0.1:8799`, or to `FRIENDS_SERVER`. Any server that is
 not this computer, the deployed worker included, it refuses unless run with

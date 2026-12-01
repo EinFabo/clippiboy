@@ -46,6 +46,11 @@ test("the routes that write most count against a tighter limit", () => {
   assert.equal(writeBudget("DELETE", `/friends/${id}`), "friend");
   assert.equal(writeBudget("POST", `/blocks/${id}`), "friend");
   assert.equal(writeBudget("DELETE", `/blocks/${id}`), "friend");
+  // Group links: making, taking back and joining one write friends and members.
+  assert.equal(writeBudget("POST", "/groups"), "friend");
+  assert.equal(writeBudget("DELETE", "/groups/K7QXM2PDABCD"), "friend");
+  assert.equal(writeBudget("POST", "/groups/K7QXM2PDABCD/join"), "friend");
+  assert.equal(writeBudget("GET", "/groups"), null);
   // Counted in requestTo, and only when it writes.
   assert.equal(writeBudget("POST", "/friends/request"), null);
   // Needs a request from the other side first.
