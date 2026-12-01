@@ -29,7 +29,7 @@ import { timeLeft, useLinks } from "@/lib/links";
 import { linkReason, shareAsLinkLabel } from "@/lib/linkReason";
 import { postLabel, useWebhook, webhookApi } from "@/lib/webhook";
 import { useFriends } from "@/lib/friends";
-import { signInShareLabel } from "@/lib/pendingShare";
+import { needsSignIn, signInShareLabel } from "@/lib/pendingShare";
 import { shareAfterSignIn } from "@/lib/shareAfterSignIn";
 import type { Clip } from "@/lib/types";
 import { REACTIONS, canReact } from "@/lib/reactions";
@@ -141,7 +141,7 @@ function linkEntries(clip: Clip, before?: BeforeShare): MenuEntry[] {
     ];
   }
   // Signed out: the item signs in, and the link follows by itself.
-  if (!useFriends.getState().signedIn) {
+  if (needsSignIn("link", useFriends.getState().signedIn)) {
     return [
       {
         kind: "item",
@@ -266,14 +266,14 @@ export function shareEntries(
   const webhook = useWebhook.getState();
   if (webhook.connected) {
     const post = (now: Clip) => void run(webhookApi.post(now.id), `Posting to ${webhook.guild ?? "Discord"}…`);
-    // Signed out, the post waits for a sign-in, as a share link does.
-    const signedIn = useFriends.getState().signedIn;
+    // Signed out too: the webhook posts with its own token (`needsSignIn`).
+    const wait = needsSignIn("post", useFriends.getState().signedIn);
     entries.push({
       kind: "item",
-      label: signedIn ? postLabel(webhook, clip.id) : signInShareLabel("post"),
+      label: wait ? signInShareLabel("post") : postLabel(webhook, clip.id),
       icon: <IconSend className={icon} />,
       disabled: !inTauri || webhook.posting.includes(clip.id),
-      onSelect: readied(clip, before, (now) => (signedIn ? post(now) : shareAfterSignIn("post", now.id, () => post(now)))),
+      onSelect: readied(clip, before, (now) => (wait ? shareAfterSignIn("post", now.id, () => post(now)) : post(now))),
     });
   }
   // Recordings only: a still is small already, and the arithmetic here is all
