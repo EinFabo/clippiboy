@@ -1176,6 +1176,9 @@ pub fn configuration_warnings(
 /// device go with whatever the default is, so they are never on this list.
 pub fn disconnected(sources: &[AudioSource], devices: &[crate::model::AudioDevice]) -> Vec<String> {
     use crate::model::DeviceKind;
+    // A kind with no device at all is a failed enumeration (`list_devices`
+    // swallows its errors), not a machine without any: nothing is gone then.
+    let known = |kind: &DeviceKind| devices.iter().any(|device| &device.kind == kind);
     sources
         .iter()
         .filter(|source| source.enabled)
@@ -1186,6 +1189,7 @@ pub fn disconnected(sources: &[AudioSource], devices: &[crate::model::AudioDevic
                 _ => return false,
             };
             !device_id.is_empty()
+                && known(&kind)
                 && !devices
                     .iter()
                     .any(|device| device.kind == kind && &device.id == device_id)
@@ -1468,11 +1472,32 @@ mod tests {
             off,
             labelled("game", "Game", SourceKind::Game),
         ];
-        let devices = vec![device("dev-1", "Speakers", true)];
+        let mut other_mic = device("in-other", "Other mic", false);
+        other_mic.kind = crate::model::DeviceKind::Input;
+        let devices = vec![device("dev-1", "Speakers", true), other_mic];
         assert_eq!(
             disconnected(&sources, &devices),
             vec!["music".to_string(), "mic".into(), "mixed".into()]
         );
+    }
+
+    #[test]
+    fn an_empty_device_list_is_unknown_not_everything_gone() {
+        let sources = vec![
+            labelled("music", "Music", output("dev-1")),
+            labelled(
+                "mic",
+                "Mic",
+                SourceKind::InputDevice {
+                    device_id: "in-1".into(),
+                },
+            ),
+        ];
+        assert!(disconnected(&sources, &[]).is_empty());
+        // Only the outputs were listed: the mic's kind is unknown, the
+        // music's is known.
+        let outputs = vec![device("dev-2", "Speakers", true)];
+        assert_eq!(disconnected(&sources, &outputs), vec!["music".to_string()]);
     }
 
     #[test]

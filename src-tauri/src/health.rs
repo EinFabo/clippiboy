@@ -177,6 +177,18 @@ pub fn troubles(causes: &[Cause], label: impl Fn(&str) -> String) -> Vec<crate::
     out
 }
 
+/// The one banner for what is announced together: a single trouble as it is;
+/// several share it, the first one's title and every detail in it, since only
+/// one banner stands at a time. `None` when there is nothing to say.
+pub fn banner(troubles: &[crate::model::Trouble]) -> Option<(String, String)> {
+    let (first, rest) = troubles.split_first()?;
+    let mut detail = first.detail.clone();
+    for trouble in rest {
+        detail.push_str(&format!("; {}: {}", trouble.title, trouble.detail));
+    }
+    Some((first.title.clone(), detail))
+}
+
 /// What one look decided.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Verdict {
@@ -264,6 +276,12 @@ impl Health {
             }
             verdict.showing.push(cause.clone());
             if memory.said {
+                continue;
+            }
+            // A source or the picture lost with no game in front — a headset
+            // switched off on the desktop — shows on the card, no more. It is
+            // said once a game is on and it still stands.
+            if !matches!(cause, Cause::Buffer) && !check.playing {
                 continue;
             }
             memory.said = true;
@@ -771,5 +789,81 @@ mod tests {
         let (said, showing) = watch(&mut health, &broken, now, secs(60));
         assert!(said.is_empty());
         assert_eq!(showing, vec![Cause::Buffer]);
+    }
+
+    #[test]
+    fn a_source_lost_on_the_desktop_shows_but_is_not_announced() {
+        let (mut health, now) = grown();
+        // Between games, the automation not tied to one: a headset switched
+        // off at the desktop is nobody's alarm.
+        let off_the_game = Check {
+            only_in_game: false,
+            playing: false,
+            broken_audio: vec!["mic".into()],
+            ..calm()
+        };
+        let (said, showing) = watch(&mut health, &off_the_game, now, secs(60));
+        assert!(said.is_empty());
+        assert_eq!(showing, vec![Cause::Audio("mic".into())]);
+        // A game comes on and the mic is still gone: now it is said.
+        let in_game = Check {
+            playing: true,
+            ..off_the_game
+        };
+        let verdict = health.check(&in_game, true, now + secs(62));
+        assert_eq!(verdict.announce, vec![Cause::Audio("mic".into())]);
+    }
+
+    #[test]
+    fn a_source_blip_shorter_than_the_audio_hold_is_never_said() {
+        let (mut health, now) = grown();
+        let broken = Check {
+            broken_audio: vec!["mic".into()],
+            ..calm()
+        };
+        watch(&mut health, &broken, now, AUDIO_HOLD - secs(2));
+        // Back just before the hold was up: the timer starts over.
+        health.check(&calm(), true, now + AUDIO_HOLD);
+        let (said, _) = watch(
+            &mut health,
+            &broken,
+            now + AUDIO_HOLD + secs(2),
+            AUDIO_HOLD - secs(4),
+        );
+        assert!(said.is_empty(), "the hold counts from the second break");
+        let verdict = health.check(&broken, true, now + AUDIO_HOLD + secs(2) + AUDIO_HOLD);
+        assert_eq!(verdict.announce, vec![Cause::Audio("mic".into())]);
+    }
+
+    #[test]
+    fn a_warning_does_come_once_start_up_is_over() {
+        let born = Instant::now();
+        let mut health = Health::new(born);
+        let broken = Check {
+            buffer_on: false,
+            ..calm()
+        };
+        let (early, _) = watch(&mut health, &broken, born, STARTUP - secs(2));
+        assert!(early.is_empty());
+        let (said, _) = watch(&mut health, &broken, born + STARTUP, GRACE + HOLD);
+        assert_eq!(said, vec![Cause::Buffer]);
+    }
+
+    #[test]
+    fn two_causes_at_once_share_one_banner() {
+        let troubles = troubles(&[Cause::Video, Cause::Audio("mic".into())], |_| {
+            "Mic".into()
+        });
+        let (title, detail) = banner(&troubles).unwrap();
+        assert_eq!(title, "Recording froze");
+        assert!(detail.contains("Audio source not recording"), "{detail}");
+        assert!(detail.contains("Mic"), "{detail}");
+        let one = troubles_of_one();
+        assert_eq!(banner(&one).unwrap().1, one[0].detail);
+        assert!(banner(&[]).is_none());
+    }
+
+    fn troubles_of_one() -> Vec<crate::model::Trouble> {
+        troubles(&[Cause::Buffer], |id| id.to_string())
     }
 }

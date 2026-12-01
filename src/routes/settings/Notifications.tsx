@@ -191,7 +191,7 @@ export function NotificationsTab() {
               </div>
             </Row>
           </SettingsGroup>
-          <Row label="Warn over the game when recording breaks">
+          <Row label="Warn when recording breaks">
             <Toggle
               checked={overlay.warnOnTrouble}
               onChange={(warnOnTrouble) => patchOverlay({ warnOnTrouble })}
