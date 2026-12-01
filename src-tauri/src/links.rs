@@ -476,21 +476,21 @@ async fn upload(
     let leave = crate::stems::LeaveOut::of(&config);
     let without = if leave.any() {
         let (clip, sources) = (clip.clone(), config.sources);
-        tokio::task::spawn_blocking(move || crate::stems::without_discord(&clip, &sources, leave))
+        tokio::task::spawn_blocking(move || crate::stems::public_sound(&clip, &sources, leave))
             .await
-            .unwrap_or(crate::stems::WithoutDiscord::Impossible)
+            .unwrap_or(crate::stems::PublicSound::Impossible)
     } else {
-        crate::stems::WithoutDiscord::Unchanged
+        crate::stems::PublicSound::Unchanged
     };
     let remix = match without {
-        crate::stems::WithoutDiscord::Remix(remix) => Some(remix),
-        crate::stems::WithoutDiscord::Impossible => {
+        crate::stems::PublicSound::Remix(remix) => Some(remix),
+        crate::stems::PublicSound::Impossible => {
             // Said, not refused: the link was asked for.
             log::warn!("share link {}: voice or music was to stay out, but the clip's tracks are not there to mix without it", clip.id);
-            crate::notify(&report.app, "error", crate::commands::DISCORD_KEPT);
+            crate::notify(&report.app, "error", crate::commands::VOICE_OR_MUSIC_KEPT);
             None
         }
-        crate::stems::WithoutDiscord::Unchanged => None,
+        crate::stems::PublicSound::Unchanged => None,
     };
     let temp = crate::config::data_dir()
         .join("temp")
@@ -928,7 +928,7 @@ mod tests {
     }
 
     #[test]
-    fn a_link_copy_without_discord_mixes_the_kept_tracks() {
+    fn a_link_copy_without_voice_or_music_mixes_the_kept_tracks() {
         let remix = crate::stems::Remix {
             tracks: vec![(Path::new("t/0.m4a").into(), 0.0)],
             start_ms: 0,

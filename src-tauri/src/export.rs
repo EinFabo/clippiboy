@@ -175,7 +175,7 @@ fn width_for(target: &Target, height: u32) -> u32 {
 
 /// The ffmpeg line. Pulled out so it can be checked without a run, exactly like
 /// `edit::arguments`. `remix`: the sound mixed again from the clip's tracks
-/// instead of the clip's own (a track left out, `stems::without_discord`).
+/// instead of the clip's own (a track left out, `stems::public_sound`).
 pub fn arguments(
     source: &Path,
     output: &Path,
