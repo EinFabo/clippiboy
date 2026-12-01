@@ -41,6 +41,7 @@
     "allow-share-outbox",
     "allow-share-queue",
     "allow-share-unqueue",
+    "allow-friends-mute",
     "allow-link-exists",
     "allow-webhook-state",
     "allow-webhook-post"

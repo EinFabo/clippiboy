@@ -4,7 +4,7 @@ import { create } from "zustand";
 import { inTauri } from "./ipc";
 import { isSignInReason, nextDrop, signInFailed, signedOutUnasked, type Drop } from "./friendsPage";
 import { mockFriends, mockLonely } from "./mock";
-import type { FriendPresence, FriendsView } from "./types";
+import type { AppConfig, FriendPresence, FriendsView } from "./types";
 
 /**
  * Sign out or Delete account was pressed here: the signed-out view that
@@ -43,6 +43,8 @@ export const friendsApi = {
   unblock: (id: string) => invoke<void>("friends_unblock", { id }),
   setAllowRequests: (allow: boolean) => invoke<void>("friends_set_allow_requests", { allow }),
   deleteAccount: () => asked(() => invoke<void>("friends_delete_account")),
+  /** Their coming online and games quiet, or not — kept on this PC only. */
+  mute: (id: string, muted: boolean) => invoke<AppConfig>("friends_mute", { id, muted }),
 };
 
 const empty: FriendsView = {

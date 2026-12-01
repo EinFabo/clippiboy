@@ -2545,6 +2545,8 @@ pub(crate) mod tests {
             tags: Vec::new(),
             markers: Vec::new(),
             unseen: false,
+            received: None,
+            reactions: Vec::new(),
         }
     }
 

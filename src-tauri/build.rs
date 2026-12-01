@@ -123,6 +123,8 @@ fn main() {
         "share_outbox",
         "share_queue",
         "share_unqueue",
+        "share_react",
+        "friends_mute",
         "usage_source",
         "usage_set_heard",
     ];

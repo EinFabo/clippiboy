@@ -47,6 +47,8 @@ import type { Clip, FriendPresence, FriendUser, Transfer } from "@/lib/types";
 import { useEngine } from "@/store";
 import { toast } from "@/lib/toastBus";
 import { useFullscreenHost } from "@/lib/useFullscreenHost";
+import { useServerDown } from "@/lib/useServerDown";
+import { OFFLINE_LINE, friendsReach, offlineLink } from "@/lib/friendsOffline";
 import { AddFriendForm, AnswerLeft, Avatar, ColdStartShort } from "@/routes/Friends";
 import { Button } from "@/components/ui/Button";
 import { Pill } from "@/components/ui/Card";
@@ -133,6 +135,7 @@ export function SharePicker() {
   const [error, setError] = useState<string | null>(null);
   const [sending, setSending] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
+  const down = useServerDown();
   const close = () => pick(null);
 
   useEffect(() => {
@@ -175,9 +178,11 @@ export function SharePicker() {
   // card bottom right shows the upload, as from the clip's menu. The button
   // says so; why not, where the menu would, is its hover text. Not a
   // screenshot: the link's page is a player, and there is no link to it.
+  // A new link needs the friends server; with it gone, the button says so.
   const link = clip.screenshot
     ? null
-    : linkReason(clip.id, { links, signedIn: linksSignedIn, quota, uploads }, now, inTauri);
+    : offlineLink(linkReason(clip.id, { links, signedIn: linksSignedIn, quota, uploads }, now, inTauri), down);
+  const reach = friendsReach({ signedIn, down, friends: friends.length });
   const shareLink = () => {
     void useLinks.getState().create(clip.id, clip.title ?? "Clip");
     close();
@@ -291,9 +296,9 @@ export function SharePicker() {
         <div className="mx-1 my-2.5 border-t border-line" />
 
         <div className="max-h-[360px] overflow-y-auto">
-          {!signedIn ? (
+          {reach === "signedOut" ? (
             <PickerSignIn />
-          ) : friends.length === 0 ? (
+          ) : reach === "noFriends" ? (
             adding ? (
               <AddFriendForm me={me} className="px-1 pt-1" />
             ) : (
@@ -301,6 +306,7 @@ export function SharePicker() {
             )
           ) : (
             <>
+              {reach === "offline" && <OfflineLine className="mb-1.5" />}
               {rows.online.map(({ friend, reachable }) => row(friend, reachable))}
               {rows.offline.length > 0 && (
                 <>
@@ -321,6 +327,16 @@ export function SharePicker() {
       </div>
     </div>,
     host,
+  );
+}
+
+/** Signed in, and the friends server out of reach: said once, on top. */
+export function OfflineLine({ className }: { className?: string }) {
+  return (
+    <p className={cn("flex items-center gap-2.5 rounded-inner bg-elevated px-3 py-2.5 text-[13px] font-medium", className)}>
+      <span className="h-[7px] w-[7px] shrink-0 rounded-pill bg-warn shadow-[0_0_0_3px_rgba(245,158,11,0.2)]" />
+      {OFFLINE_LINE}
+    </p>
   );
 }
 
@@ -372,6 +388,7 @@ export function ClipPicker() {
   const lastSeen = useFriends((s) => (friend ? s.lastSeen[friend.id] : undefined));
   const [filter, setFilter] = useState<ClipFilter>("recent");
   const [picked, setPicked] = useState<string[]>([]);
+  const down = useServerDown();
   const close = () => chooseFor(null);
 
   useEffect(() => {
@@ -407,6 +424,7 @@ export function ClipPicker() {
             <PresenceLine presence={presence} lastSeen={lastSeen} now={now} withTime />
           </div>
         </div>
+        {down && <OfflineLine className="mt-4" />}
 
         {chips.length > 0 && (
           <div className="mt-4 flex gap-1.5">

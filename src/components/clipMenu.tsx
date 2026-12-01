@@ -32,6 +32,8 @@ import { useFriends } from "@/lib/friends";
 import { signInShareLabel } from "@/lib/pendingShare";
 import { shareAfterSignIn } from "@/lib/shareAfterSignIn";
 import type { Clip } from "@/lib/types";
+import { REACTIONS, canReact } from "@/lib/reactions";
+import { react } from "@/components/Reactions";
 
 /** What "Copy for Discord" aims at, from the setting "Discord upload limit". */
 export function discordTarget(): number {
@@ -304,6 +306,20 @@ export function useClipMenu() {
 
   return (trigger: MenuTrigger, clip: Clip, options: Options) => {
     const entries: MenuEntry[] = [];
+
+    // From a friend: the five reactions first, as the Inbox and the player have them.
+    if (canReact(clip)) {
+      const chosen = clip.received?.reaction ?? null;
+      entries.push({
+        kind: "choices",
+        label: "React",
+        options: REACTIONS,
+        chosen,
+        titleOf: (emoji) => (emoji === chosen ? "Take back" : `React with ${emoji}`),
+        onPick: (emoji) => react(clip, emoji),
+      });
+      entries.push({ kind: "separator" });
+    }
 
     if (options.onOpen) {
       entries.push({
