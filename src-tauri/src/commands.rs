@@ -2685,10 +2685,7 @@ pub async fn set_clip_portrait(
         let mut cam = clip
             .facecam
             .ok_or_else(|| "This clip has no camera.".to_string())?;
-        cam.portrait = crate::model::PortraitLayout {
-            split: portrait.split.clamp(0.25, 0.5),
-            game_x: portrait.game_x.clamp(0.0, 1.0),
-        };
+        cam.portrait = crate::model::clean_portrait(portrait);
         with_library(&state, |lib| {
             lib.set_facecam(&id, Some(&cam))
                 .map_err(|e| e.to_string())?;
@@ -3075,7 +3072,11 @@ pub fn portrait_job(clip: &Clip, length_ms: u64, out: (u32, u32)) -> PortraitJob
         None => (std::path::PathBuf::from(&clip.path), 0),
     };
     let cam = match (&view, &facts, clip.facecam.as_ref()) {
-        (Some(view), Some(facts), Some(row)) if row.layout.visible => {
+        // "Game only" leaves the camera out of the 9:16 frame altogether.
+        (Some(view), Some(facts), Some(row))
+            if row.layout.visible
+                && row.portrait.arrangement != crate::model::PortraitArrangement::GameOnly =>
+        {
             let video_start_us = crate::muxer::probe_video_start_us(&game).unwrap_or(0);
             let timing = cam_timing(
                 facts.cam_offset_us,

@@ -223,14 +223,16 @@ pub fn cam_filter(chain: &CamChain) -> String {
     graph
 }
 
-/// Where the parts of a 9:16 frame go, in its pixels. With a cam, the cam
-/// fills a band on top and the game, scaled to the rest's height, is cut to a
-/// window that `game_x` slides; without one, the game fits the width and sits
-/// in the middle. A blurred copy of the game fills everything behind.
+/// Where the parts of a 9:16 frame go, in its pixels. In a band the cam
+/// fills the top and the game, scaled to the rest's height, is cut to a
+/// window that `game_x` slides; in a corner, and without a cam, the game fits
+/// the width and sits in the middle, the corner cam a box placed like the
+/// landscape cam. A blurred copy of the game fills everything behind.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PortraitGeometry {
     pub out: (u32, u32),
-    pub band: Option<Rect>,
+    /// Where the cam goes: the band, the corner box, or nowhere.
+    pub cam_at: Option<Rect>,
     /// The game scaled to this before it is cut.
     pub game_scaled: (u32, u32),
     /// The cut of the scaled game.
@@ -245,13 +247,31 @@ pub fn portrait_geometry(
     layout: &crate::model::PortraitLayout,
     out: (u32, u32),
 ) -> PortraitGeometry {
+    use crate::model::PortraitArrangement;
     let (gw, gh) = (game.0.max(2) as f64, game.1.max(2) as f64);
     let (ow, oh) = out;
-    let Some(_) = cam else {
+    let arrangement = match cam {
+        Some(_) => layout.arrangement,
+        None => PortraitArrangement::GameOnly,
+    };
+    if arrangement != PortraitArrangement::Band {
         let h = even(gh * ow as f64 / gw).min(oh);
+        let cam_at = (arrangement == PortraitArrangement::Corner).then(|| {
+            cam_rect(
+                out,
+                &CamLayout {
+                    visible: true,
+                    x: layout.cam_x,
+                    y: layout.cam_y,
+                    size: layout.cam_size.clamp(0.12, 0.5),
+                    shape: CamShape::Rect,
+                    mirror: false,
+                },
+            )
+        });
         return PortraitGeometry {
             out,
-            band: None,
+            cam_at,
             game_scaled: (ow, h),
             game_crop: Rect {
                 x: 0,
@@ -261,7 +281,7 @@ pub fn portrait_geometry(
             },
             game_at: (0, even((oh - h) as f64 / 2.0).min(oh - h)),
         };
-    };
+    }
     let band_h = even(layout.split.clamp(0.25, 0.5) as f64 * oh as f64);
     let area_h = oh - band_h;
     // Cover the area: the larger scale wins, the window cuts the rest.
@@ -272,7 +292,7 @@ pub fn portrait_geometry(
     let y = even((scaled.1 - area_h) as f64 / 2.0).min(scaled.1 - area_h);
     PortraitGeometry {
         out,
-        band: Some(Rect {
+        cam_at: Some(Rect {
             x: 0,
             y: 0,
             w: ow,
@@ -350,8 +370,8 @@ pub fn portrait_filter(
         c.w, c.h, c.x, c.y, geometry.game_at.0, geometry.game_at.1
     );
     let mut last = "base".to_string();
-    if let (Some(cam), Some(band)) = (cam, geometry.band) {
-        // Cut the cam to the band's shape around its middle, then fill it.
+    if let (Some(cam), Some(band)) = (cam, geometry.cam_at) {
+        // Cut the cam to the box's shape around its middle, then fill it.
         let (cw, ch) = (cam.size.0.max(2) as f64, cam.size.1.max(2) as f64);
         let band_aspect = band.w as f64 / band.h as f64;
         let (kw, kh) = if cw / ch > band_aspect {
@@ -1166,11 +1186,15 @@ mod tests {
     }
 
     fn portrait(split: f32, game_x: f32) -> crate::model::PortraitLayout {
-        crate::model::PortraitLayout { split, game_x }
+        crate::model::PortraitLayout {
+            split,
+            game_x,
+            ..Default::default()
+        }
     }
 
     fn even_all(g: &PortraitGeometry) -> bool {
-        let rects = [g.game_crop].into_iter().chain(g.band);
+        let rects = [g.game_crop].into_iter().chain(g.cam_at);
         rects
             .into_iter()
             .all(|r| [r.x, r.y, r.w, r.h].iter().all(|v| v % 2 == 0))
@@ -1303,7 +1327,7 @@ mod tests {
         };
         let left = at(0.0);
         assert_eq!(
-            left.band,
+            left.cam_at,
             Some(Rect {
                 x: 0,
                 y: 0,
@@ -1342,7 +1366,7 @@ mod tests {
     #[test]
     fn portrait_without_a_cam_centres_the_game_on_a_blurred_fill() {
         let g = portrait_geometry((1920, 1080), None, &portrait(0.35, 0.5), (1080, 1920));
-        assert_eq!(g.band, None);
+        assert_eq!(g.cam_at, None);
         assert_eq!(g.game_scaled, (1080, 608));
         assert_eq!(g.game_at, (0, 656));
         let graph = portrait_filter(&g, None, None);
@@ -1350,6 +1374,99 @@ mod tests {
         assert!(graph.contains("overlay=x=0:y=656"), "{graph}");
         assert!(!graph.contains("[1:v]"), "no cam input: {graph}");
         assert!(graph.ends_with("[v]"), "{graph}");
+    }
+
+    fn arranged(arrangement: crate::model::PortraitArrangement) -> crate::model::PortraitLayout {
+        crate::model::PortraitLayout {
+            arrangement,
+            ..portrait(0.3, 0.5)
+        }
+    }
+
+    /// The 9:16 templates' rectangles, at the frame an export starts from and
+    /// at a smaller one a thin budget steps down to. The TS twin
+    /// (camGeometry.test.ts) checks the same vectors.
+    #[test]
+    fn each_arrangement_lays_the_frame_out() {
+        use crate::model::PortraitArrangement::{Band, Corner, GameOnly};
+        let cam = Some((1280, 720));
+        let band = portrait_geometry((1920, 1080), cam, &arranged(Band), (1080, 1920));
+        assert_eq!(
+            band.cam_at,
+            Some(Rect {
+                x: 0,
+                y: 0,
+                w: 1080,
+                h: 576
+            })
+        );
+        assert_eq!(
+            (band.game_scaled, band.game_crop.x, band.game_at),
+            ((2390, 1344), 656, (0, 576))
+        );
+        let small = portrait_geometry((1920, 1080), cam, &arranged(Band), (720, 1280));
+        assert_eq!(small.cam_at.map(|r| r.h), Some(384));
+        assert_eq!((small.game_scaled, small.game_crop.x), ((1592, 896), 436));
+
+        let corner = portrait_geometry((1920, 1080), cam, &arranged(Corner), (1080, 1920));
+        assert_eq!(
+            corner.cam_at,
+            Some(Rect {
+                x: 48,
+                y: 230,
+                w: 548,
+                h: 308
+            })
+        );
+        assert_eq!(
+            (corner.game_scaled, corner.game_crop.x, corner.game_at),
+            ((1080, 608), 0, (0, 656))
+        );
+        let small = portrait_geometry((1920, 1080), cam, &arranged(Corner), (720, 1280));
+        assert_eq!(
+            small.cam_at,
+            Some(Rect {
+                x: 32,
+                y: 154,
+                w: 362,
+                h: 204
+            })
+        );
+        assert_eq!((small.game_scaled, small.game_at), ((720, 406), (0, 438)));
+
+        let alone = portrait_geometry((1920, 1080), cam, &arranged(GameOnly), (1080, 1920));
+        assert_eq!(alone.cam_at, None);
+        assert_eq!(
+            alone,
+            portrait_geometry((1920, 1080), None, &arranged(Band), (1080, 1920)),
+            "game only is the frame of a clip without a cam"
+        );
+        for arrangement in [Band, Corner, GameOnly] {
+            for game in [(1920, 1080), (2560, 1080), (1366, 768)] {
+                for out in [(1080, 1920), (720, 1280), (480, 854)] {
+                    let g = portrait_geometry(game, cam, &arranged(arrangement), out);
+                    assert!(even_all(&g), "{arrangement:?} {game:?} {out:?}: {g:?}");
+                    if let Some(r) = g.cam_at {
+                        assert!(r.x + r.w <= out.0 && r.y + r.h <= out.1, "{g:?}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// The corner box is laid over the game like the band, from the same rect.
+    #[test]
+    fn the_corner_cam_is_scaled_to_its_box() {
+        let g = portrait_geometry(
+            (1920, 1080),
+            Some((1280, 720)),
+            &arranged(crate::model::PortraitArrangement::Corner),
+            (1080, 1920),
+        );
+        let graph = portrait_filter(&g, Some(&portrait_cam(vec![])), None);
+        assert!(graph.contains("scale=548:308[cam]"), "{graph}");
+        assert!(graph.contains("overlay=x=48:y=230"), "{graph}");
+        assert!(graph.contains("overlay=x=0:y=656[base]"), "{graph}");
     }
 
     fn portrait_cam(gaps: Vec<(u64, u64)>) -> PortraitCam {
@@ -1414,7 +1531,7 @@ mod tests {
             )),
             "{graph}"
         );
-        let band = g.band.unwrap();
+        let band = g.cam_at.unwrap();
         assert!(
             graph.contains(&format!("scale={}:{}[cam]", band.w, band.h)),
             "{graph}"

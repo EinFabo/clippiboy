@@ -37,6 +37,7 @@ import { useShare } from "@/lib/share";
 import { useGrants } from "@/lib/useGrants";
 import { ReactionBar, ReactionsPill } from "@/components/Reactions";
 import { useMarkSeen } from "@/lib/useMarkSeen";
+import { mockFacecamView } from "@/lib/mock";
 import type { Clip, ClipEdit, FacecamView, PortraitLayout } from "@/lib/types";
 
 interface Props {
@@ -212,7 +213,11 @@ export function ClipPlayer({
   const camState = clip?.facecam?.state;
   useEffect(() => {
     setCamView(null);
-    if (!inTauri || !camId) return;
+    if (!camId) return;
+    if (!inTauri) {
+      setCamView(mockFacecamView(useEngine.getState().clips.find((c) => c.id === camId)));
+      return;
+    }
     let gone = false;
     void api
       .clipFacecamView(camId)
@@ -238,10 +243,12 @@ export function ClipPlayer({
   const [portraitOn, setPortraitOn] = useState(false);
   const savedPortrait = clip?.facecam?.portrait ?? null;
   const [portraitDraft, setPortraitDraft] = useState<PortraitLayout | null>(savedPortrait);
-  const savedPortraitKey = savedPortrait ? `${savedPortrait.split}:${savedPortrait.gameX}` : "";
+  const savedPortraitKey = savedPortrait ? JSON.stringify(savedPortrait) : "";
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => setPortraitDraft(savedPortrait), [clip?.id, savedPortraitKey]);
   useEffect(() => setPortraitOn(false), [clip?.id]);
+  // The areas TikTok and Shorts cover, drawn over the 9:16 preview only.
+  const [safeZones, setSafeZones] = useState(false);
   const setClipPortrait = useEngine((s) => s.setClipPortrait);
   const stageSize = useStageSize(frame);
   /**
@@ -1022,6 +1029,13 @@ export function ClipPlayer({
             onBake: () => void bakeCam(),
             portrait: portraitOn,
             onPortrait: setPortraitOn,
+            portraitLayout: portraitDraft,
+            onPortraitLayout: (layout) => {
+              setPortraitDraft(layout);
+              void setClipPortrait(clip.id, layout);
+            },
+            safeZones,
+            onSafeZones: setSafeZones,
           }
         : null;
 
@@ -1247,6 +1261,7 @@ export function ClipPlayer({
                       layout: portraitDraft,
                       onChange: setPortraitDraft,
                       onCommit: (layout) => void setClipPortrait(clip.id, layout),
+                      safeZones,
                     }
                   : null
               }

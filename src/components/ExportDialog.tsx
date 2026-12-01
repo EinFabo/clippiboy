@@ -7,6 +7,7 @@ import { BusyRing } from "@/components/ui/BusyVeil";
 import { api, events, inTauri } from "@/lib/ipc";
 import { clipName } from "@/lib/format";
 import { planExport, roundMb } from "@/lib/exportPlan";
+import { overShortsLimit } from "@/lib/portraitTemplates";
 import { cn } from "@/lib/cn";
 import { DISCORD_LIMITS, discordMb } from "@/lib/discord";
 import { useEngine } from "@/store";
@@ -217,6 +218,9 @@ export function ExportDialog({
             will be about {plan.expectedMb} MB. Trim it first, or pick a
             larger size.
           </p>
+        )}
+        {portrait && overShortsLimit(clip.durationMs) && (
+          <p className="mt-1 text-xs text-warn">Longer than 3:00 — YouTube Shorts stop at 3 minutes</p>
         )}
         {!portrait && plan.height < clip.height && (
           <p className="mt-1 text-xs text-ink-faint">
