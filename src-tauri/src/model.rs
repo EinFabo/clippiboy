@@ -432,6 +432,20 @@ pub struct FriendsConfig {
     /// "Using ClippiBoy" in your Discord status, through the Discord app on
     /// this PC (`presence.rs`).
     pub discord_status: bool,
+    /// The Overview's "Show it to your friends" card, shown once: for the
+    /// first clip saved while signed in without friends (`coldStart.ts`).
+    pub share_card: ShareCard,
+}
+
+/// Where the once-only share card stands. A config from before 1.1 has
+/// neither field and starts at "not shown yet".
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ShareCard {
+    /// The clip it is for, once one was saved.
+    pub clip: Option<String>,
+    /// Shared, closed, or another clip came after: never again.
+    pub done: bool,
 }
 
 impl Default for FriendsConfig {
@@ -454,6 +468,7 @@ impl Default for FriendsConfig {
             name_on_links: true,
             friend_on_links: true,
             discord_status: true,
+            share_card: ShareCard::default(),
         }
     }
 }

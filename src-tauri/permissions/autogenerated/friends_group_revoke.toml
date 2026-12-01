@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-friends-group-revoke"
+description = "Enables the friends_group_revoke command without any pre-configured scope."
+commands.allow = ["friends_group_revoke"]
+
+[[permission]]
+identifier = "deny-friends-group-revoke"
+description = "Denies the friends_group_revoke command without any pre-configured scope."
+commands.deny = ["friends_group_revoke"]

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-friends-group-join"
+description = "Enables the friends_group_join command without any pre-configured scope."
+commands.allow = ["friends_group_join"]
+
+[[permission]]
+identifier = "deny-friends-group-join"
+description = "Denies the friends_group_join command without any pre-configured scope."
+commands.deny = ["friends_group_join"]

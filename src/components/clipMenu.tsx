@@ -28,6 +28,9 @@ import { leaveOutEntries } from "@/lib/leaveOutEntry";
 import { timeLeft, useLinks } from "@/lib/links";
 import { linkReason, shareAsLinkLabel } from "@/lib/linkReason";
 import { postLabel, useWebhook, webhookApi } from "@/lib/webhook";
+import { useFriends } from "@/lib/friends";
+import { signInShareLabel } from "@/lib/pendingShare";
+import { shareAfterSignIn } from "@/lib/shareAfterSignIn";
 import type { Clip } from "@/lib/types";
 
 /** What "Copy for Discord" aims at, from the setting "Discord upload limit". */
@@ -132,6 +135,20 @@ function linkEntries(clip: Clip, before?: BeforeShare): MenuEntry[] {
         label: "Delete share link",
         icon: <IconTrash className={icon} />,
         onSelect: () => void remove(clip.id),
+      },
+    ];
+  }
+  // Signed out: the item signs in, and the link follows by itself.
+  if (!useFriends.getState().signedIn) {
+    return [
+      {
+        kind: "item",
+        label: signInShareLabel("link"),
+        icon: <IconLink className={icon} />,
+        disabled: !inTauri,
+        onSelect: readied(clip, before, (now) =>
+          shareAfterSignIn("link", now.id, () => void create(now.id, now.title ?? "Clip")),
+        ),
       },
     ];
   }
@@ -246,14 +263,15 @@ export function shareEntries(
   // The Discord channel connected in Settings → Sharing.
   const webhook = useWebhook.getState();
   if (webhook.connected) {
+    const post = (now: Clip) => void run(webhookApi.post(now.id), `Posting to ${webhook.guild ?? "Discord"}…`);
+    // Signed out, the post waits for a sign-in, as a share link does.
+    const signedIn = useFriends.getState().signedIn;
     entries.push({
       kind: "item",
-      label: postLabel(webhook, clip.id),
+      label: signedIn ? postLabel(webhook, clip.id) : signInShareLabel("post"),
       icon: <IconSend className={icon} />,
       disabled: !inTauri || webhook.posting.includes(clip.id),
-      onSelect: readied(clip, before, (now) =>
-        void run(webhookApi.post(now.id), `Posting to ${webhook.guild ?? "Discord"}…`),
-      ),
+      onSelect: readied(clip, before, (now) => (signedIn ? post(now) : shareAfterSignIn("post", now.id, () => post(now)))),
     });
   }
   // Recordings only: a still is small already, and the arithmetic here is all

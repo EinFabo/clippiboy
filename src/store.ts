@@ -390,7 +390,8 @@ export const useEngine = create<EngineState>((set, get) => ({
       // Browser mode: load the mocks, simulate levels.
       set({
         ready: true,
-        config: mock.mockConfig,
+        // `?mock=lonely,shared` sets the Overview's share card on the newest clip.
+        config: mock.mockShareConfig(mock.mockConfig, mock.mockClips, window.location.search),
         devices: mock.mockDevices,
         processes: mock.mockProcesses,
         appCapture: true,

@@ -47,11 +47,11 @@ import type { Clip, FriendPresence, FriendUser, Transfer } from "@/lib/types";
 import { useEngine } from "@/store";
 import { toast } from "@/lib/toastBus";
 import { useFullscreenHost } from "@/lib/useFullscreenHost";
-import { AddFriendForm, AnswerLeft, Avatar } from "@/routes/Friends";
+import { AddFriendForm, AnswerLeft, Avatar, ColdStartShort } from "@/routes/Friends";
 import { Button } from "@/components/ui/Button";
 import { Pill } from "@/components/ui/Card";
 import { ProgressBar } from "@/components/ui/ProgressBar";
-import { IconCheck, IconClock, IconClose, IconGamepad, IconHeart, IconLink, IconPlus, IconRetry, IconSend } from "@/components/icons";
+import { IconCheck, IconClock, IconClose, IconGamepad, IconHeart, IconLink, IconRetry, IconSend } from "@/components/icons";
 
 /** The dim behind both pickers and their panel. */
 const DIM = "fixed inset-0 z-50 grid place-items-center bg-black/60 backdrop-blur-sm";
@@ -297,12 +297,7 @@ export function SharePicker() {
             adding ? (
               <AddFriendForm me={me} className="px-1 pt-1" />
             ) : (
-              <div className="flex items-center gap-3 rounded-inner bg-elevated py-2 pr-2 pl-4">
-                <p className="flex-1 text-sm text-ink-muted">No friends yet.</p>
-                <Button size="sm" variant="primary" icon={<IconPlus className="h-4 w-4" />} onClick={() => setAdding(true)}>
-                  Add friend
-                </Button>
-              </div>
+              <ColdStartShort me={me} onAdd={() => setAdding(true)} />
             )
           ) : (
             <>

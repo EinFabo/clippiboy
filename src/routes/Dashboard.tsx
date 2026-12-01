@@ -5,8 +5,12 @@ import { Card, Pill, SectionTitle } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
 import { ClipPlayer } from "@/components/ClipPlayer";
 import { ShotViewer } from "@/components/ShotViewer";
-import { ShareMenuButton, copyEntries, discordCopyState } from "@/components/clipMenu";
-import { IconCamera, IconCopy, IconRecord, IconScissors } from "@/components/icons";
+import { ShareMenuButton, copyEntries, copyForDiscord, discordCopyState } from "@/components/clipMenu";
+import { IconCamera, IconClose, IconCopy, IconFriends, IconLink, IconRecord, IconScissors } from "@/components/icons";
+import { shareCard } from "@/lib/coldStart";
+import { useFriends } from "@/lib/friends";
+import { useLinks } from "@/lib/links";
+import { writeShareCard } from "@/lib/shareCardWatch";
 import { clipName, formatAgo, formatDuration, formatSize } from "@/lib/format";
 import { fileUrl } from "@/lib/ipc";
 import type { Route } from "@/components/NavBar";
@@ -339,6 +343,8 @@ export function Dashboard({ onNavigate }: { onNavigate: (r: Route) => void }) {
         )}
       </div>
 
+      <ShareCard />
+
       <section className="pt-4">
         <SectionTitle
           title="Latest"
@@ -400,6 +406,63 @@ export function Dashboard({ onNavigate }: { onNavigate: (r: Route) => void }) {
           />
         ))}
     </div>
+  );
+}
+
+/**
+ * Once, after the first clip saved signed in without friends: two ways to
+ * show it around that need nobody to have ClippiBoy. Using either, or the X,
+ * ends it for good; so does the next clip (`shareCard`).
+ */
+function ShareCard() {
+  const clips = useEngine((s) => s.clips);
+  const stored = useEngine((s) => s.config.friends.shareCard);
+  const card = stored ?? { clip: null, done: false };
+  const signedIn = useFriends((s) => s.signedIn);
+  const loaded = useFriends((s) => s.loaded);
+  const friends = useFriends((s) => s.lists.friends.length);
+  // Only to show: the claiming and ending happen in shareCardWatch, all along.
+  const clip = shareCard({ card, clips, before: null, signedIn, loaded, friends }).show;
+  // Subscribed so the button follows a shrink that starts or ends.
+  const shrinking = useDiscordCopies((s) => (clip ? s.busy.has(clip.id) : false));
+  if (!clip) return null;
+  const done = () => writeShareCard({ clip: clip.id, done: true });
+  return (
+    <Card className="flex items-center gap-4 px-5 py-4">
+      <span className="grid h-9 w-9 shrink-0 place-items-center rounded-pill bg-accent/15 text-accent-bright">
+        <IconFriends className="h-[18px] w-[18px]" />
+      </span>
+      <p className="min-w-0 flex-1 text-sm font-semibold">Show it to your friends — they don't need ClippiBoy to watch</p>
+      <Button
+        size="sm"
+        icon={<IconLink className="h-4 w-4" />}
+        onClick={() => {
+          void useLinks.getState().create(clip.id, clip.title ?? "Clip");
+          done();
+        }}
+      >
+        Share as link
+      </Button>
+      <Button
+        size="sm"
+        icon={<IconCopy className="h-4 w-4" />}
+        disabled={shrinking || discordCopyState(clip) === "tooLong"}
+        onClick={() => {
+          void copyForDiscord(clip);
+          done();
+        }}
+      >
+        {shrinking ? "Shrinking…" : "Copy for Discord"}
+      </Button>
+      <button
+        aria-label="Close"
+        title="Close"
+        onClick={done}
+        className="grid h-8 w-8 shrink-0 place-items-center rounded-pill text-ink-muted transition-colors hover:bg-hover hover:text-ink"
+      >
+        <IconClose className="h-4 w-4" />
+      </button>
+    </Card>
   );
 }
 
