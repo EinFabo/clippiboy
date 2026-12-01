@@ -117,6 +117,58 @@ export function clearInviteCookie(): string {
   return `${INVITE_COOKIE}=; Domain=${COOKIE_DOMAIN}; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax`;
 }
 
+// --- Group links ----------------------------------------------------------------
+//
+// The same cookie flow for clippiboy.com/g/<code> (groups.ts), under a cookie
+// and a label of its own: an invite token is no group ticket and the other
+// way round, and the two clicks never overwrite each other.
+
+export const GROUP_COOKIE = "cb_group";
+/** A group link lives seven days, so its ticket need not outlive that. */
+export const GROUP_TICKET_TTL_MS = 7 * DAY_MS;
+const GROUP_LABEL = "clippiboy-group:v1:";
+
+/** `<group code>.<expiry in seconds, base 36>.<HMAC-SHA256>`. */
+export async function signGroupTicket(secret: string, code: string, now: number): Promise<string> {
+  const expires = Math.floor((now + GROUP_TICKET_TTL_MS) / 1000).toString(36);
+  const body = `${code}.${expires}`;
+  const mac = await crypto.subtle.sign("HMAC", await hmacKey(secret), new TextEncoder().encode(GROUP_LABEL + body));
+  return `${body}.${base64url(new Uint8Array(mac))}`;
+}
+
+export interface GroupTicket {
+  code: string;
+  /** When the click was, ms since the epoch. */
+  issuedAt: number;
+}
+
+/** Which group and when, or null for anything forged, mangled or expired. */
+export async function verifyGroupTicket(secret: string, token: string, now: number): Promise<GroupTicket | null> {
+  const parts = token.split(".");
+  if (parts.length !== 3) return null;
+  const [code, expires, mac] = parts;
+  if (!/^[A-Z0-9]{12}$/.test(code) || !/^[0-9a-z]{1,10}$/.test(expires)) return null;
+  const signature = fromBase64url(mac);
+  if (!signature) return null;
+  const valid = await crypto.subtle.verify(
+    "HMAC",
+    await hmacKey(secret),
+    signature,
+    new TextEncoder().encode(`${GROUP_LABEL}${code}.${expires}`),
+  );
+  if (!valid) return null;
+  const expiresAt = parseInt(expires, 36) * 1000;
+  return expiresAt > now ? { code, issuedAt: expiresAt - GROUP_TICKET_TTL_MS } : null;
+}
+
+export function groupCookie(token: string): string {
+  return `${GROUP_COOKIE}=${token}; Domain=${COOKIE_DOMAIN}; Path=/; Max-Age=${GROUP_TICKET_TTL_MS / 1000}; HttpOnly; Secure; SameSite=Lax`;
+}
+
+export function clearGroupCookie(): string {
+  return `${GROUP_COOKIE}=; Domain=${COOKIE_DOMAIN}; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax`;
+}
+
 /**
  * Was the click on our own page? A cookie for a request sent at the next
  * sign-in is worth something to whoever is named in it: another site that

@@ -1,5 +1,5 @@
-// Runs requests, acceptance, live presence, invisibility and blocking against
-// a local `wrangler dev` with two test accounts — no Discord needed. See
+// Runs requests, acceptance, live presence, invisibility, blocking and group
+// links against a local `wrangler dev` with three test accounts — no Discord needed. See
 // README.md → Test for the whole run.
 //
 //   node scripts/e2e.mjs --seed > seed.sql
@@ -30,15 +30,18 @@ if (process.argv.includes("--seed")) {
   const seed = {
     a: { token: randomBytes(32).toString("base64url"), id: "00000000-0000-4000-8000-00000000000a" },
     b: { token: randomBytes(32).toString("base64url"), id: "00000000-0000-4000-8000-00000000000b" },
+    c: { token: randomBytes(32).toString("base64url"), id: "00000000-0000-4000-8000-00000000000c" },
   };
   writeFileSync(TOKENS, JSON.stringify(seed, null, 2));
   const now = Date.now();
   console.log(`INSERT INTO users (id, discord_id, username, display_name, avatar, friend_code, created_at) VALUES
   ('${seed.a.id}', 'test-a', 'testalpha', 'Test Alpha', NULL, '${code()}', ${now}),
-  ('${seed.b.id}', 'test-b', 'testbravo', 'Test Bravo', NULL, '${code()}', ${now});
+  ('${seed.b.id}', 'test-b', 'testbravo', 'Test Bravo', NULL, '${code()}', ${now}),
+  ('${seed.c.id}', 'test-c', 'testcharlie', 'Test Charlie', NULL, '${code()}', ${now});
 INSERT INTO sessions (token_hash, user_id, created_at, last_used) VALUES
   ('${hash(seed.a.token)}', '${seed.a.id}', ${now}, ${now}),
-  ('${hash(seed.b.token)}', '${seed.b.id}', ${now}, ${now});`);
+  ('${hash(seed.b.token)}', '${seed.b.id}', ${now}, ${now}),
+  ('${hash(seed.c.token)}', '${seed.c.id}', ${now}, ${now});`);
   process.exit(0);
 }
 const target = e2eTarget(process.env.FRIENDS_SERVER, process.argv.slice(2));
@@ -48,7 +51,7 @@ if ("error" in target) {
 }
 const BASE = target.base;
 console.log(`Against ${BASE}`);
-const { a: A, b: B } = JSON.parse(readFileSync(TOKENS, "utf8"));
+const { a: A, b: B, c: C } = JSON.parse(readFileSync(TOKENS, "utf8"));
 
 async function api(who, method, path, body) {
   const res = await fetch(BASE + path, {
@@ -232,6 +235,67 @@ const stray = await api(A, "DELETE", `/friends/${crypto.randomUUID()}`);
 check("unfriending a stranger is fine", stray.status === 200, stray);
 check("unfriending a stranger tells nobody", (await waitFor(sa3.inbox, (m) => m.t === "friends", 2000)) === null);
 sa3.ws.close();
+
+// Group links: whoever joins becomes friends with everyone in it, a block left out.
+if (C) {
+  // The steps above spent most of A's and B's friend limit (ten a minute).
+  console.log("… a minute's rest for the friend limit");
+  await sleep(61_000);
+  for (const [x, y] of [[A, C], [B, C]]) {
+    await api(x, "DELETE", `/friends/${y.id}`);
+    await api(x, "DELETE", `/blocks/${y.id}`);
+    await api(y, "DELETE", `/blocks/${x.id}`);
+  }
+  await api(A, "DELETE", `/friends/${B.id}`);
+  for (const old of (await api(A, "GET", "/groups")).data?.groups ?? []) await api(A, "DELETE", `/groups/${old.code}`);
+  const made = await api(A, "POST", "/groups");
+  const link = made.data?.groups?.[0];
+  check("A makes a group link", made.status === 200 && /^[A-Z2-9]{12}$/.test(link?.code) && link.members === 1, made);
+  check("the link lives seven days", Math.abs(link.expiresAt - link.createdAt - 7 * 86_400_000) < 1000, link);
+  const page = await fetch(`${BASE}/g/${link.code}`);
+  check("the group page opens", page.status === 200 && (await page.text()).includes("1 person is in"), page.status);
+  check("a made-up group page is not found", (await fetch(`${BASE}/g/ABCDEFGHJKMN`)).status === 404);
+  const sc = await socket(C, "C");
+  sc.ws.send(JSON.stringify({ t: "hello", invisible: false, game: null, since: null }));
+  await waitFor(sc.inbox, (m) => m.t === "snapshot");
+  // C blocked B before: C and B stay apart, A takes both.
+  check("C blocks B", (await api(C, "POST", `/blocks/${B.id}`)).status === 200);
+  await waitFor(sc.inbox, (m) => m.t === "friends", 2000);
+  const bJoins = await api(B, "POST", `/groups/${link.code.toLowerCase()}/join`);
+  check("B joins, friends with A", bJoins.status === 200 && bJoins.data.friends === 1, bJoins);
+  check("B joins no second time", (await api(B, "POST", `/groups/${link.code}/join`)).status === 409);
+  check("the owner joins no second time", (await api(A, "POST", `/groups/${link.code}/join`)).status === 409);
+  const cJoins = await api(C, "POST", `/groups/${link.code}/join`);
+  check("C joins, friends with A but not with B", cJoins.status === 200 && cJoins.data.friends === 1, cJoins);
+  check("C is told its lists changed", !!(await waitFor(sc.inbox, (m) => m.t === "friends")));
+  check("with a fresh presence snapshot", !!(await waitFor(sc.inbox, (m) => m.t === "snapshot")));
+  const friendsOfA = (await api(A, "GET", "/friends")).data.friends.map((f) => f.id).sort();
+  check("A is friends with B and C", JSON.stringify(friendsOfA) === JSON.stringify([B.id, C.id].sort()), friendsOfA);
+  const friendsOfC = (await api(C, "GET", "/friends")).data.friends.map((f) => f.id);
+  check("C is not friends with B", JSON.stringify(friendsOfC) === JSON.stringify([A.id]), friendsOfC);
+  const listed = (await api(A, "GET", "/groups")).data.groups[0];
+  check("the owner sees three in", listed?.members === 3, listed);
+  check("only the owner takes it back", (await api(B, "DELETE", `/groups/${link.code}`)).data?.groups?.length === 0);
+  check("still there for the owner", (await api(A, "GET", "/groups")).data.groups.length === 1);
+  check("a fourth link is refused", await (async () => {
+    await api(A, "POST", "/groups");
+    await api(A, "POST", "/groups");
+    return (await api(A, "POST", "/groups")).status === 409;
+  })());
+  const after = await api(A, "DELETE", `/groups/${link.code}`);
+  check("the owner takes it back", after.status === 200 && !after.data.groups.some((g) => g.code === link.code), after);
+  check("a taken-back link is not found", (await fetch(`${BASE}/g/${link.code}`)).status === 404);
+  const late = await api(B, "POST", `/groups/${link.code}/join`);
+  check("nobody joins a taken-back link", late.status === 404, late);
+  check("its friendships stay", (await api(A, "GET", "/friends")).data.friends.length === 2);
+  for (const old of (await api(A, "GET", "/groups")).data.groups) await api(A, "DELETE", `/groups/${old.code}`);
+  await api(C, "DELETE", `/blocks/${B.id}`);
+  await api(A, "DELETE", `/friends/${C.id}`);
+  await api(A, "DELETE", `/friends/${B.id}`);
+  sc.ws.close();
+} else {
+  console.log("SKIP group links: seed again for the third account");
+}
 
 check("exchange with junk refused", (await fetch(BASE + "/auth/exchange", { method: "POST", body: JSON.stringify({ code: "x", verifier: "y" }) })).status === 400);
 const start = await fetch(BASE + "/auth/start?challenge=" + "a".repeat(43), { redirect: "manual" });

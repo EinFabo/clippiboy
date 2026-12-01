@@ -118,7 +118,7 @@ export function isJsonObject(value: unknown): value is Record<string, unknown> {
  * general one, or null. These are the routes whose calls write the most for
  * the least: an upload that fails (each try a row and two R2 writes), a poster,
  * the start of a channel connection (a row, deleted again), and friend changes
- * that can be undone and done again. A friend request counts only once it
+ * that can be undone and done again, group links among them. A friend request counts only once it
  * writes something (see `requestTo` in index.ts): a mistyped name must not run
  * into it.
  */
@@ -129,5 +129,8 @@ export function writeBudget(method: string, path: string): "share" | "connect" |
   if (method === "PATCH" && path === "/me") return "friend";
   if (method === "DELETE" && /^\/friends\/[0-9a-f-]{36}$/.test(path)) return "friend";
   if ((method === "POST" || method === "DELETE") && /^\/blocks\/[0-9a-f-]{36}$/.test(path)) return "friend";
+  // Group links: a join can write two dozen friendships at once.
+  if (method === "POST" && /^\/groups(\/[A-Za-z0-9]+\/join)?$/.test(path)) return "friend";
+  if (method === "DELETE" && /^\/groups\/[A-Za-z0-9]+$/.test(path)) return "friend";
   return null;
 }

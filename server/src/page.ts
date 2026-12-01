@@ -178,19 +178,69 @@ export function renderInvite(d: InviteData): string {
     text = "ClippiBoy keeps the last minutes of your game, so you can save the best moment after it happened. Free for Windows.";
     actions = `${d.add ? `<a class="btn" href="${escapeHtml(d.add)}">Add as friend</a>` : ""}<a class="btn${d.add ? " alt" : ""}" href="${d.site}">Get ClippiBoy</a>`;
   }
-  return `${head(d.site, title.endsWith("ClippiBoy") ? title : `${title} · ClippiBoy`)}
+  return inviteFrame(d.site, title, picture, heading, text, actions);
+}
+
+export interface GroupData {
+  site: string;
+  /** No such link; the link itself; or the page after "Join". */
+  state: "invalid" | "group" | "joining";
+  /** People in it so far, the owner included. */
+  members: number;
+  /** Where "Join" goes (state "group"). */
+  join: string | null;
+  /** `clippiboy://group?code=…` for those who have the app already (state "joining"). */
+  open: string | null;
+}
+
+/**
+ * clippiboy.com/g/<code>, a group link — and the page after "Join". Names
+ * nobody: whoever has the link sees how many are in, not who.
+ */
+export function renderGroup(d: GroupData): string {
+  let title: string;
+  let heading: string;
+  let text: string;
+  let actions: string;
+  let picture = logo("big", false);
+  const people = `${d.members} ${d.members === 1 ? "person is" : "people are"} in so far.`;
+  if (d.state === "invalid") {
+    title = "Group link not found";
+    heading = "This group link isn't valid";
+    text = "It has expired or was taken back. Ask whoever sent it for a new one.";
+    actions = `<a class="btn" href="${d.site}">Get ClippiBoy</a>`;
+    picture = logo("faded", false);
+  } else if (d.state === "joining") {
+    title = "Join the group";
+    heading = "Almost there";
+    text = `Get ClippiBoy and sign in with Discord — you join the group by itself.<br>Already use ClippiBoy? Open it and join there.`;
+    actions = `<a class="btn" href="${d.site}/get/invite">Get ClippiBoy</a>${
+      d.open ? `<a class="btn alt" href="${escapeHtml(d.open)}">Open ClippiBoy</a>` : ""
+    }`;
+  } else {
+    title = "Join a group on ClippiBoy";
+    heading = title;
+    text = `Everyone who joins this link becomes friends with everyone else in it, to send each other clips. ${people}`;
+    actions = `${d.join ? `<a class="btn" href="${escapeHtml(d.join)}">Join</a>` : ""}<a class="btn${d.join ? " alt" : ""}" href="${d.site}">Get ClippiBoy</a>`;
+  }
+  return inviteFrame(d.site, title, picture, heading, text, actions);
+}
+
+/** The frame of the invite and group pages: the logo or a face, a heading, a line, the buttons. */
+function inviteFrame(site: string, title: string, picture: string, heading: string, text: string, actions: string): string {
+  return `${head(site, title.endsWith("ClippiBoy") ? title : `${title} · ClippiBoy`)}
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="ClippiBoy">
 <meta property="og:title" content="${title}">
 <meta property="og:description" content="Clip your best moments after they happened. ClippiBoy keeps the last minutes of your game — free for Windows.">
-<meta property="og:image" content="${d.site}/img/logo.png">
+<meta property="og:image" content="${site}/img/logo.png">
 <meta property="og:image:type" content="image/png">
 <meta property="og:image:width" content="512">
 <meta property="og:image:height" content="512">
 <meta property="og:image:alt" content="ClippiBoy logo">
 <meta name="twitter:card" content="summary">
 <style>
-${baseCss(d.site)}
+${baseCss(site)}
 .invite{position:relative;max-width:640px;margin:48px auto 0;display:grid;place-items:center;text-align:center;padding:48px 28px;background:radial-gradient(ellipse at 50% 30%,rgb(139 92 246/.16),transparent 65%),var(--surface);border:1px solid var(--line);border-radius:20px;box-shadow:0 30px 80px -20px rgb(0 0 0/.7)}
 .invite svg.big,.invite svg.faded{width:84px;height:84px}.invite svg.faded{opacity:.55;filter:grayscale(.35)}
 .face img,.face .initial{width:72px;height:72px;border-radius:999px;background:var(--elevated);object-fit:cover;display:grid;place-items:center;margin:0 auto;font-weight:650;font-size:28px;box-shadow:0 0 0 4px rgb(139 92 246/.35)}
@@ -199,7 +249,7 @@ ${baseCss(d.site)}
 .actions{display:flex;flex-wrap:wrap;justify-content:center;gap:10px;margin-top:24px}
 @media (max-width:560px){.invite{padding:40px 20px;border-radius:14px}.invite h1{font-size:20px}}
 </style></head><body><div class="hero"></div><main>
-<header><a class="brand" href="${d.site}">${logo("mark", false)}ClippiBoy</a></header>
+<header><a class="brand" href="${site}">${logo("mark", false)}ClippiBoy</a></header>
 <div class="invite"><div>${picture}<h1>${heading}</h1><p>${text}</p><div class="actions">${actions}</div></div></div>
 </main></body></html>`;
 }
