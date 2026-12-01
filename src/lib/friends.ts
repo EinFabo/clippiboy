@@ -3,6 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import { create } from "zustand";
 import { inTauri } from "./ipc";
 import { isSignInReason, nextDrop, signInFailed, signedOutUnasked, type Drop } from "./friendsPage";
+import { mockFriends } from "./mock";
 import type { FriendPresence, FriendsView } from "./types";
 
 /**
@@ -60,6 +61,10 @@ export const useFriends = create<FriendsView>(() => empty);
 if (inTauri) {
   void listen<FriendsView>("friends-state", (event) => useFriends.setState(event.payload, true));
   void invoke<FriendsView>("friends_state").then((view) => useFriends.setState(view, true));
+} else {
+  // Browser mode: `?mock=friends` signs in with a few friends.
+  const mocked = mockFriends(window.location.search);
+  if (mocked) useFriends.setState(mocked.view, true);
 }
 
 /**
@@ -138,8 +143,8 @@ export function cancelSignIn(): void {
   void friendsApi.cancelSignIn();
 }
 
-/** Can a clip go to them right now? Online and not busy — like Quick Share,
- *  there is no mailbox for the others. */
+/** Can a clip go to them right now? Online and not busy — for the others it
+ *  waits in the outbox until they are (`outbox.rs`). */
 export function canReceive(presence: FriendPresence | null | undefined): boolean {
   return !!presence && !presence.busy;
 }

@@ -85,6 +85,16 @@ export function FriendsTab() {
               onChange={(acceptClips) => patch({ acceptClips })}
             />
           </Row>
+          <Row label="Accept clips automatically">
+            {/* The reason it may still ask is the hover, not a line under it. */}
+            <span title="Clips over 2 GB, or without room for them, still ask" className="flex">
+              <Toggle
+                checked={friends.autoAccept ?? true}
+                disabled={friends.acceptClips === "off"}
+                onChange={(autoAccept) => patch({ autoAccept })}
+              />
+            </span>
+          </Row>
           <Row label="Tag friends on my clips">
             <Toggle checked={friends.tagFriends} onChange={(tagFriends) => patch({ tagFriends })} />
           </Row>

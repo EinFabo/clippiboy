@@ -327,3 +327,11 @@ export const IconFlag = ({ className = base }: P) => (
     <path d="M5 4.5c4-2 7 2 14 0v9c-7 2-10-2-14 0" />
   </svg>
 );
+
+/** A clock face — a clip waiting to go later. */
+export const IconClock = ({ className = base }: P) => (
+  <svg viewBox="0 0 24 24" fill="none" className={className} strokeWidth="1.8" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round">
+    <circle cx="12" cy="12" r="9" />
+    <path d="M12 7v5l3 2" />
+  </svg>
+);

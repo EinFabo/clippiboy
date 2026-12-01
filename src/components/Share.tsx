@@ -32,6 +32,7 @@ import {
   isOver,
   megabytes,
   openClip,
+  queueClips,
   retryTransfers,
   sendClips,
   shareApi,
@@ -40,6 +41,7 @@ import {
   useTransferMemory,
   watchTransfers,
 } from "@/lib/share";
+import { fromThisPc, queuedNote } from "@/lib/waiting";
 import { cardLeft, cardStack, noun, onFriendsPage, transferKind, type Ended } from "@/lib/transferRows";
 import type { Clip, FriendPresence, FriendUser, Transfer } from "@/lib/types";
 import { useEngine } from "@/store";
@@ -49,7 +51,7 @@ import { AddFriendForm, AnswerLeft, Avatar } from "@/routes/Friends";
 import { Button } from "@/components/ui/Button";
 import { Pill } from "@/components/ui/Card";
 import { ProgressBar } from "@/components/ui/ProgressBar";
-import { IconCheck, IconClose, IconGamepad, IconHeart, IconLink, IconPlus, IconRetry, IconSend } from "@/components/icons";
+import { IconCheck, IconClock, IconClose, IconGamepad, IconHeart, IconLink, IconPlus, IconRetry, IconSend } from "@/components/icons";
 
 /** The dim behind both pickers and their panel. */
 const DIM = "fixed inset-0 z-50 grid place-items-center bg-black/60 backdrop-blur-sm";
@@ -106,11 +108,11 @@ function PresenceLine({
 /**
  * "Send to a friend" from a clip: everyone, in the Friends page's order. The
  * busy and offline ones stand greyed, so nobody seems to have gone missing —
- * their rows send nothing, and for a clip they carry a button of their own
- * that shares it as a link instead: a public upload is chosen, never what a
- * click on a name turns into. Clips only go across while both are online —
- * like Quick Share, there is no mailbox in between. Signed out or without
- * friends, the way there is right in the picker.
+ * their main action is "Send when online": the clip waits in the outbox and
+ * leaves this PC once they can take it. Beside it, for a clip, a button that
+ * shares it as a link instead: a public upload is chosen, never what a click
+ * on a name turns into. Signed out or without friends, the way there is
+ * right in the picker.
  */
 export function SharePicker() {
   const host = useFullscreenHost();
@@ -158,7 +160,11 @@ export function SharePicker() {
     setError(null);
     shareApi
       .send(clip.id, friendId)
-      .then(close)
+      .then((sent) => {
+        // Gone offline or busy meanwhile: the core kept it for later.
+        if (sent === "queued") toast("ok", queuedNote(friendName(friendId), 1));
+        close();
+      })
       .catch((err) => {
         setError(String(err));
         setSending(null);
@@ -175,6 +181,15 @@ export function SharePicker() {
   const shareLink = () => {
     void useLinks.getState().create(clip.id, clip.title ?? "Clip");
     close();
+  };
+  const friendName = (friendId: string) => friends.find((f) => f.id === friendId)?.displayName ?? "your friend";
+  /** Offline or busy: into the outbox, and it goes once they can take it. */
+  const later = (friend: FriendUser) => {
+    setSending(friend.id);
+    void queueClips(friend.id, [clip.id]).then((kept) => {
+      if (kept) close();
+      else setSending(null);
+    });
   };
 
   /** The avatar, the name and the presence line — the same in both kinds of row. */
@@ -217,7 +232,7 @@ export function SharePicker() {
         )}
       </button>
     ) : (
-      <div key={friend.id} className="flex w-full items-center gap-3 rounded-inner px-2.5 py-2">
+      <div key={friend.id} className="flex w-full items-center gap-2 rounded-inner px-2.5 py-2">
         <span className="contents [&>*]:opacity-45">{who(friend)}</span>
         {link && (
           // Short on every offline row, so the names keep their room; the
@@ -236,12 +251,22 @@ export function SharePicker() {
             </Button>
           </span>
         )}
+        <Button
+          size="xs"
+          variant="secondary"
+          icon={<IconClock className="h-3.5 w-3.5" />}
+          title={fromThisPc(friend.displayName)}
+          disabled={sending !== null}
+          onClick={() => later(friend)}
+        >
+          Send when online
+        </Button>
       </div>
     );
 
   return createPortal(
     <div className={DIM} onClick={close}>
-      <div className={cn("w-[440px]", PANEL)} onClick={(event) => event.stopPropagation()}>
+      <div className={cn("w-[500px]", PANEL)} onClick={(event) => event.stopPropagation()}>
         <div className="flex items-center gap-3">
           <span className="relative block h-[54px] w-24 shrink-0 overflow-hidden rounded-[8px] bg-gradient-to-br from-accent-deep/40 to-black">
             {clip.thumbPath && (
@@ -340,7 +365,8 @@ function PickerSignIn() {
  * "Send a clip" from the Friends page: the friend is chosen, now the clips —
  * the recent ones, the ones from the game they are playing, or the favorites,
  * several at once. They go one after another (`sendQueue`), and the friend's
- * row shows how far they are.
+ * row shows how far they are. To a friend who is offline or busy they go
+ * into the outbox and leave once that friend can take them.
  */
 export function ClipPicker() {
   const host = useFullscreenHost();
@@ -434,18 +460,12 @@ export function ClipPicker() {
           <Button
             variant="primary"
             size="sm"
-            icon={<IconSend className="h-[15px] w-[15px]" />}
-            disabled={chosen.length === 0 || !reachable}
-            title={
-              reachable
-                ? undefined
-                : presence?.busy
-                  ? `${friend.displayName} is busy right now`
-                  : `${friend.displayName} isn't online right now`
-            }
+            icon={reachable ? <IconSend className="h-[15px] w-[15px]" /> : <IconClock className="h-[15px] w-[15px]" />}
+            disabled={chosen.length === 0}
+            title={reachable ? undefined : fromThisPc(friend.displayName)}
             onClick={send}
           >
-            {chosen.length > 0 ? `Send ${chosen.length}` : "Send"}
+            {!reachable ? "Send when online" : chosen.length > 0 ? `Send ${chosen.length}` : "Send"}
           </Button>
         </div>
       </div>
@@ -587,7 +607,7 @@ function TransferCard({ transfer: t }: { transfer: Transfer }) {
   const canRetry = failed && !incoming && t.clipId !== null;
   // Already queued to go again — a second click would send it twice.
   const queued = useSendQueue((s) => retrying(s.queue, t.id));
-  // Like the row's Retry: nothing goes to someone offline or busy.
+  // Offline or busy, Retry puts it into the outbox.
   const reachable = useFriends((s) => canReceive(s.presence[t.friendId]));
 
   return (
@@ -645,8 +665,8 @@ function TransferCard({ transfer: t }: { transfer: Transfer }) {
               size="sm"
               className="ml-auto"
               icon={<IconRetry className="h-3.5 w-3.5" />}
-              disabled={queued || !reachable}
-              title={reachable ? undefined : "They aren't online right now"}
+              disabled={queued}
+              title={reachable ? undefined : fromThisPc(t.friendName)}
               onClick={() => retryTransfers([t])}
             >
               Retry
