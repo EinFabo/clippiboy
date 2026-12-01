@@ -452,6 +452,8 @@ pub fn load() -> (AppConfig, Loaded) {
             }
         }
     }
+    // Also for a config from before the file existed, and never changed since.
+    note_clip_folder(&config.clip_dir);
     (config, loaded)
 }
 
@@ -463,7 +465,56 @@ pub fn save(config: &AppConfig) -> io::Result<()> {
             "the settings file could not be read at start — it is not overwritten",
         ));
     }
-    save_in(&data_dir(), config)
+    save_in(&data_dir(), config)?;
+    note_clip_folder(&config.clip_dir);
+    Ok(())
+}
+
+/// The clip folder for the uninstaller (`windows/hooks.nsh`), which cannot
+/// read config.json: it names the folder when it says the clips stay, and
+/// keeps app data that holds it. Under the identifier's folder in Local
+/// AppData, next to install-source.txt.
+pub fn clip_folder_file(local_data: &Path) -> PathBuf {
+    local_data.join("gg.clippiboy.app").join("clip-folder.txt")
+}
+
+/// The file's bytes: UTF-16LE with a BOM, so the installer reads any user
+/// name right whatever the code page, with backslashes and no trailing one
+/// (except a drive's own), no line end.
+pub fn clip_folder_text(clip_dir: &str) -> Vec<u8> {
+    let mut dir = clip_dir.trim().replace('/', "\\");
+    while dir.ends_with('\\') && !dir[..dir.len() - 1].ends_with(':') && dir.len() > 1 {
+        dir.pop();
+    }
+    let mut bytes = vec![0xFF, 0xFE];
+    for unit in dir.encode_utf16() {
+        bytes.extend_from_slice(&unit.to_le_bytes());
+    }
+    bytes
+}
+
+/// Writes the clip folder down for the uninstaller when it differs from what
+/// the file holds. Not while the settings could not be read: the folder in
+/// memory is then the default, not the user's.
+fn note_clip_folder(clip_dir: &str) {
+    if HOLD_SAVES.load(Ordering::SeqCst) {
+        return;
+    }
+    let Some(local) = dirs::data_local_dir() else {
+        return;
+    };
+    let path = clip_folder_file(&local);
+    let bytes = clip_folder_text(clip_dir);
+    if std::fs::read(&path).is_ok_and(|now| now == bytes) {
+        return;
+    }
+    let written = path
+        .parent()
+        .map_or(Ok(()), std::fs::create_dir_all)
+        .and_then(|_| write_synced_bytes(&path, &bytes));
+    if let Err(err) = written {
+        log::warn!("could not note the clip folder for the uninstaller: {err}");
+    }
 }
 
 fn save_in(dir: &Path, config: &AppConfig) -> io::Result<()> {
@@ -476,6 +527,10 @@ fn save_in(dir: &Path, config: &AppConfig) -> io::Result<()> {
 /// new one, even after a crash or a power cut: a temp name no other writer
 /// shares, flushed to disk, then renamed over it.
 pub(crate) fn write_synced(path: &Path, text: &str) -> io::Result<()> {
+    write_synced_bytes(path, text.as_bytes())
+}
+
+fn write_synced_bytes(path: &Path, bytes: &[u8]) -> io::Result<()> {
     static COUNTER: AtomicU64 = AtomicU64::new(0);
     let name = path
         .file_name()
@@ -488,7 +543,7 @@ pub(crate) fn write_synced(path: &Path, text: &str) -> io::Result<()> {
     ));
     let written = (|| {
         let mut file = std::fs::File::create(&tmp)?;
-        file.write_all(text.as_bytes())?;
+        file.write_all(bytes)?;
         file.sync_all()?;
         drop(file);
         std::fs::rename(&tmp, path)
@@ -783,6 +838,48 @@ fn merge_by_id(base: &[Value], incoming: &[Value], current: &[Value]) -> Vec<Val
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn utf16(bytes: &[u8]) -> Vec<u16> {
+        bytes
+            .chunks(2)
+            .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+            .collect()
+    }
+
+    fn written(dir: &str) -> String {
+        let bytes = clip_folder_text(dir);
+        assert_eq!(&bytes[..2], &[0xFF, 0xFE], "a BOM first");
+        String::from_utf16(&utf16(&bytes[2..])).unwrap()
+    }
+
+    #[test]
+    fn the_uninstaller_finds_the_clip_folder_next_to_the_install_source() {
+        let local = Path::new(r"C:\Users\me\AppData\Local");
+        assert_eq!(
+            clip_folder_file(local),
+            local.join("gg.clippiboy.app").join("clip-folder.txt")
+        );
+    }
+
+    #[test]
+    fn the_clip_folder_is_written_as_utf16_so_any_user_name_comes_through() {
+        // A name the installer's code page could not hold.
+        assert_eq!(
+            written("C:\\Users\\J\u{f6}rg\u{4e2d}\\Videos\\ClippiBoy"),
+            "C:\\Users\\J\u{f6}rg\u{4e2d}\\Videos\\ClippiBoy"
+        );
+    }
+
+    #[test]
+    fn the_clip_folder_file_holds_backslashes_and_nothing_around_them() {
+        // The uninstaller compares folders by their text.
+        assert_eq!(written("D:/Clips/Valorant"), r"D:\Clips\Valorant");
+        assert_eq!(written("  D:\\Clips\r\n"), r"D:\Clips");
+        assert_eq!(written(r"D:\Clips\"), r"D:\Clips");
+        assert_eq!(written(r"\\nas\share\Clips"), r"\\nas\share\Clips");
+        assert_eq!(written(r"D:\"), r"D:\");
+        assert_eq!(written(""), "");
+    }
 
     #[test]
     fn a_settings_page_cannot_move_the_clip_folder_or_change_the_token() {

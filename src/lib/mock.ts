@@ -4,6 +4,7 @@ import type {
   AppConfig,
   AudioDevice,
   AudioProcess,
+  CamStatus,
   CameraDevice,
   CaptureTarget,
   CaptureThumb,
@@ -17,6 +18,7 @@ import type {
   Transfer,
   Trashed,
   Trouble,
+  VcamStatus,
   Waiting,
 } from "./types";
 
@@ -467,8 +469,10 @@ export const mockTracks: ClipTrack[] = [
 /**
  * The warning states for the browser mode, by `?mock=` in the address:
  * `trouble` (a source and the picture lost while buffering), `buffer-down`
- * (the buffer stopped on its own during a game) and `low-space` (the clip
- * drive below its line). Nothing extra without it.
+ * (the buffer stopped on its own during a game), `low-space` (the clip
+ * drive below its line) and `cam-taken` (Discord holds the camera and
+ * ClippiBoy Camera is not installed; `cam-taken,vcam-off` installed but off).
+ * Nothing extra without it.
  */
 export function mockStatus(search: string): {
   bufferActive?: boolean;
@@ -477,6 +481,8 @@ export function mockStatus(search: string): {
   detectedGameSince?: number;
   trouble?: Trouble[];
   lowSpace?: LowSpace | null;
+  camStatus?: CamStatus;
+  vcamStatus?: VcamStatus;
 } {
   const wanted = new URLSearchParams(search).get("mock")?.split(",") ?? [];
   const out: ReturnType<typeof mockStatus> = {};
@@ -508,6 +514,22 @@ export function mockStatus(search: string): {
   }
   if (wanted.includes("low-space")) {
     out.lowSpace = { freeBytes: 3.4 * 1024 ** 3, drop: 1 };
+  }
+  if (wanted.includes("cam-taken")) {
+    out.camStatus = {
+      state: { kind: "taken", by: "Discord" },
+      camera: "Logitech C920",
+      fpsIn: 0,
+      fpsOut: 0,
+      duplicates: 0,
+      fillers: 0,
+      gaps: 0,
+      clock: null,
+      encoder: null,
+      ringSeconds: 0,
+      ringBytes: 0,
+    };
+    out.vcamStatus = wanted.includes("vcam-off") ? { kind: "off" } : { kind: "notInstalled" };
   }
   return out;
 }

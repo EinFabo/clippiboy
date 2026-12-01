@@ -970,6 +970,12 @@ pub fn open_camera_privacy(app: tauri::AppHandle) -> Result<()> {
         .map_err(|err| err.to_string())
 }
 
+/// "Retry" while another app holds the camera.
+#[tauri::command]
+pub fn retry_camera(state: State<'_, AppState>) {
+    state.camera.retry();
+}
+
 /// ClippiBoy Camera's switch. On runs the elevated setup first when the DLL is
 /// missing or older (one UAC prompt), then lists the camera; off takes it off
 /// the list and leaves the DLL. `async`: the setup waits for the prompt.

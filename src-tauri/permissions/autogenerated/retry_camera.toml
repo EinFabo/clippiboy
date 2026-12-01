@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-retry-camera"
+description = "Enables the retry_camera command without any pre-configured scope."
+commands.allow = ["retry_camera"]
+
+[[permission]]
+identifier = "deny-retry-camera"
+description = "Denies the retry_camera command without any pre-configured scope."
+commands.deny = ["retry_camera"]

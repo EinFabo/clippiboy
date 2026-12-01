@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/Button";
 import { Card, SectionTitle } from "@/components/ui/Card";
 import { Segmented, Select, Slider, Toggle } from "@/components/ui/Controls";
 import { camStateLine, startCamPreview } from "@/lib/facecam";
+import { camTakenHelp } from "@/lib/camTaken";
 import { camBox, layoutFromRect, snapLayout } from "@/lib/camGeometry";
 import { usePictureBox } from "@/lib/pictureBox";
 import { RectLayer } from "@/components/ui/RectLayer";
@@ -73,6 +74,7 @@ export function FacecamTab() {
   ];
   const off = !cam.enabled;
   const state = camStatus?.state;
+  const taken = state?.kind === "taken" ? camTakenHelp(state.by, vcamStatus, cam.virtualCamera) : null;
 
   return (
     <section>
@@ -85,11 +87,23 @@ export function FacecamTab() {
           <div className="p-4">
             <Placement layout={cam.layout} onCommit={(layout) => patch({ layout })} />
             <div className="mt-3 flex items-center justify-between gap-4">
-              <p className="text-xs text-ink-muted">{state ? camStateLine(state) : "Starting…"}</p>
+              <p className="text-xs text-ink-muted">{taken ? taken.line : state ? camStateLine(state) : "Starting…"}</p>
               {state?.kind === "blocked" && (
                 <Button size="sm" onClick={() => inTauri && void api.openCameraPrivacy()}>
                   Open camera privacy
                 </Button>
+              )}
+              {taken && (
+                <div className="flex shrink-0 items-center gap-2">
+                  {taken.setup && (
+                    <Button size="sm" disabled={vcamBusy} onClick={() => void vcamDo(() => setVirtualCamera(true))}>
+                      {taken.setup === "install" ? "Install ClippiBoy Camera" : "Turn on ClippiBoy Camera"}
+                    </Button>
+                  )}
+                  <Button size="sm" variant="ghost" onClick={() => inTauri && void api.retryCamera()}>
+                    Retry
+                  </Button>
+                </div>
               )}
             </div>
           </div>

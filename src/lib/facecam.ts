@@ -2,6 +2,7 @@
 import { api } from "./ipc";
 import type { CamLayout, CamState, OverlayCorner } from "./types";
 import { previewBytes } from "./previewBytes";
+import { camTakenHelp } from "./camTaken";
 export { camBox } from "./camGeometry";
 
 /** The corner a layout sits in, or `null` when it sits anywhere else. */
@@ -26,7 +27,7 @@ export function camStateLine(state: CamState): string {
     case "live":
       return "On";
     case "taken":
-      return state.by ? `Taken by ${state.by}` : "Taken by another app";
+      return camTakenHelp(state.by, null, false).line;
     case "blocked":
       return "Blocked by Windows privacy";
     case "noCamera":

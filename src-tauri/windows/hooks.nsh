@@ -54,14 +54,281 @@
   ${EndIf}
 !macroend
 
+; The uninstall's own state, filled in before it removes anything and read at
+; its end (both run in the same uninstaller process).
+;   ClippiBoyClips   the clip folder, "" when it could not be told
+;   ClippiBoyKept    "" or the data folder kept because the clips lie inside
+;                    it; "?" when all data was kept, the clip folder unknown
+;   ClippiBoyMarker, ClippiBoyConfig, ClippiBoyDefault: where
+;                    ClippiBoyReadClips looks, in this order
+Var ClippiBoyClips
+Var ClippiBoyKept
+Var ClippiBoyMarker
+Var ClippiBoyConfig
+Var ClippiBoyDefault
+
+!include LogicLib.nsh
+
+!macro CLIPPIBOY_FUNCTIONS UN
+  ; Push the path, push the folder, call, pop 1 when the path is the folder
+  ; or lies below it, else 0. Letter case does not count. When the folder
+  ; lies in the user's profile, its part below the profile is looked for
+  ; anywhere in the path as well: the profile's name can be misspelt in a
+  ; path read from config.json, which this reads in the system code page.
+  Function ${UN}ClippiBoyInside
+    Exch $R1
+    Exch
+    Exch $R0
+    Push $R2
+    Push $R3
+    Push $R4
+    Push $R5
+    StrCpy $R5 0
+    ${If} $R0 != ""
+      StrLen $R2 $R1
+      StrCpy $R3 $R0 $R2
+      ${If} $R3 == $R1
+        StrCpy $R3 $R0 1 $R2
+        ${If} $R3 == ""
+        ${OrIf} $R3 == "\"
+          StrCpy $R5 1
+        ${EndIf}
+      ${EndIf}
+      StrLen $R2 $PROFILE
+      StrCpy $R3 $R1 $R2
+      ${If} $R5 = 0
+      ${AndIf} $PROFILE != ""
+      ${AndIf} $R3 == $PROFILE
+        ; The tail, "\AppData\Roaming\ClippiBoy" and the like.
+        StrCpy $R1 $R1 "" $R2
+        StrLen $R2 $R1
+        StrCpy $R4 0
+        ${Do}
+          StrCpy $R3 $R0 1 $R4
+          ${If} $R3 == ""
+            ${ExitDo}
+          ${EndIf}
+          StrCpy $R3 $R0 $R2 $R4
+          ${If} $R3 == $R1
+            IntOp $R3 $R4 + $R2
+            StrCpy $R3 $R0 1 $R3
+            ${If} $R3 == ""
+            ${OrIf} $R3 == "\"
+              StrCpy $R5 1
+              ${ExitDo}
+            ${EndIf}
+          ${EndIf}
+          IntOp $R4 $R4 + 1
+        ${Loop}
+      ${EndIf}
+    ${EndIf}
+    StrCpy $R0 $R5
+    Pop $R5
+    Pop $R4
+    Pop $R3
+    Pop $R2
+    Exch
+    Pop $R1
+    Exch $R0
+  FunctionEnd
+
+  ; Sets ClippiBoyClips to the clip folder: from the file the app keeps it in
+  ; (UTF-16, written whenever it changes, config.rs), else from config.json,
+  ; else - no settings at all, so never changed - the default. "" when there
+  ; are settings that cannot be read for it.
+  ;
+  ; config.json is read with plain string work, as the file is pretty-printed
+  ; JSON with that key on a line of its own:
+  ;   "clipDir": "C:\\Users\\me\\Videos\\ClippiBoy",
+  Function ${UN}ClippiBoyReadClips
+    Push $R1
+    Push $R2
+    Push $R3
+    Push $R4
+    Push $R5
+    Push $R6
+    Push $R7
+    StrCpy $ClippiBoyClips ""
+
+    ${If} ${FileExists} $ClippiBoyMarker
+      ClearErrors
+      FileOpen $R1 $ClippiBoyMarker r
+      ${IfNot} ${Errors}
+        ClearErrors
+        FileReadUTF16LE $R1 $R2
+        ${IfNot} ${Errors}
+          StrCpy $R3 $R2 1
+          ${If} $R3 == "${U+FEFF}"
+            StrCpy $R2 $R2 "" 1
+          ${EndIf}
+          ; No line end is written; one added by hand is not part of it.
+          ${Do}
+            StrCpy $R3 $R2 1 -1
+            ${If} $R3 == "$\r"
+            ${OrIf} $R3 == "$\n"
+              StrCpy $R2 $R2 -1
+            ${Else}
+              ${ExitDo}
+            ${EndIf}
+          ${Loop}
+          StrCpy $ClippiBoyClips $R2
+        ${EndIf}
+        FileClose $R1
+      ${EndIf}
+    ${EndIf}
+
+    ${If} $ClippiBoyClips == ""
+      ${If} ${FileExists} $ClippiBoyConfig
+        ; R4: "clipDir" lines seen, R5: the value, R7: 1 once one is unreadable.
+        StrCpy $R4 0
+        StrCpy $R5 ""
+        StrCpy $R7 0
+        ClearErrors
+        FileOpen $R1 $ClippiBoyConfig r
+        ${IfNot} ${Errors}
+          ${Do}
+            ClearErrors
+            FileRead $R1 $R2
+            ${If} ${Errors}
+              ${ExitDo}
+            ${EndIf}
+            StrCpy $R3 $R2 14
+            ${If} $R3 == '  "clipDir": "'
+              IntOp $R4 $R4 + 1
+              ; Up to the closing quote: "\\" is one backslash, "/" becomes
+              ; one, any other escape (or no closing quote) means the line is
+              ; not what this expects.
+              StrCpy $R5 ""
+              StrCpy $R6 14
+              ${Do}
+                StrCpy $R3 $R2 1 $R6
+                ${If} $R3 == ""
+                  StrCpy $R7 1
+                  ${ExitDo}
+                ${EndIf}
+                ${If} $R3 == '"'
+                  ${ExitDo}
+                ${EndIf}
+                ${If} $R3 == "\"
+                  IntOp $R6 $R6 + 1
+                  StrCpy $R3 $R2 1 $R6
+                  ${If} $R3 != "\"
+                    StrCpy $R7 1
+                    ${ExitDo}
+                  ${EndIf}
+                ${EndIf}
+                ${If} $R3 == "/"
+                  StrCpy $R3 "\"
+                ${EndIf}
+                StrCpy $R5 "$R5$R3"
+                IntOp $R6 $R6 + 1
+              ${Loop}
+            ${EndIf}
+          ${Loop}
+          FileClose $R1
+          ; Exactly one readable "clipDir", or it cannot be told.
+          ${If} $R4 = 1
+          ${AndIf} $R7 = 0
+            StrCpy $ClippiBoyClips $R5
+          ${EndIf}
+        ${EndIf}
+      ${ElseIfNot} ${FileExists} "$ClippiBoyConfig.bak"
+        ; Only a backup left may hold a folder this cannot read; with no
+        ; settings at all, the clip folder was never changed.
+        StrCpy $ClippiBoyClips $ClippiBoyDefault
+      ${EndIf}
+    ${EndIf}
+
+    Pop $R7
+    Pop $R6
+    Pop $R5
+    Pop $R4
+    Pop $R3
+    Pop $R2
+    Pop $R1
+  FunctionEnd
+!macroend
+
+!ifndef CLIPPIBOY_HOOKS_TEST
+  !insertmacro CLIPPIBOY_FUNCTIONS "un."
+!endif
+
+; Sets ClippiBoyKept to FOLDER when the clip folder lies inside it.
+!macro CLIPPIBOY_KEEP_IF_INSIDE UN FOLDER
+  ${If} $ClippiBoyKept == ""
+    Push $ClippiBoyClips
+    Push "${FOLDER}"
+    Call ${UN}ClippiBoyInside
+    Pop $R0
+    ${If} $R0 = 1
+      StrCpy $ClippiBoyKept "${FOLDER}"
+    ${EndIf}
+  ${EndIf}
+!macroend
+
+; What has to happen before anything is removed, for the end of the uninstall.
+;
+; Tauri's uninstaller removes the identifier's folders in Roaming and Local
+; AppData (WebView2 data, ffmpeg, SDL, sealed sign-in, install-source.txt,
+; this clip-folder.txt) between the two hooks when "Delete the application
+; data" is ticked; ClippiBoy's own folder, %APPDATA%\ClippiBoy, goes at the
+; end. The clip folder is the user's and goes with none of them: read it
+; now, while its file still exists, and when it lies inside one of those
+; folders - or cannot be told - untick the box so that Tauri keeps its
+; folders too. Only ClippiBoy's own folder holding it keeps that one alone.
+!macro CLIPPIBOY_BEFORE_UNINSTALL UN
+  StrCpy $ClippiBoyKept ""
+  StrCpy $ClippiBoyMarker "$LOCALAPPDATA\${BUNDLEID}\clip-folder.txt"
+  StrCpy $ClippiBoyConfig "$APPDATA\ClippiBoy\config.json"
+  StrCpy $ClippiBoyDefault "$VIDEOS\ClippiBoy"
+  Call ${UN}ClippiBoyReadClips
+  ${If} $DeleteAppDataCheckboxState = 1
+    Push $R0
+    ${If} $ClippiBoyClips == ""
+      StrCpy $ClippiBoyKept "?"
+    ${EndIf}
+    !insertmacro CLIPPIBOY_KEEP_IF_INSIDE "${UN}" "$LOCALAPPDATA\${BUNDLEID}"
+    !insertmacro CLIPPIBOY_KEEP_IF_INSIDE "${UN}" "$APPDATA\${BUNDLEID}"
+    ${If} $ClippiBoyKept != ""
+      StrCpy $DeleteAppDataCheckboxState 0
+    ${EndIf}
+    !insertmacro CLIPPIBOY_KEEP_IF_INSIDE "${UN}" "$APPDATA\ClippiBoy"
+    Pop $R0
+  ${EndIf}
+!macroend
+
+; At the end: ClippiBoy's own data folder, if it may go, and where the clips
+; are - they stay. No question asked in a silent or passive uninstall.
+!macro CLIPPIBOY_AFTER_UNINSTALL WANTED
+  ${If} ${WANTED} = 1
+  ${AndIf} $ClippiBoyKept == ""
+    RmDir /r "$APPDATA\ClippiBoy"
+  ${EndIf}
+  ${If} $PassiveMode <> 1
+    ${If} $ClippiBoyKept == "?"
+      MessageBox MB_OK|MB_ICONINFORMATION "ClippiBoy is removed. Its settings and data were kept: they could not be read to check where your clips are. Your clips are untouched.$\r$\n$\r$\nTo remove the rest once your clips are safe, delete these folders yourself:$\r$\n$APPDATA\ClippiBoy$\r$\n$LOCALAPPDATA\${BUNDLEID}" /SD IDOK
+    ${ElseIf} $ClippiBoyKept != ""
+      MessageBox MB_OK|MB_ICONINFORMATION "ClippiBoy is removed. Its data folder was kept because your clip folder lies inside it:$\r$\n$\r$\n$ClippiBoyClips$\r$\n$\r$\nMove your clips somewhere else first, then delete this folder yourself:$\r$\n$ClippiBoyKept" /SD IDOK
+    ${ElseIf} $ClippiBoyClips != ""
+      MessageBox MB_OK|MB_ICONINFORMATION "ClippiBoy is removed. Your clips stay where they are:$\r$\n$\r$\n$ClippiBoyClips" /SD IDOK
+    ${Else}
+      MessageBox MB_OK|MB_ICONINFORMATION "ClippiBoy is removed. Your clips stay in the clip folder you chose in ClippiBoy." /SD IDOK
+    ${EndIf}
+  ${EndIf}
+!macroend
+
 ; Runs before the uninstall removes any file, never during an update.
 ;
-; ClippiBoy Camera lives outside the install folder (Program Files, HKLM), put
-; there by its own elevated setup. When it was installed, that setup takes it
-; away again - one UAC prompt - while it still sits in the resources folder.
-; Before that, the same setup unelevated takes it off the user's camera list.
-; Declining the prompt leaves the camera; the uninstall goes on either way.
+; First the clip folder, as above. Then ClippiBoy Camera: it lives outside
+; the install folder (Program Files, HKLM), put there by its own elevated
+; setup. When it was installed, that setup takes it away again - one UAC
+; prompt - while it still sits in the resources folder. Before that, the same
+; setup unelevated takes it off the user's camera list. Declining the prompt
+; leaves the camera; the uninstall goes on either way.
 !macro NSIS_HOOK_PREUNINSTALL
+  ${If} $UpdateMode <> 1
+    !insertmacro CLIPPIBOY_BEFORE_UNINSTALL "un."
+  ${EndIf}
   ${If} $UpdateMode <> 1
   ${AndIf} ${FileExists} "$INSTDIR\resources\clippiboy-vcam-setup.exe"
     Push $R8
@@ -81,152 +348,23 @@
 
 ; Runs at the end of the uninstall, after Tauri's own clean-up.
 ;
-; Tauri's uninstaller already removes the HKCU Run entry (the autostart
-; plugin names it after the product) and, with "delete app data" ticked, the
-; folders named after the identifier (WebView2 data, install-source.txt). It
-; does not know ClippiBoy's own data folder, %APPDATA%\ClippiBoy: settings,
-; the clip library with its originals and thumbnails, logs and the sign-in
-; token. With the box ticked, and never during an update, that goes too.
-;
-; The clip folder is the user's: if it lies inside the data folder, or the
-; settings cannot be read to tell, nothing is deleted and the user is told.
-; The check reads "clipDir" from config.json with plain string work, as the
-; file is pretty-printed JSON with that key on a line of its own:
-;   "clipDir": "C:\\Users\\me\\Videos\\ClippiBoy",
-; R0: 0 = safe to delete, 1 = clip folder inside, 2 = could not tell.
+; Start with Windows: the autostart plugin names its HKCU Run value after the
+; product ("ClippiBoy"), and Tauri's uninstaller removes that value on every
+; uninstall; Windows keeps a second, per-entry on/off record for startup
+; items, which goes here. Then ClippiBoy's own data folder, when "Delete the
+; application data" was ticked: settings, the clip library's records,
+; thumbnails and edit originals, logs. Never during an update.
 !macro NSIS_HOOK_POSTUNINSTALL
-  ; Windows keeps a second, per-entry on/off record for startup items.
   ${If} $UpdateMode <> 1
     DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run" "${PRODUCTNAME}"
-  ${EndIf}
-
-  ${If} $DeleteAppDataCheckboxState = 1
-  ${AndIf} $UpdateMode <> 1
     SetShellVarContext current
-    ${If} ${FileExists} "$APPDATA\ClippiBoy\*.*"
-      Push $R0
-      Push $R1
-      Push $R2
-      Push $R3
-      Push $R4
-      Push $R5
-      Push $R6
-      Push $R7
-      Push $R8
-      Push $R9
-      StrCpy $R0 0
-      StrCpy $R4 0
-      StrCpy $R5 ""
-
-      ${If} ${FileExists} "$APPDATA\ClippiBoy\config.json"
-        ClearErrors
-        FileOpen $R1 "$APPDATA\ClippiBoy\config.json" r
-        ${If} ${Errors}
-          StrCpy $R0 2
-        ${Else}
-          clippiboy_cfg_line:
-            ClearErrors
-            FileRead $R1 $R2
-            ${If} ${Errors}
-              Goto clippiboy_cfg_done
-            ${EndIf}
-            StrCpy $R3 $R2 14
-            StrCmp $R3 '  "clipDir": "' 0 clippiboy_cfg_line
-            IntOp $R4 $R4 + 1
-            ; Walk the value up to its closing quote: "\\" is one backslash,
-            ; "/" becomes one, any other escape (or no closing quote) means
-            ; the line is not what this expects.
-            StrCpy $R5 ""
-            StrCpy $R6 14
-            clippiboy_cfg_char:
-              StrCpy $R7 $R2 1 $R6
-              StrCmp $R7 "" clippiboy_cfg_bad
-              StrCmp $R7 '"' clippiboy_cfg_line
-              StrCmp $R7 "\" 0 clippiboy_cfg_plain
-                IntOp $R6 $R6 + 1
-                StrCpy $R7 $R2 1 $R6
-                StrCmp $R7 "\" clippiboy_cfg_plain clippiboy_cfg_bad
-              clippiboy_cfg_plain:
-              StrCmp $R7 "/" 0 +2
-                StrCpy $R7 "\"
-              StrCpy $R5 "$R5$R7"
-              IntOp $R6 $R6 + 1
-              Goto clippiboy_cfg_char
-            clippiboy_cfg_bad:
-              StrCpy $R5 ""
-              StrCpy $R0 2
-              Goto clippiboy_cfg_line
-          clippiboy_cfg_done:
-          FileClose $R1
-        ${EndIf}
-        ; Exactly one readable "clipDir", or the answer is "could not tell".
-        ${If} $R4 <> 1
-          StrCpy $R0 2
-        ${EndIf}
-        ${If} $R5 == ""
-          StrCpy $R0 2
-        ${EndIf}
-      ${ElseIf} ${FileExists} "$APPDATA\ClippiBoy\config.json.bak"
-        ; Only a backup left: it may hold a clip folder this cannot read.
-        StrCpy $R0 2
-      ${EndIf}
-      ; No settings file at all: the clip folder was never changed from the
-      ; default, which lies under Videos.
-
-      ${If} $R0 = 0
-      ${AndIf} $R5 != ""
-        ; Inside: the value is the data folder itself or lies below it. The
-        ; second test is for a user name this script cannot read right
-        ; (the file is UTF-8, the script reads it as ANSI).
-        StrCpy $R8 "$APPDATA\ClippiBoy"
-        StrLen $R9 $R8
-        StrCpy $R3 $R5 $R9
-        ${If} $R3 == $R8
-          StrCpy $R3 $R5 1 $R9
-          ${If} $R3 == ""
-          ${OrIf} $R3 == "\"
-            StrCpy $R0 1
-          ${EndIf}
-        ${EndIf}
-        StrCpy $R6 0
-        clippiboy_in_scan:
-          ${If} $R0 <> 0
-            Goto clippiboy_in_done
-          ${EndIf}
-          StrCpy $R7 $R5 1 $R6
-          StrCmp $R7 "" clippiboy_in_done
-          StrCpy $R3 $R5 26 $R6
-          ${If} $R3 == "\AppData\Roaming\ClippiBoy"
-            IntOp $R9 $R6 + 26
-            StrCpy $R3 $R5 1 $R9
-            ${If} $R3 == ""
-            ${OrIf} $R3 == "\"
-              StrCpy $R0 1
-            ${EndIf}
-          ${EndIf}
-          IntOp $R6 $R6 + 1
-          Goto clippiboy_in_scan
-        clippiboy_in_done:
-      ${EndIf}
-
-      ${If} $R0 = 0
-        RmDir /r "$APPDATA\ClippiBoy"
-      ${ElseIf} $R0 = 1
-        MessageBox MB_OK|MB_ICONINFORMATION "ClippiBoy's data folder was not deleted because your clip folder lies inside it:$\r$\n$\r$\n$R5$\r$\n$\r$\nMove your clips somewhere else first, then delete this folder yourself:$\r$\n$APPDATA\ClippiBoy" /SD IDOK
-      ${Else}
-        MessageBox MB_OK|MB_ICONINFORMATION "ClippiBoy's data folder was not deleted because its settings could not be read to check where your clips are kept. Your clips are untouched.$\r$\n$\r$\nTo remove the remaining data, delete this folder yourself once your clips are safe:$\r$\n$APPDATA\ClippiBoy" /SD IDOK
-      ${EndIf}
-
-      Pop $R9
-      Pop $R8
-      Pop $R7
-      Pop $R6
-      Pop $R5
-      Pop $R4
-      Pop $R3
-      Pop $R2
-      Pop $R1
-      Pop $R0
+    ; Unticked in the hook before when Tauri's folders had to stay; then the
+    ; kept folder says it.
+    ${If} $DeleteAppDataCheckboxState = 1
+    ${OrIf} $ClippiBoyKept != ""
+      !insertmacro CLIPPIBOY_AFTER_UNINSTALL 1
+    ${Else}
+      !insertmacro CLIPPIBOY_AFTER_UNINSTALL 0
     ${EndIf}
   ${EndIf}
 !macroend

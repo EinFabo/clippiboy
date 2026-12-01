@@ -2876,6 +2876,7 @@ pub fn run() {
             commands::cam_preview_frame,
             commands::set_facecam_enabled,
             commands::open_camera_privacy,
+            commands::retry_camera,
             commands::set_virtual_camera,
             commands::remove_virtual_camera,
             commands::bake_clip_cam,
