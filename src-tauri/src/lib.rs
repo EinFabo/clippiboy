@@ -291,6 +291,7 @@ fn cut_length(state: &AppState, cut: state::Cut) -> u32 {
 /// in Recently deleted. Whether anything went; the caller saves once more then.
 fn make_room_for_save(app: &tauri::AppHandle, state: &AppState, seconds: u32) -> bool {
     let config = state.config_snapshot();
+    // Rough: quality mode ignores the bitrate, so this is the bitrate-mode size.
     let clip = room::clip_bytes(config.recording.bitrate_kbps, seconds);
     // Read now, not the ten-second reading: this thread may wait on the drive.
     let free = disk::free_bytes(std::path::Path::new(&config.clip_dir)).unwrap_or(0);
@@ -2070,6 +2071,7 @@ fn watch_room(app: &tauri::AppHandle) {
     let state = app.state::<AppState>();
     let free = state.free_bytes.load(std::sync::atomic::Ordering::Relaxed);
     let config = state.config_snapshot();
+    // Rough: quality mode ignores the bitrate, so this is the bitrate-mode size.
     let clip = room::clip_bytes(
         config.recording.bitrate_kbps,
         config::effective_clip_seconds(&config.buffer),
@@ -2157,7 +2159,7 @@ fn watch_health(app: &tauri::AppHandle, playing: bool) {
     };
     *state.trouble.lock() = health::troubles(&verdict.showing, label);
     let said = health::troubles(&verdict.announce, label);
-    let Some(first) = said.first() else {
+    let Some((title, detail)) = health::banner(&said) else {
         return;
     };
     for trouble in &said {
@@ -2172,14 +2174,9 @@ fn watch_health(app: &tauri::AppHandle, playing: bool) {
             format!("{}: {}", trouble.title, trouble.detail),
         );
     }
-    // One banner stands at a time: the first is the one to act on.
+    // One banner stands at a time: it carries every cause said on this tick.
     sounds::play(app, SoundKind::Error);
-    overlay::show(
-        app,
-        BannerKind::Error,
-        first.title.clone(),
-        Some(first.detail.clone()),
-    );
+    overlay::show(app, BannerKind::Error, title, Some(detail));
 }
 
 /// Sends levels (20 Hz) and status data (1 Hz) to the UI.
