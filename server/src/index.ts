@@ -1153,15 +1153,21 @@ async function joinGroup(env: Env, me: string, code: string): Promise<{ friends:
     : { results: [] as { id: string; banned: number }[] };
   const ids = members.map((m) => m.id).filter((id) => id !== me);
   const blocked = new Set<string>();
+  const cooling = new Set<string>();
   const existing: Record<string, "pending" | "accepted"> = {};
   const friendCounts: Record<string, number> = {};
   if (ids.length > 0) {
     const list = ids.map((_, i) => `?${i + 2}`).join(", ");
-    const [blocks, rows, ...counts] = await env.DB.batch<Record<string, unknown>>([
+    const [blocks, rests, rows, ...counts] = await env.DB.batch<Record<string, unknown>>([
       env.DB.prepare(
         `SELECT CASE WHEN blocker = ?1 THEN blocked ELSE blocker END AS id FROM blocks
           WHERE (blocker = ?1 AND blocked IN (${list})) OR (blocked = ?1 AND blocker IN (${list}))`,
       ).bind(me, ...ids),
+      // Only rests still running; the cron sweeps the rest.
+      env.DB.prepare(
+        `SELECT CASE WHEN user_a = ?1 THEN user_b ELSE user_a END AS id FROM request_cooldowns
+          WHERE (user_a = ?1 OR user_b = ?1) AND ends_at > ?2`,
+      ).bind(me, now),
       env.DB.prepare(
         "SELECT CASE WHEN user_a = ?1 THEN user_b ELSE user_a END AS id, status FROM friendships WHERE user_a = ?1 OR user_b = ?1",
       ).bind(me),
@@ -1175,6 +1181,7 @@ async function joinGroup(env: Env, me: string, code: string): Promise<{ friends:
       ),
     ]);
     for (const row of blocks.results) blocked.add(row.id as string);
+    for (const row of rests.results) cooling.add(row.id as string);
     for (const row of rows.results) existing[row.id as string] = row.status as "pending" | "accepted";
     for (const count of counts) {
       const row = count.results[0];
@@ -1186,6 +1193,7 @@ async function joinGroup(env: Env, me: string, code: string): Promise<{ friends:
     group: group ? { owner: { id: group.owner, banned: group.owner_banned === 1 }, expiresAt: group.expires_at } : null,
     members: members.map((m) => ({ id: m.id, banned: m.banned === 1 })),
     blocked,
+    cooling,
     existing,
     friendCounts,
     now,
