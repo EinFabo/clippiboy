@@ -816,8 +816,11 @@ pub struct AppConfig {
     /// Open the console over the game.
     #[serde(default = "default_console_hotkey")]
     pub console_hotkey: String,
-    /// Set a marker in the buffer, to cut around in the console later.
-    #[serde(default = "default_mark_hotkey")]
+    /// Set a marker in the buffer, to cut around in the console later. Only
+    /// a new install gets [`default_mark_hotkey`] (`config::default_config`):
+    /// a config from before 1.1 gets none, so an update takes no key away
+    /// from other programs or from the user's own bindings.
+    #[serde(default)]
     pub mark_hotkey: String,
     /// A second binding for each action, beside the one above — a mouse
     /// button or another key. Empty is none; a config from before has none.

@@ -207,6 +207,92 @@ fn migrate_sources(config: &mut AppConfig) {
     }
 }
 
+/// An action's two keyboard slots: the first binding and the second.
+fn slots_mut(
+    config: &mut AppConfig,
+    action: crate::inputpoll::Action,
+) -> (&mut String, &mut String) {
+    use crate::inputpoll::Action;
+    match action {
+        Action::SaveClip => (
+            &mut config.save_clip_hotkey,
+            &mut config.save_clip_hotkey_alt,
+        ),
+        Action::ToggleBuffer => (
+            &mut config.toggle_buffer_hotkey,
+            &mut config.toggle_buffer_hotkey_alt,
+        ),
+        Action::Screenshot => (
+            &mut config.screenshot_hotkey,
+            &mut config.screenshot_hotkey_alt,
+        ),
+        Action::Record => (&mut config.record_hotkey, &mut config.record_hotkey_alt),
+        Action::Console => (&mut config.console_hotkey, &mut config.console_hotkey_alt),
+        Action::Mark => (&mut config.mark_hotkey, &mut config.mark_hotkey_alt),
+    }
+}
+
+/// The hotkeys that came after the first config files, by their JSON name: a
+/// file without one gets the default ([`AppConfig`]'s serde defaults).
+const LATER_HOTKEYS: [(&str, crate::inputpoll::Action); 3] = [
+    ("screenshotHotkey", crate::inputpoll::Action::Screenshot),
+    ("recordHotkey", crate::inputpoll::Action::Record),
+    ("consoleHotkey", crate::inputpoll::Action::Console),
+];
+
+/// A config file's text as a config. A hotkey the file did not have yet
+/// takes its default only where that key is free: on a key one of the
+/// user's own bindings sits on it stays unbound ([`clear_clashing_defaults`]).
+pub(crate) fn parse_config(text: &str) -> serde_json::Result<AppConfig> {
+    let mut config: AppConfig = serde_json::from_str(text)?;
+    let raw: Value = serde_json::from_str(text)?;
+    let defaulted: Vec<_> = LATER_HOTKEYS
+        .iter()
+        .filter(|(key, _)| raw.get(*key).is_none())
+        .map(|(_, action)| *action)
+        .collect();
+    clear_clashing_defaults(&mut config, &defaulted);
+    Ok(config)
+}
+
+/// The keyboard combination a binding is on, whether tapped or held; `None`
+/// for none, a mouse button or a controller.
+fn key_of(text: &str) -> Option<u32> {
+    if text.trim().is_empty() {
+        return None;
+    }
+    match crate::bindings::parse(text).ok()?.trigger {
+        crate::bindings::Trigger::Key(combo) => {
+            crate::parse_hotkey(&combo).ok().map(|key| key.id())
+        }
+        _ => None,
+    }
+}
+
+/// Unbinds the first binding of each `defaulted` action — filled in from a
+/// default, not set by the user — that sits on the key of any other binding.
+/// Bound, it would take that key over (the last action bound to a key wins,
+/// `register_hotkeys`) and the settings would refuse every change until the
+/// clash was found. Unbound, the user sets it in Settings → Hotkeys.
+fn clear_clashing_defaults(config: &mut AppConfig, defaulted: &[crate::inputpoll::Action]) {
+    use crate::inputpoll::Action;
+    for &action in defaulted {
+        let Some(key) = key_of(slots_mut(config, action).0) else {
+            continue;
+        };
+        let taken = Action::ALL.into_iter().any(|other| {
+            let (first, second) = slots_mut(config, other);
+            let mine = other == action;
+            (!mine && key_of(first) == Some(key)) || key_of(second) == Some(key)
+        });
+        if taken {
+            let slot = slots_mut(config, action).0;
+            log::info!("the new default '{slot}' for {action:?} is on a key in use — left unbound");
+            slot.clear();
+        }
+    }
+}
+
 /// Controller bindings used to sit in the keyboard's two slots per action
 /// (0.9.x). They have a profile of their own now: every `Pad:` binding found
 /// there moves to the profile for all controllers — the first one, when an
@@ -359,7 +445,7 @@ fn read_config(dir: &Path, stamp_ms: i64) -> (Option<AppConfig>, Loaded) {
         // Not UTF-8: read, and no config.
         Err(err) if err.kind() == ErrorKind::InvalidData => (err.to_string(), true),
         Err(err) => (err.to_string(), false),
-        Ok(text) => match serde_json::from_str::<AppConfig>(&text) {
+        Ok(text) => match parse_config(&text) {
             Ok(config) => {
                 if let Err(err) = write_synced(&dir.join("config.json.bak"), &text) {
                     log::warn!("could not keep a copy of the settings: {err}");
@@ -384,7 +470,7 @@ fn read_config(dir: &Path, stamp_ms: i64) -> (Option<AppConfig>, Loaded) {
     };
     let backup = std::fs::read_to_string(dir.join("config.json.bak"))
         .ok()
-        .and_then(|text| serde_json::from_str::<AppConfig>(&text).ok());
+        .and_then(|text| parse_config(&text).ok());
     let from_backup = backup.is_some();
     (
         backup,
@@ -997,30 +1083,89 @@ mod tests {
         assert_eq!(back.role, crate::model::SourceRole::Voice);
     }
 
-    /// Markers came in 1.1: a config from before gets the key, which sits on
-    /// no other action's default.
-    #[test]
-    fn the_marker_key_comes_to_an_old_config_and_clashes_with_no_default() {
-        let mut written = serde_json::to_value(default_config()).unwrap();
+    /// A config as an older version wrote it: without the keys named.
+    fn written_without(keys: &[&str], change: impl FnOnce(&mut AppConfig)) -> String {
+        let mut config = default_config();
+        change(&mut config);
+        let mut written = serde_json::to_value(config).unwrap();
         let object = written.as_object_mut().unwrap();
-        object.remove("markHotkey").expect("named so in JSON");
-        object.remove("markHotkeyAlt").expect("named so in JSON");
-        object["padProfiles"]["all"]
-            .as_object_mut()
-            .unwrap()
-            .remove("mark");
-        let config: AppConfig = serde_json::from_value(written).expect("a 1.0.2 config loads");
-        assert_eq!(config.mark_hotkey, "Ctrl+Shift+F");
+        for key in keys {
+            object.remove(*key).expect("named so in JSON");
+        }
+        written.to_string()
+    }
+
+    /// Markers came in 1.1. A new install gets Ctrl+Shift+F for them, which
+    /// sits on no other action's default; a config from an update gets no
+    /// key at all — the user sets one in Settings → Hotkeys — so the update
+    /// grabs nothing system-wide.
+    #[test]
+    fn only_a_new_install_gets_the_marker_key() {
+        let fresh = default_config();
+        assert_eq!(fresh.mark_hotkey, "Ctrl+Shift+F");
+        let others = [
+            &fresh.save_clip_hotkey,
+            &fresh.toggle_buffer_hotkey,
+            &fresh.screenshot_hotkey,
+            &fresh.record_hotkey,
+            &fresh.console_hotkey,
+        ];
+        assert!(others.iter().all(|other| **other != fresh.mark_hotkey));
+
+        let old = written_without(&["markHotkey", "markHotkeyAlt"], |_| {});
+        let config = parse_config(&old).expect("a 1.0.2 config loads");
+        assert_eq!(config.mark_hotkey, "");
         assert_eq!(config.mark_hotkey_alt, "");
         assert_eq!(config.pad_profiles.all.mark, "");
-        let others = [
-            &config.save_clip_hotkey,
-            &config.toggle_buffer_hotkey,
-            &config.screenshot_hotkey,
-            &config.record_hotkey,
-            &config.console_hotkey,
-        ];
-        assert!(others.iter().all(|other| **other != config.mark_hotkey));
+        // A set key stays as it was.
+        let set = written_without(&[], |config| config.mark_hotkey = "Ctrl+Alt+M".into());
+        assert_eq!(parse_config(&set).unwrap().mark_hotkey, "Ctrl+Alt+M");
+    }
+
+    /// The user's own save key on Ctrl+Shift+F stays the save key after the
+    /// update: no marker is laid over it.
+    #[test]
+    fn an_update_never_lays_the_marker_over_a_key_in_use() {
+        let old = written_without(&["markHotkey", "markHotkeyAlt"], |config| {
+            config.save_clip_hotkey = "Ctrl+Shift+F".into();
+        });
+        let config = parse_config(&old).unwrap();
+        assert_eq!(config.save_clip_hotkey, "Ctrl+Shift+F");
+        assert_eq!(config.mark_hotkey, "");
+    }
+
+    /// A hotkey newer than the config takes its default only where that key
+    /// is free — in either slot of any action, tapped or held — and stays
+    /// unbound otherwise, rather than taking the key from the action on it.
+    #[test]
+    fn a_later_default_stays_unbound_where_its_key_is_taken() {
+        let old = written_without(&["screenshotHotkey", "recordHotkey"], |config| {
+            config.save_clip_hotkey = "Ctrl+Shift+P".into();
+            config.toggle_buffer_hotkey_alt = "Hold:Ctrl+Shift+R".into();
+        });
+        let config = parse_config(&old).unwrap();
+        assert_eq!(config.save_clip_hotkey, "Ctrl+Shift+P");
+        assert_eq!(config.screenshot_hotkey, "");
+        assert_eq!(config.toggle_buffer_hotkey_alt, "Hold:Ctrl+Shift+R");
+        assert_eq!(config.record_hotkey, "");
+
+        let free = written_without(
+            &["screenshotHotkey", "recordHotkey", "consoleHotkey"],
+            |_| {},
+        );
+        let config = parse_config(&free).unwrap();
+        assert_eq!(config.screenshot_hotkey, "Ctrl+Shift+P");
+        assert_eq!(config.record_hotkey, "Ctrl+Shift+R");
+        assert_eq!(config.console_hotkey, "Alt+C");
+
+        // A key the user set themselves is never cleared, clash or not.
+        let own = written_without(&[], |config| {
+            config.screenshot_hotkey = "Ctrl+Shift+S".into();
+        });
+        assert_eq!(
+            parse_config(&own).unwrap().screenshot_hotkey,
+            "Ctrl+Shift+S"
+        );
     }
 
     fn pad_config(slots: &[(&str, &str)]) -> AppConfig {
