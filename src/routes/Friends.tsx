@@ -38,18 +38,23 @@ import {
   retryTransfers,
   shareApi,
   stopSending,
+  useOutbox,
   useSendQueue,
   useShare,
   useTransferMemory,
 } from "@/lib/share";
+import { sender, unseenClips } from "@/lib/inbox";
+import { markSeen } from "@/lib/useMarkSeen";
+import { answerLeftText, FROM_THIS_PC, fromThisPc, waitingFor as waitingInOutbox, waitingLine } from "@/lib/waiting";
 import { retrying, waitingFor } from "@/lib/sendQueue";
 import { ago, foldedRows, friendStatus, groupFriends, pendingRows, type FriendStatus } from "@/lib/friendsList";
 import { noun, rowTransfer, type Ended, type RowTransfer } from "@/lib/transferRows";
 import { readOpen, writeOpen } from "@/lib/groupState";
 import { useAnswerLeft } from "@/lib/offerClock";
-import { formatDuration } from "@/lib/format";
+import { clipName, formatDuration } from "@/lib/format";
+import { fileUrl } from "@/lib/ipc";
 import { toast } from "@/lib/toastBus";
-import type { FriendMe, FriendPending, FriendPresence, FriendsConfig, FriendUser, Transfer } from "@/lib/types";
+import type { Clip, FriendMe, FriendPending, FriendPresence, FriendsConfig, FriendUser, Transfer } from "@/lib/types";
 import { useEngine } from "@/store";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
@@ -62,6 +67,7 @@ import { useShallow } from "zustand/react/shallow";
 import {
   IconCheck,
   IconClips,
+  IconClock,
   IconClose,
   IconCopy,
   IconEye,
@@ -251,6 +257,8 @@ function SignedIn() {
 
   const transfers = useShare((s) => s.transfers);
   const ended = useTransferMemory((s) => s.ended);
+  const library = useEngine((s) => s.clips);
+  const inbox = unseenClips(library);
   const groups = groupFriends(lists.friends, presence, lastSeen, favorites);
   const pending = pendingRows(lists.incoming, lists.outgoing, transfers);
 
@@ -303,6 +311,8 @@ function SignedIn() {
           <RetryNow />
         </Card>
       )}
+
+      {inbox.length > 0 && <Inbox clips={inbox} now={now} />}
 
       {pending.length > 0 && (
         <section>
@@ -1040,8 +1050,61 @@ export function AnswerLeft({ id, className }: { id: string; className?: string }
   const left = useAnswerLeft(id);
   return (
     <span className={cn("shrink-0 text-xs tabular-nums", left <= 10 ? "text-live" : "text-ink-muted", className)}>
-      {left} s left
+      {answerLeftText(left)}
     </span>
+  );
+}
+
+/** Clips friends sent that were not opened yet — on top while there are any. */
+function Inbox({ clips, now }: { clips: Clip[]; now: number }) {
+  return (
+    <section>
+      <GroupTitle title="Inbox" count={clips.length}>
+        <Button
+          size="xs"
+          variant="ghost"
+          className="ml-auto"
+          onClick={() => void markSeen(clips.map((clip) => clip.id)).catch(report)}
+        >
+          Mark all as seen
+        </Button>
+      </GroupTitle>
+      <Card className="divide-y divide-line">
+        {clips.map((clip) => (
+          <InboxRow key={clip.id} clip={clip} now={now} />
+        ))}
+      </Card>
+    </section>
+  );
+}
+
+/** One new clip: its picture, who sent it, the game, when — and Open. */
+function InboxRow({ clip, now }: { clip: Clip; now: number }) {
+  const from = sender(clip);
+  return (
+    <div className={ROW}>
+      <span className="relative block h-9 w-16 shrink-0 overflow-hidden rounded-lg bg-[linear-gradient(135deg,#34183a_0%,#160b1c_50%,#000_100%)]">
+        {clip.thumbPath && (
+          <img
+            src={`${fileUrl(clip.thumbPath)}?v=${clip.sizeBytes}`}
+            alt=""
+            draggable={false}
+            loading="lazy"
+            className="h-full w-full object-cover"
+          />
+        )}
+      </span>
+      <div className="min-w-0 flex-1">
+        <p className="truncate text-sm font-medium">{clipName(clip)}</p>
+        <p className="mt-0.5 truncate text-xs text-ink-muted">
+          {from ? `From ${from}` : "From a friend"}
+          {clip.game && ` · ${clip.game}`} · {ago(clip.createdAt, now)}
+        </p>
+      </div>
+      <Button size="sm" variant="ghost" onClick={() => openClip(clip.id)}>
+        Open
+      </Button>
+    </div>
   );
 }
 
@@ -1069,6 +1132,7 @@ function Group({
   const [open, setOpen] = useState(() => !collapsible || readOpen(storageKey, true));
   // Clips picked together go one by one; the ones still waiting count in the row.
   const queue = useSendQueue((s) => s.queue);
+  const outbox = useOutbox((s) => s.waiting);
   if (friends.length === 0) return null;
   const toggle = () => {
     setOpen(!open);
@@ -1079,8 +1143,14 @@ function Group({
     transfer: rowTransfer(friend.id, transfers, ended, waitingFor(queue, friend.id)),
   }));
   // Folded, a row with a clip on its way or a failure stays: the cards leave
-  // those to this page, and a folded group hid them altogether.
-  const shown = foldedRows(rows, open);
+  // those to this page, and a folded group hid them altogether. So does one
+  // with clips waiting for them in the outbox.
+  const shown = open
+    ? rows
+    : [
+        ...foldedRows(rows, false),
+        ...rows.filter((row) => row.transfer === null && waitingInOutbox(outbox, row.friend.id).length > 0),
+      ].sort((a, b) => rows.indexOf(a) - rows.indexOf(b));
   return (
     <section>
       <GroupTitle title={title} count={friends.length}>
@@ -1136,19 +1206,18 @@ function FriendRow({
   const chooseFor = useShare((s) => s.chooseFor);
   const reachable = canReceive(presence);
 
+  // Clips waiting in the outbox until they can take them.
+  const waiting = useOutbox((s) => waitingInOutbox(s.waiting, friend.id).length);
+
   const openMenu = (event: MouseEvent) =>
     menu.open(event, [
-      ...(reachable
-        ? [
-            {
-              kind: "item" as const,
-              label: "Send a clip…",
-              icon: <IconSend className="h-4 w-4" />,
-              onSelect: () => chooseFor(friend),
-            },
-            { kind: "separator" as const },
-          ]
-        : []),
+      {
+        kind: "item" as const,
+        label: reachable ? "Send a clip…" : "Send when online…",
+        icon: <IconSend className="h-4 w-4" />,
+        onSelect: () => chooseFor(friend),
+      },
+      { kind: "separator" as const },
       {
         kind: "item",
         label: favorite ? "Remove from favorites" : "Add to favorites",
@@ -1182,14 +1251,26 @@ function FriendRow({
 
   const running = transfer?.kind === "sending" || transfer?.kind === "receiving";
   const failed = transfer?.kind === "error";
-  const sendButton = reachable && !running && !failed && (
+  // What waits in the outbox says so in place of an ended send's line.
+  const showWaiting = waiting > 0 && (transfer === null || transfer.kind === "done");
+  const sendButton = !running && !failed && (
     <button
       aria-label={`Send a clip to ${friend.displayName}`}
-      title="Send a clip"
+      title={reachable ? "Send a clip" : "Send when online"}
       onClick={() => chooseFor(friend)}
-      className={cn(ICON_BUTTON, "bg-elevated text-ink")}
+      className={cn(ICON_BUTTON, "bg-elevated text-ink", !reachable && "opacity-55")}
     >
       <IconSend className="h-[15px] w-[15px]" />
+    </button>
+  );
+  const unqueueButton = showWaiting && (
+    <button
+      aria-label="Cancel waiting clips"
+      title="Cancel waiting clips"
+      onClick={() => void shareApi.unqueue(friend.id).catch(report)}
+      className={cn(ICON_BUTTON, "bg-elevated text-ink-muted")}
+    >
+      <IconClose className="h-3.5 w-3.5" />
     </button>
   );
   // Also while a clip is on its way: favorite, remove and block stay in reach
@@ -1220,7 +1301,16 @@ function FriendRow({
               <span className="truncate text-xs font-normal text-ink-muted">— {presence.status}</span>
             )}
           </p>
-          {transfer ? (
+          {showWaiting ? (
+            <p
+              title={fromThisPc(friend.displayName)}
+              className="mt-0.5 flex min-w-0 items-center gap-1.5 text-xs text-accent-bright"
+            >
+              <IconClock className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate">{waitingLine(waiting)}</span>
+              <span className="shrink-0 text-ink-muted">· {FROM_THIS_PC}</span>
+            </p>
+          ) : transfer ? (
             <TransferLine transfer={transfer} now={now} />
           ) : presence?.game ? (
             <p className="mt-0.5 flex min-w-0 items-center gap-1.5 text-xs text-accent-bright">
@@ -1261,7 +1351,10 @@ function FriendRow({
         />
       ) : (
         <>
-          {transfer && <TransferActions transfer={transfer} friendId={friend.id} reachable={reachable} />}
+          {transfer && !showWaiting && (
+            <TransferActions transfer={transfer} friendId={friend.id} reachable={reachable} />
+          )}
+          {unqueueButton}
           {sendButton}
           {moreButton}
         </>
@@ -1307,6 +1400,7 @@ function TransferActions({
   reachable: boolean;
 }) {
   const waiting = useSendQueue((s) => waitingFor(s.queue, friendId).length);
+  const inOutbox = useOutbox((s) => waitingInOutbox(s.waiting, friendId).length);
   // Every failure already queued to go again — Retry is done.
   const queued = useSendQueue((s) => t.kind === "error" && t.retry.every((x) => retrying(s.queue, x.id)));
   const closeButton = (label: string, onClick: () => void) => (
@@ -1323,8 +1417,8 @@ function TransferActions({
             {Math.floor(t.share * 100)} %
           </span>
         )}
-        {closeButton(t.ids.length + waiting > 1 ? "Cancel all" : "Cancel", () => {
-          // The clips still waiting their turn stay home too.
+        {closeButton(t.ids.length + waiting + inOutbox > 1 ? "Cancel all" : "Cancel", () => {
+          // The clips still waiting their turn stay home too, in the outbox as well.
           stopSending(friendId);
           for (const id of t.ids) void shareApi.cancel(id);
         })}
@@ -1337,8 +1431,8 @@ function TransferActions({
           <Button
             size="sm"
             icon={<IconRetry className="h-3.5 w-3.5" />}
-            disabled={!reachable || queued}
-            title={reachable ? undefined : "They aren't online right now"}
+            disabled={queued}
+            title={reachable ? undefined : fromThisPc(t.retry[0]?.friendName ?? "they")}
             onClick={() => retryTransfers(t.retry)}
           >
             Retry

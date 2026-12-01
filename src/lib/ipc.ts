@@ -149,6 +149,8 @@ export const api = {
   retryFfmpeg: () => invoke<void>("retry_ffmpeg"),
 
   listClips: () => invoke<Clip[]>("list_clips"),
+  /** Clips from friends that were opened: out of the Inbox. */
+  markSeen: (ids: string[]) => invoke<void>("clips_mark_seen", { ids }),
   deleteClip: (id: string) => invoke<void>("delete_clip", { id }),
   listTrash: () => invoke<Trashed[]>("list_trash"),
   restoreClip: (id: string) => invoke<Clip>("restore_clip", { id }),

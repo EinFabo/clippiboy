@@ -3,18 +3,25 @@ import { listen } from "@tauri-apps/api/event";
 import { create } from "zustand";
 import { inTauri } from "./ipc";
 import { clipName } from "./format";
-import { useFriends } from "./friends";
+import { canReceive, useFriends } from "./friends";
 import { toast } from "./toastBus";
+import { queuedNote } from "./waiting";
+import { mockFriends } from "./mock";
 import { noteEnded, noun, toDismiss, type Ended } from "./transferRows";
 import { appeared, dropQueue, enqueue, step, stopQueue, type Queued, type SendQueue } from "./sendQueue";
-import type { Clip, FriendUser, Transfer } from "./types";
+import type { Clip, FriendUser, Sent, Transfer, Waiting } from "./types";
 
 /**
  * Clips going to and coming from friends. The core (`share.rs`) does the
  * moving; this mirrors its list and forwards what the user decides.
  */
 export const shareApi = {
-  send: (clipId: string, friendId: string) => invoke<void>("share_send", { clipId, friendId }),
+  /** Offers it now, or — the friend offline or busy — keeps it for later. */
+  send: (clipId: string, friendId: string) => invoke<Sent>("share_send", { clipId, friendId }),
+  /** Into the outbox, whatever the friend's state: how many were added. */
+  queue: (clipIds: string[], friendId: string) => invoke<number>("share_queue", { clipIds, friendId }),
+  /** The clips still waiting for a friend stay home. */
+  unqueue: (friendId: string) => invoke<void>("share_unqueue", { friendId }),
   accept: (id: string) => invoke<void>("share_accept", { id }),
   decline: (id: string) => invoke<void>("share_decline", { id }),
   cancel: (id: string) => invoke<void>("share_cancel", { id }),
@@ -45,6 +52,26 @@ export const useShare = create<ShareState>((set) => ({
 if (inTauri) {
   void listen<Transfer[]>("share-state", (event) => useShare.setState({ transfers: event.payload }));
   void invoke<Transfer[]>("share_state").then((transfers) => useShare.setState({ transfers }));
+}
+
+/**
+ * The outbox as the core holds it (`outbox.rs`): clips for friends who are
+ * offline or busy, which leave this PC by themselves once those can take
+ * them. Survives a restart, and the core works it off with every window
+ * closed — this only mirrors it.
+ */
+export const useOutbox = create<{ waiting: Waiting[] }>(() => ({ waiting: [] }));
+
+if (inTauri) {
+  void listen<Waiting[]>("share-outbox", (event) => useOutbox.setState({ waiting: event.payload }));
+  void invoke<Waiting[]>("share_outbox").then((waiting) => useOutbox.setState({ waiting }));
+} else {
+  // Browser mode: `?mock=friends` has an offer and clips waiting.
+  const mocked = mockFriends(window.location.search);
+  if (mocked) {
+    useShare.setState({ transfers: mocked.transfers });
+    useOutbox.setState({ waiting: mocked.waiting });
+  }
 }
 
 export function isOver(transfer: Transfer): boolean {
@@ -108,8 +135,22 @@ export function watchTransfers(hasClip: (id: string) => boolean): () => void {
  *  window (`watchTransfers`), where the pickers are. */
 export const useSendQueue = create<{ queue: SendQueue }>(() => ({ queue: {} }));
 
-/** Sends clips to a friend one after another, each once the one before is answered. */
+/**
+ * Sends clips to a friend one after another, each once the one before is
+ * answered. A friend who cannot take them now gets them from the outbox.
+ *
+ * Who owns what: this chain, while the friend is reachable — the next goes
+ * on their yes, a no ends it, as before. The core's outbox for anyone who is
+ * not, since only it outlasts a restart and runs with the window closed.
+ * The way is one-way: a send the core put into the outbox instead (they went
+ * offline meanwhile) takes the rest of the chain with it (`handOver`).
+ */
 export function sendClips(friendId: string, clips: Clip[]): void {
+  const { presence, connected } = useFriends.getState();
+  if (!connected || !canReceive(presence[friendId])) {
+    queueClips(friendId, clips.map((clip) => clip.id));
+    return;
+  }
   const items = clips.map((clip) => ({
     clipId: clip.id,
     name: clipName(clip),
@@ -120,9 +161,43 @@ export function sendClips(friendId: string, clips: Clip[]): void {
   useSendQueue.setState((s) => ({ queue: enqueue(s.queue, friendId, items, transfers) }));
 }
 
-/** Nothing more goes to this friend — the row's X. */
+/** Into the outbox for a friend who is offline or busy, with a word on it —
+ *  counting `already`, kept there by the core on its own. Whether it worked. */
+export function queueClips(friendId: string, clipIds: string[], already = 0): Promise<boolean> {
+  return shareApi
+    .queue(clipIds, friendId)
+    .then((added) => {
+      toast("ok", queuedNote(friendName(friendId), added + already));
+      return true;
+    })
+    .catch((err) => {
+      toast("error", typeof err === "string" ? err : `Couldn't keep it for ${friendName(friendId)}.`);
+      return false;
+    });
+}
+
+/** Nothing more goes to this friend — the row's X: the chain stops, and what
+ *  waits for them in the outbox stays home too. */
 export function stopSending(friendId: string): void {
   useSendQueue.setState((s) => ({ queue: stopQueue(s.queue, friendId) }));
+  void shareApi.unqueue(friendId).catch(() => {});
+}
+
+/**
+ * The core kept a clip of the chain for later — the friend went offline or
+ * busy meanwhile. The rest of the chain follows it into the outbox, which
+ * owns this friend from here; a chain stopped meanwhile takes it back out.
+ */
+function handOver(friendId: string): void {
+  const entry = useSendQueue.getState().queue[friendId];
+  useSendQueue.setState((s) => ({ queue: dropQueue(s.queue, friendId) }));
+  if (entry?.cancelSent) {
+    void shareApi.unqueue(friendId).catch(() => {});
+    return;
+  }
+  const rest = (entry?.items ?? []).map((item) => item.clipId);
+  if (rest.length > 0) void queueClips(friendId, rest, 1);
+  else toast("ok", queuedNote(friendName(friendId), 1));
 }
 
 function friendName(friendId: string): string {
@@ -160,8 +235,9 @@ function runQueue(): void {
     const known = transfers.map((t) => t.id);
     shareApi
       .send(item.clipId, friendId)
-      .then(() => {
+      .then((sent) => {
         if (item.replaces) void shareApi.dismiss(item.replaces).catch(() => {});
+        if (sent === "queued") handOver(friendId);
       })
       .catch((err) => {
         // Its transfer turned up and failed: the row says why, and the chain
@@ -189,8 +265,21 @@ export function retryTransfers(failed: Transfer[]): void {
     byFriend.set(t.friendId, [...(byFriend.get(t.friendId) ?? []), item]);
   }
   const { transfers } = useShare.getState();
-  for (const [friendId, items] of byFriend)
+  const { presence, connected } = useFriends.getState();
+  for (const [friendId, items] of byFriend) {
+    // Offline or busy: into the outbox, and the failures are done with.
+    if (!connected || !canReceive(presence[friendId])) {
+      void queueClips(
+        friendId,
+        items.map((item) => item.clipId),
+      ).then((kept) => {
+        if (!kept) return;
+        for (const item of items) if (item.replaces) void shareApi.dismiss(item.replaces).catch(() => {});
+      });
+      continue;
+    }
     useSendQueue.setState((s) => ({ queue: enqueue(s.queue, friendId, items, transfers) }));
+  }
 }
 
 /** What App listens for to open a clip in the gallery. */

@@ -59,6 +59,7 @@ import {
 import { WATERMARK_OPACITY, WATERMARK_SRC, markRect } from "@/lib/watermark";
 import { RectLayer } from "@/components/ui/RectLayer";
 import { useEngine } from "@/store";
+import { useMarkSeen } from "@/lib/useMarkSeen";
 import type { Clip, ShotEdit } from "@/lib/types";
 
 /** Has to match `cb-player-out` in styles/motion.css. */
@@ -161,6 +162,8 @@ export function ShotViewer({
   originOf,
 }: Props) {
   const clip = clips[index];
+  // Opened: a clip from a friend leaves the Inbox.
+  useMarkSeen(clip);
   const setFavorite = useEngine((state) => state.setFavorite);
   const writeScreenshot = useEngine((state) => state.writeScreenshot);
   const discordLimitMb = useEngine((state) => discordMb(state.config.discordLimit));

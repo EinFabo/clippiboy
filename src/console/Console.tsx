@@ -16,8 +16,11 @@ import { camBox, startCamPreview } from "@/lib/facecam";
 import { Outbox } from "@/lib/outbox";
 import { changedFields, sourceWrite } from "@/lib/sourceWrite";
 import { cn } from "@/lib/cn";
-import { mockClips, mockConfig, mockMarkerTimeline } from "@/lib/mock";
+import { mockClips, mockConfig, mockInbox, mockMarkerTimeline } from "@/lib/mock";
 import { useGrants } from "@/lib/useGrants";
+import { useMarkSeen } from "@/lib/useMarkSeen";
+import { newClipsLine } from "@/lib/inbox";
+import { queuedNote } from "@/lib/waiting";
 import { sliderOwns, typesText } from "@/lib/viewer";
 import {
   IconArrowUpRight,
@@ -209,16 +212,22 @@ export function Console() {
   );
   /** Clips von heute — die Zahl im Statusblock. */
   const [today, setToday] = useState(inTauri ? 0 : clipsToday(mockClips));
+  /** Clips from friends not opened yet — the Inbox in the main window. */
+  const [unseen, setUnseen] = useState(
+    inTauri ? 0 : mockInbox(mockClips, window.location.search).filter((c) => c.unseen).length,
+  );
   const [panel, setPanel] = useState<Panel>(null);
   /** Der Freunde-Knopf steht nur da, wenn es Freunde geben kann; die Zahl an
-   *  ihm sind offene Anfragen, die man im Panel gleich annehmen kann. */
+   *  ihm sind offene Anfragen, die man im Panel gleich annehmen kann.
+   *  Clips from friends not opened yet count in it too. */
   const friendsSignedIn = useFriends((s) => s.signedIn);
   const friendRequests = useFriends((s) => s.lists.incoming.length);
   const friendsOnline = useFriends((s) => Object.keys(s.presence).length);
-  const friendsHint =
-    friendRequests > 0
-      ? `${friendRequests} ${friendRequests === 1 ? "request" : "requests"} · ${friendsOnline} online`
-      : `${friendsOnline} online`;
+  const friendsHint = [
+    ...(friendRequests > 0 ? [`${friendRequests} ${friendRequests === 1 ? "request" : "requests"}`] : []),
+    ...(unseen > 0 ? [newClipsLine(unseen)] : []),
+    `${friendsOnline} online`,
+  ].join(" · ");
   /** Zählt jedes Öffnen. Das Fenster wird nur versteckt, die Seite bleibt
    *  geladen — ohne diesen Schlüssel liefe das Licht um das Dock (`cb-dock`)
    *  genau einmal pro Programmstart statt bei jedem Öffnen. */
@@ -304,6 +313,8 @@ export function Console() {
     if (fresh) kept.current = fresh;
   }, [fresh]);
   const playing = playingId ? (fresh ?? kept.current) : null;
+  // Played here counts as opened: a clip from a friend leaves the Inbox.
+  useMarkSeen(playing);
 
   const say = useCallback((text: string) => {
     setNote(text);
@@ -335,6 +346,7 @@ export function Console() {
         const all = await api.listClips();
         setClips(all.slice(0, RECENT));
         setToday(clipsToday(all));
+        setUnseen(all.filter((clip) => clip.unseen === true).length);
       } while (again.current);
     } catch (err) {
       say(String(err));
@@ -630,8 +642,9 @@ export function Console() {
   const sendTo = (clip: Clip, friend: FriendUser) =>
     run(`send-${clip.id}`, async () => {
       setSendFor(null);
-      await shareApi.send(clip.id, friend.id);
-      say(`Asked ${shownName(friend.displayName, useStreamer.getState().active)}`);
+      const sent = await shareApi.send(clip.id, friend.id);
+      const who = shownName(friend.displayName, useStreamer.getState().active);
+      say(sent === "queued" ? queuedNote(who, 1) : `Asked ${who}`);
     });
 
   const saveClip = () =>
@@ -960,7 +973,7 @@ export function Console() {
         hint={friendsHint}
         leaving={leaving}
       >
-        <FriendsPanel latest={clips[0] ?? null} onSend={sendTo} onError={say} />
+        <FriendsPanel latest={clips[0] ?? null} unseen={unseen} onSend={sendTo} onError={say} />
       </Sheet>
     ) : which === "markers" ? (
       <Sheet title="Markers" hint="Pick one · drag the ends" leaving={leaving}>
@@ -1302,9 +1315,9 @@ export function Console() {
               >
                 <span className="relative">
                   <IconFriends className="h-6 w-6" />
-                  {friendRequests > 0 && (
+                  {friendRequests + unseen > 0 && (
                     <span className="absolute -top-1 -right-2 grid h-4 min-w-4 place-items-center rounded-pill bg-accent px-1 text-[10px] font-bold text-white">
-                      {friendRequests}
+                      {friendRequests + unseen}
                     </span>
                   )}
                 </span>

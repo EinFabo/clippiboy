@@ -3,10 +3,12 @@ import { cn } from "@/lib/cn";
 import { canReceive, friendsApi, lastSeenText, playingFor, useFriends } from "@/lib/friends";
 import { groupFriends } from "@/lib/friendsList";
 import { clipName } from "@/lib/format";
+import { newClipsLine } from "@/lib/inbox";
+import { fromThisPc } from "@/lib/waiting";
 import { api, inTauri } from "@/lib/ipc";
 import { shownName, useStreamer } from "@/lib/streamer";
 import type { Clip, FriendPresence, FriendUser } from "@/lib/types";
-import { IconClose, IconSend } from "@/components/icons";
+import { IconClock, IconClips, IconClose, IconSend } from "@/components/icons";
 
 /**
  * Die Freunde in der Konsole — c01 und c05 aus dem Freunde-Labor: oben offene
@@ -18,11 +20,14 @@ import { IconClose, IconSend } from "@/components/icons";
  */
 export function FriendsPanel({
   latest,
+  unseen,
   onSend,
   onError,
 }: {
   /** The newest clip — what "Letzten Clip senden" sends. */
   latest: Clip | null;
+  /** Clips from friends not opened yet. */
+  unseen: number;
   onSend: (clip: Clip, friend: FriendUser) => void;
   /** A refused answer to a request, for the console's line. */
   onError: (text: string) => void;
@@ -41,6 +46,15 @@ export function FriendsPanel({
 
   return (
     <div className="grid gap-1">
+      {unseen > 0 && (
+        <p
+          title="In the Inbox on the Friends page"
+          className="mb-1 flex items-center gap-2 justify-self-start rounded-pill bg-accent/15 px-3 py-1.5 text-xs font-semibold text-accent-bright"
+        >
+          <IconClips className="h-3.5 w-3.5" />
+          {newClipsLine(unseen)}
+        </p>
+      )}
       {lists.incoming.map((request) => (
         <Request key={request.id} user={request} onError={onError} />
       ))}
@@ -160,13 +174,15 @@ function Row({
 }
 
 /**
- * Über einer Clip-Kachel: an wen soll er gehen? Nur wer online und nicht
- * beschäftigt ist — ohne Postfach dazwischen kann niemand sonst annehmen.
+ * Über einer Clip-Kachel: an wen soll er gehen? Wer online und nicht
+ * beschäftigt ist zuerst; darunter die anderen — for them it waits in the
+ * outbox and leaves this PC once they are back.
  */
 export function SendTo({ clip, onSend, onClose }: { clip: Clip; onSend: (clip: Clip, friend: FriendUser) => void; onClose: () => void }) {
   const { signedIn, lists, presence } = useFriends();
   const streamer = useStreamer((s) => s.active);
   const reachable = lists.friends.filter((f) => canReceive(presence[f.id]));
+  const later = lists.friends.filter((f) => !canReceive(presence[f.id]));
   return (
     <div data-nav-region data-nav-trap className="absolute inset-0 z-10 flex flex-col rounded-inner bg-black/85 p-2 backdrop-blur-md">
       <div className="flex items-center justify-between px-1 pb-1">
@@ -184,21 +200,35 @@ export function SendTo({ clip, onSend, onClose }: { clip: Clip; onSend: (clip: C
           <p className="px-1 text-xs text-ink-muted">Sign in under Friends in the main window first.</p>
         ) : streamer ? (
           <p className="px-1 text-xs text-ink-muted">Send from the app in streamer mode.</p>
-        ) : reachable.length === 0 ? (
-          <p className="px-1 text-xs text-ink-muted">No friend is online right now.</p>
+        ) : lists.friends.length === 0 ? (
+          <p className="px-1 text-xs text-ink-muted">No friends yet.</p>
         ) : (
-          reachable.map((friend, index) => (
-            <button
-              key={friend.id}
-              data-nav-default={index === 0 || undefined}
-              onClick={() => onSend(clip, friend)}
-              className="flex w-full items-center gap-2 rounded-[10px] px-1.5 py-1 text-left transition-colors hover:bg-white/10"
-            >
-              <Face user={friend} size="sm" />
-              <span className="min-w-0 flex-1 truncate text-xs font-semibold">{shownName(friend.displayName, streamer)}</span>
-              <IconSend className="h-3.5 w-3.5 shrink-0 text-ink-muted" />
-            </button>
-          ))
+          [...reachable, ...later].map((friend, index) => {
+            const now = index < reachable.length;
+            const name = shownName(friend.displayName, streamer);
+            return (
+              <button
+                key={friend.id}
+                data-nav-default={index === 0 || undefined}
+                title={now ? undefined : fromThisPc(name)}
+                onClick={() => onSend(clip, friend)}
+                className="flex w-full items-center gap-2 rounded-[10px] px-1.5 py-1 text-left transition-colors hover:bg-white/10"
+              >
+                <span className={cn("contents", !now && "[&>*]:opacity-55")}>
+                  <Face user={friend} size="sm" />
+                  <span className="min-w-0 flex-1 truncate text-xs font-semibold">{name}</span>
+                </span>
+                {now ? (
+                  <IconSend className="h-3.5 w-3.5 shrink-0 text-ink-muted" />
+                ) : (
+                  <span className="flex shrink-0 items-center gap-1 text-[11px] text-ink-muted">
+                    <IconClock className="h-3 w-3" />
+                    When online
+                  </span>
+                )}
+              </button>
+            );
+          })
         )}
       </div>
     </div>

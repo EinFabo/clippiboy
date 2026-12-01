@@ -396,7 +396,8 @@ export const useEngine = create<EngineState>((set, get) => ({
         appCapture: true,
         targets: mock.mockTargets,
         encoders: mock.mockEncoders,
-        clips: mock.mockClips,
+        // `?mock=friends` puts two of them into the Friends page's Inbox.
+        clips: mock.mockInbox(mock.mockClips, window.location.search),
         trash: mock.mockTrash,
         appVersion: "0.1.0",
         // `?mock=…` shows the warning states the core can report.

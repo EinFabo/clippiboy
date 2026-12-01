@@ -35,6 +35,7 @@ import { beforeSharing, leaving as closing, sliderOwns, typesText } from "@/lib/
 import { guardViewer } from "@/lib/viewerGuard";
 import { useShare } from "@/lib/share";
 import { useGrants } from "@/lib/useGrants";
+import { useMarkSeen } from "@/lib/useMarkSeen";
 import type { Clip, ClipEdit, FacecamView, PortraitLayout } from "@/lib/types";
 
 interface Props {
@@ -95,6 +96,8 @@ export function ClipPlayer({
   startAt,
 }: Props) {
   const clip = clips[index];
+  // Opened: a clip from a friend leaves the Inbox.
+  useMarkSeen(clip);
   const video = useRef<HTMLVideoElement>(null);
   /**
    * Closing is held for as long as the exit runs. The gallery moves files

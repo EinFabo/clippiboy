@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { create } from "zustand";
 import { cn } from "@/lib/cn";
-import { megabytes, shareApi, useShare } from "@/lib/share";
+import { megabytes, shareApi, useOutbox, useShare } from "@/lib/share";
+import { FROM_THIS_PC, waitingLine, waitingTotal } from "@/lib/waiting";
 import { missedDetail, missedLine, noteMissed, shownMissed } from "@/lib/missedSends";
 import { shownName, useStreamer } from "@/lib/streamer";
 import type { Transfer } from "@/lib/types";
@@ -34,13 +35,15 @@ export function Offers({ onError }: { onError: (text: string) => void }) {
   const shown = transfers.filter((t) => t.direction === "in" && (t.stage === "asking" || t.stage === "moving"));
   const missed = shownMissed(transfers, seen, now);
   const anyMissed = missed.length > 0;
+  // Clips of one's own waiting in the outbox for friends who are away.
+  const waiting = useOutbox((s) => waitingTotal(s.waiting));
   // A miss leaves the list after a while, open or not.
   useEffect(() => {
     if (!anyMissed) return;
     const timer = window.setInterval(() => setNow(Date.now()), 30_000);
     return () => window.clearInterval(timer);
   }, [anyMissed]);
-  if (shown.length === 0 && !anyMissed) return null;
+  if (shown.length === 0 && !anyMissed && waiting === 0) return null;
   return (
     <div className="pointer-events-auto absolute top-8 left-1/2 flex w-[380px] -translate-x-1/2 flex-col gap-2">
       {shown.map((t) => (
@@ -49,6 +52,14 @@ export function Offers({ onError }: { onError: (text: string) => void }) {
       {missed.map((t) => (
         <Missed key={t.id} transfer={t} onError={onError} />
       ))}
+      {waiting > 0 && (
+        <p
+          title="ClippiBoy sends them from this PC once your friends are online — keep it running until then."
+          className="cb-glass self-center rounded-pill px-3.5 py-1.5 text-xs text-ink-muted"
+        >
+          <span className="font-semibold text-ink">{waitingLine(waiting)}</span> · {FROM_THIS_PC}
+        </p>
+      )}
     </div>
   );
 }
@@ -64,7 +75,8 @@ function Missed({ transfer: t, onError }: { transfer: Transfer; onError: (text: 
     setBusy(true);
     shareApi
       .send(clipId, t.friendId)
-      // The new send has a line of its own; this one has done its job.
+      // The new send has a line of its own — or waits in the outbox for
+      // a friend who is away: this one has done its job.
       .then(() => shareApi.dismiss(t.id))
       .catch((err) => onError(String(err)))
       .finally(() => setBusy(false));

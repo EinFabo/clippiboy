@@ -10,10 +10,13 @@ import type {
   Clip,
   ClipTrack,
   EncoderInfo,
+  FriendsView,
   LowSpace,
   MarkerTimeline,
+  Transfer,
   Trashed,
   Trouble,
+  Waiting,
 } from "./types";
 
 export const mockDevices: AudioDevice[] = [
@@ -202,6 +205,7 @@ export const mockConfig: AppConfig = {
     busy: false,
     favorites: [],
     acceptClips: "all",
+    autoAccept: true,
     tagFriends: true,
     discordStatus: true,
   },
@@ -517,4 +521,78 @@ export function mockMarkerTimeline(): MarkerTimeline {
     now100ns: now,
     markers: [at(84), at(41), at(12)],
   };
+}
+
+/** Whether `?mock=` asks for this state. */
+function wants(search: string, what: string): boolean {
+  return new URLSearchParams(search).get("mock")?.split(",").includes(what) ?? false;
+}
+
+/**
+ * `?mock=friends`: signed in with five friends — two playing, one busy, two
+ * offline with clips waiting in the outbox for one of them — two clips from
+ * friends in the Inbox and an offer from the outbox. Nothing without it.
+ */
+export function mockFriends(search: string): { view: FriendsView; transfers: Transfer[]; waiting: Waiting[] } | null {
+  if (!wants(search, "friends")) return null;
+  const now = Date.now();
+  const user = (id: string, displayName: string) => ({ id, username: displayName.toLowerCase(), displayName, avatar: null });
+  const friends = [
+    user("luca", "Luca"),
+    user("matti", "Matti"),
+    user("kim", "Kim"),
+    user("robin", "Robin"),
+    user("jo", "Jo"),
+  ];
+  const view: FriendsView = {
+    signedIn: true,
+    signingIn: false,
+    connected: true,
+    me: { ...user("me", "Fabi"), friendCode: "ABCD2345", allowRequests: true },
+    lists: { friends, incoming: [], outgoing: [], blocked: [] },
+    presence: {
+      luca: { game: "Counter-Strike 2", since: now - 42 * 60_000, status: null, busy: false },
+      matti: { game: "Valorant", since: now - 75 * 60_000, status: null, busy: false },
+      kim: { game: null, since: null, status: null, busy: true },
+    },
+    lastSeen: { robin: now - 12 * 60_000, jo: now - 26 * 3_600_000 },
+    add: null,
+  };
+  const waiting: Waiting[] = ["c1", "c2"].map((clipId, i) => ({
+    id: `w${i}`,
+    friendId: "robin",
+    clipId,
+    queuedAt: now - (30 - i) * 60_000,
+    delivering: false,
+  }));
+  const transfers: Transfer[] = [
+    {
+      id: "offer-1",
+      direction: "in",
+      friendId: "matti",
+      friendName: "Matti",
+      name: "Clutch on Ascent",
+      size: 84_000_000,
+      moved: 0,
+      stage: "asking",
+      error: null,
+      clipId: null,
+      game: "Valorant",
+      durationMs: 31_000,
+      screenshot: false,
+      recording: false,
+      expiresAt: now + 9 * 60_000 + 20_000,
+      queued: true,
+    },
+  ];
+  return { view, transfers, waiting };
+}
+
+/** `?mock=friends`: two clips came from friends and were not opened yet. */
+export function mockInbox(clips: Clip[], search: string): Clip[] {
+  if (!wants(search, "friends")) return clips;
+  const from: Record<string, string> = { c2: "Luca", c3: "Matti" };
+  return clips.map((clip) =>
+    from[clip.id] ? { ...clip, unseen: true, tags: [...clip.tags, `from ${from[clip.id]}`] } : clip,
+  );
 }

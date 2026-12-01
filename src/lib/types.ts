@@ -482,6 +482,9 @@ export interface FriendsConfig {
   /** Friend ids pinned to the top — kept only on this PC. */
   favorites: string[];
   acceptClips: AcceptClips;
+  /** Clips from those `acceptClips` lets through come in without asking
+   *  (not over 2 GiB, and only with room for them). */
+  autoAccept: boolean;
   /** Friends in the same game go onto a new clip as tags ("with Luca"). */
   tagFriends: boolean;
   /** "Using ClippiBoy" in one's Discord status (`presence.rs`). */
@@ -561,6 +564,22 @@ export interface Transfer {
   refusal?: Refusal | null;
   /** In, asking: when the offer runs out, ms since the epoch. */
   expiresAt?: number | null;
+  /** Offered from the outbox rather than by hand: it stays open ten minutes. */
+  queued?: boolean;
+}
+
+/** What "Send" did: offered now, or kept in the outbox for later. */
+export type Sent = "sent" | "queued";
+
+/** A clip in the outbox, waiting for a friend who is offline or busy (`outbox.rs`). */
+export interface Waiting {
+  id: string;
+  friendId: string;
+  clipId: string;
+  /** When it was queued, ms since the epoch. */
+  queuedAt: number;
+  /** Being offered right now — its transfer is in the list besides. */
+  delivering: boolean;
 }
 
 /** Who said no to an offer (`share::Refusal`). */
@@ -631,6 +650,8 @@ export interface Clip {
       untouched one: after a trim they shift by `original.startMs`. Empty
       for clips from before 1.1. */
   markers?: number[];
+  /** Came from a friend and was not opened yet: it stands in the Inbox. */
+  unseen?: boolean;
 }
 
 /** A marker in the buffer (`markers.rs`), on the QPC clock (100 ns). */

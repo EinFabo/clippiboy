@@ -17,6 +17,7 @@ import { useEngine } from "@/store";
 import { useFriends } from "@/lib/friends";
 import { clipOffers } from "@/lib/friendsList";
 import { useShare } from "@/lib/share";
+import { badgeCount, badgeTitle } from "@/lib/inbox";
 
 export type Route = "dashboard" | "clips" | "audio" | "recording" | "friends" | "settings";
 
@@ -42,11 +43,13 @@ export function NavBar({
   const recording = useEngine((s) => s.recording);
   const recordingSeconds = useEngine((s) => s.recordingSeconds);
   const recordingProgress = useEngine((s) => s.recordingProgress);
-  // Only what waits for an answer: friend requests and clips offered.
-  // Counted inside the selectors, so a transfer's progress doesn't redraw the bar.
+  // What waits for an answer — friend requests and clips offered — and the
+  // clips from friends not opened yet. Counted inside the selectors, so a
+  // transfer's progress doesn't redraw the bar.
   const requests = useFriends((s) => s.lists.incoming.length);
   const offers = useShare((s) => clipOffers(s.transfers).length);
-  const waiting = requests + offers;
+  const unseen = useEngine((s) => s.clips.filter((clip) => clip.unseen === true).length);
+  const waiting = badgeCount(requests, offers, unseen);
 
   return (
     <nav className="absolute inset-x-0 top-12 z-40 flex justify-center px-8">
@@ -75,7 +78,7 @@ export function NavBar({
             {label}
             {id === "friends" && waiting > 0 && (
               <span
-                title={`${waiting} waiting for your answer`}
+                title={badgeTitle(requests + offers, unseen)}
                 className="grid h-4.5 min-w-4.5 place-items-center rounded-pill bg-accent px-1 text-[11px] font-semibold text-white tabular-nums"
               >
                 {waiting}
