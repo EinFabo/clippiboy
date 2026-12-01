@@ -68,6 +68,7 @@
     "allow-write-screenshot",
     "allow-screenshot-edit",
     "allow-list-clips",
+    "allow-clips-mark-seen",
     "allow-delete-clip",
     "allow-list-trash",
     "allow-restore-clip",
@@ -122,6 +123,9 @@
     "allow-share-cancel",
     "allow-share-dismiss",
     "allow-share-clear",
+    "allow-share-outbox",
+    "allow-share-queue",
+    "allow-share-unqueue",
     "allow-usage-source",
     "allow-usage-set-heard"
   ]

@@ -1936,6 +1936,22 @@ pub fn set_clip_favorite(
     Ok(clip)
 }
 
+/// Clips were opened: they leave the Inbox. Only says so when one of them
+/// was still unseen — opening a clip is no reason for every window to read
+/// the list again.
+#[tauri::command]
+pub fn clips_mark_seen(
+    state: State<'_, AppState>,
+    app: tauri::AppHandle,
+    ids: Vec<String>,
+) -> Result<()> {
+    let changed = with_library(&state, |lib| lib.mark_seen(&ids).map_err(|e| e.to_string()))?;
+    if changed > 0 {
+        announce_change(&app);
+    }
+    Ok(())
+}
+
 /// Tell every window that clips changed. Each window keeps its own list, and
 /// the console renames and hearts clips too. No clip goes along on purpose:
 /// a copy taken now could arrive after a newer one, so every window reads the
@@ -3777,6 +3793,7 @@ mod tests {
             recording: false,
             tags: Vec::new(),
             markers: Vec::new(),
+            unseen: false,
         }
     }
 

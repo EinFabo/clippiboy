@@ -2126,6 +2126,7 @@ impl AppState {
                 recording: false,
                 tags: Vec::new(),
                 markers,
+                unseen: false,
             },
             cam,
         ))
@@ -2236,6 +2237,7 @@ impl AppState {
             recording: false,
             tags: Vec::new(),
             markers: Vec::new(),
+            unseen: false,
         })
     }
 }
@@ -2630,6 +2632,7 @@ impl AppState {
                 .map(|name| crate::clips::friend_tag(name))
                 .collect(),
             markers: meta.markers_ms.clone(),
+            unseen: false,
         })
     }
 

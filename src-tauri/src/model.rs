@@ -416,6 +416,11 @@ pub struct FriendsConfig {
     pub favorites: Vec<String>,
     /// Whose clips may be offered at all.
     pub accept_clips: AcceptClips,
+    /// Clips from those `accept_clips` lets through are taken without
+    /// asking — in a match nobody answers in time. Not one over 2 GiB, nor
+    /// one there is no room for: those still ask. A config from before 1.1
+    /// gets it on, like a new one.
+    pub auto_accept: bool,
     /// Friends playing the same game when a clip is saved go onto it as tags
     /// ("with Luca").
     pub tag_friends: bool,
@@ -444,6 +449,7 @@ impl Default for FriendsConfig {
             busy: false,
             favorites: Vec::new(),
             accept_clips: AcceptClips::All,
+            auto_accept: true,
             tag_friends: true,
             name_on_links: true,
             friend_on_links: true,
@@ -1306,6 +1312,10 @@ pub struct Clip {
     /// chapters say the same.
     #[serde(default)]
     pub markers: Vec<u64>,
+    /// Came from a friend and was not opened yet — it stands in the Inbox
+    /// on the Friends page. Everything from before the Inbox counts as seen.
+    #[serde(default)]
+    pub unseen: bool,
 }
 
 /// A clip in Recently deleted (`trash.rs`): the clip as it was, its `path`
@@ -1695,5 +1705,17 @@ mod tests {
         let json = serde_json::to_value(&parsed).unwrap();
         assert_eq!(json["notifyClips"], true);
         assert_eq!(json["notifyGamesFavoritesOnly"], false);
+        assert!(parsed.auto_accept, "accepting by itself comes on with 1.1");
+        assert_eq!(json["autoAccept"], true);
+    }
+
+    /// The Inbox flag: a clip written down before it — in Recently deleted,
+    /// say — comes back as seen.
+    #[test]
+    fn a_clip_from_before_the_inbox_counts_as_seen() {
+        let old = r#"{"id":"a","path":"C:/a.mp4","createdAt":1,"durationMs":1,"game":null,
+            "width":1,"height":1,"sizeBytes":1,"thumbPath":null}"#;
+        let clip: Clip = serde_json::from_str(old).unwrap();
+        assert!(!clip.unseen);
     }
 }

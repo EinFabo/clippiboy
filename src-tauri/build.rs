@@ -61,6 +61,7 @@ fn main() {
         "write_screenshot",
         "screenshot_edit",
         "list_clips",
+        "clips_mark_seen",
         "delete_clip",
         "list_trash",
         "restore_clip",
@@ -115,6 +116,9 @@ fn main() {
         "share_cancel",
         "share_dismiss",
         "share_clear",
+        "share_outbox",
+        "share_queue",
+        "share_unqueue",
         "usage_source",
         "usage_set_heard",
     ];

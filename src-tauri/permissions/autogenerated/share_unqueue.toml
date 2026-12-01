@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-share-unqueue"
+description = "Enables the share_unqueue command without any pre-configured scope."
+commands.allow = ["share_unqueue"]
+
+[[permission]]
+identifier = "deny-share-unqueue"
+description = "Denies the share_unqueue command without any pre-configured scope."
+commands.deny = ["share_unqueue"]

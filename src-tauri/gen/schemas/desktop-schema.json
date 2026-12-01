@@ -441,6 +441,12 @@
           "markdownDescription": "Enables the clipboard_write_text command without any pre-configured scope."
         },
         {
+          "description": "Enables the clips_mark_seen command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-clips-mark-seen",
+          "markdownDescription": "Enables the clips_mark_seen command without any pre-configured scope."
+        },
+        {
           "description": "Enables the close_console command without any pre-configured scope.",
           "type": "string",
           "const": "allow-close-console",
@@ -879,6 +885,18 @@
           "markdownDescription": "Enables the share_dismiss command without any pre-configured scope."
         },
         {
+          "description": "Enables the share_outbox command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-share-outbox",
+          "markdownDescription": "Enables the share_outbox command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the share_queue command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-share-queue",
+          "markdownDescription": "Enables the share_queue command without any pre-configured scope."
+        },
+        {
           "description": "Enables the share_send command without any pre-configured scope.",
           "type": "string",
           "const": "allow-share-send",
@@ -889,6 +907,12 @@
           "type": "string",
           "const": "allow-share-state",
           "markdownDescription": "Enables the share_state command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the share_unqueue command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-share-unqueue",
+          "markdownDescription": "Enables the share_unqueue command without any pre-configured scope."
         },
         {
           "description": "Enables the show_clip_in_app command without any pre-configured scope.",
@@ -1105,6 +1129,12 @@
           "type": "string",
           "const": "deny-clipboard-write-text",
           "markdownDescription": "Denies the clipboard_write_text command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the clips_mark_seen command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-clips-mark-seen",
+          "markdownDescription": "Denies the clips_mark_seen command without any pre-configured scope."
         },
         {
           "description": "Denies the close_console command without any pre-configured scope.",
@@ -1545,6 +1575,18 @@
           "markdownDescription": "Denies the share_dismiss command without any pre-configured scope."
         },
         {
+          "description": "Denies the share_outbox command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-share-outbox",
+          "markdownDescription": "Denies the share_outbox command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the share_queue command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-share-queue",
+          "markdownDescription": "Denies the share_queue command without any pre-configured scope."
+        },
+        {
           "description": "Denies the share_send command without any pre-configured scope.",
           "type": "string",
           "const": "deny-share-send",
@@ -1555,6 +1597,12 @@
           "type": "string",
           "const": "deny-share-state",
           "markdownDescription": "Denies the share_state command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the share_unqueue command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-share-unqueue",
+          "markdownDescription": "Denies the share_unqueue command without any pre-configured scope."
         },
         {
           "description": "Denies the show_clip_in_app command without any pre-configured scope.",

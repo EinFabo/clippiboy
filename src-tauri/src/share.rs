@@ -1,11 +1,13 @@
 //! Sending a clip to a friend, straight from one PC to the other.
 //!
 //! Like Quick Share: both have to be online, the sender offers, the receiver
-//! says yes, and the file goes across. Nothing is uploaded anywhere — the
-//! friends server only carries the few hundred bytes of the handshake
-//! (`friends::send_relay`), and the file itself travels over an iroh
-//! connection: QUIC, end-to-end encrypted, direct wherever the two routers
-//! let it through and via iroh's relays where they do not.
+//! says yes — or the receiver's app does, by itself ([`auto_accept`]) — and
+//! the file goes across. For a friend who is away the clip waits on the
+//! sender's PC and is offered once they are back (`outbox.rs`). Nothing is
+//! uploaded anywhere — the friends server only carries the few hundred bytes
+//! of the handshake (`friends::send_relay`), and the file itself travels
+//! over an iroh connection: QUIC, end-to-end encrypted, direct wherever the
+//! two routers let it through and via iroh's relays where they do not.
 //!
 //! The protocol on top is small on purpose. The receiver dials the sender,
 //! opens one stream and says which offer, the secret from the offer, and from
@@ -41,6 +43,19 @@ use crate::state::AppState;
 const ALPN: &[u8] = b"clippiboy/share/1";
 /// An offer nobody answers is gone after this — like a call that rings out.
 const ANSWER_WITHIN: Duration = Duration::from_secs(60);
+/// An offer from the outbox may come in the middle of a match, where nobody
+/// answers within a minute: it waits ten.
+const ANSWER_QUEUED: Duration = Duration::from_secs(600);
+
+/// How long an offer stays open — on both sides, as far as the receiver is
+/// 1.1 or later.
+fn answer_within(queued: bool) -> Duration {
+    if queued {
+        ANSWER_QUEUED
+    } else {
+        ANSWER_WITHIN
+    }
+}
 /// Dialling again after a dropped line; a clip that cannot get through in
 /// this many tries will not in the next.
 const ATTEMPTS: u32 = 6;
@@ -100,7 +115,7 @@ pub enum Stage {
 }
 
 impl Stage {
-    fn over(self) -> bool {
+    pub fn over(self) -> bool {
         matches!(
             self,
             Stage::Done | Stage::Declined | Stage::Expired | Stage::Cancelled | Stage::Failed
@@ -139,6 +154,9 @@ pub struct Transfer {
     /// countdown, which would otherwise start when the page first saw it, late
     /// for an offer held until the friends lists were loaded. `None` out.
     pub expires_at: Option<i64>,
+    /// Offered from the outbox (`outbox.rs`) rather than by hand, so it
+    /// waits [`ANSWER_QUEUED`] for an answer. In: the offer said so.
+    pub queued: bool,
 }
 
 /// Who said no to an offer.
@@ -266,6 +284,12 @@ enum Signal {
         /// (`peers.rs`). Missing before 1.0.1.
         #[serde(default)]
         stable: bool,
+        /// Sent from the sender's outbox once we came online, not by hand
+        /// just now: it stays open [`ANSWER_QUEUED`] instead of a minute.
+        /// Missing before 1.1, and left out when false, so a live offer is
+        /// what it always was; an older app skips it and keeps its minute.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        queued: bool,
     },
     #[serde(rename_all = "camelCase")]
     ShareAnswer {
@@ -365,9 +389,44 @@ pub fn share_state(app: AppHandle) -> Vec<Transfer> {
     transfers(&app)
 }
 
-/// Offers a clip to a friend who is online.
+/// What became of "Send": offered right now, or kept for later.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Sent {
+    Sent,
+    /// The friend is offline or busy: the clip waits in the outbox and goes
+    /// once they can take it (`outbox.rs`).
+    Queued,
+}
+
+/// Offers a clip to a friend who is online; for one who is offline or busy,
+/// it waits in the outbox instead.
 #[tauri::command]
-pub async fn share_send(app: AppHandle, clip_id: String, friend_id: String) -> Result<(), String> {
+pub async fn share_send(
+    app: AppHandle,
+    clip_id: String,
+    friend_id: String,
+) -> Result<Sent, String> {
+    let reachable = crate::friends::connected(&app)
+        && crate::friends::presence_of(&app, &friend_id).is_some_and(|p| !p.busy);
+    if !reachable {
+        crate::outbox::queue(&app, std::slice::from_ref(&clip_id), &friend_id)?;
+        return Ok(Sent::Queued);
+    }
+    let id = uuid::Uuid::new_v4().simple().to_string();
+    offer(&app, clip_id, friend_id, id, false).await?;
+    Ok(Sent::Sent)
+}
+
+/// Offers a clip to a friend who is online, as the transfer `id`. `queued`:
+/// from the outbox, so the offer waits longer ([`answer_within`]).
+pub async fn offer(
+    app: &AppHandle,
+    clip_id: String,
+    friend_id: String,
+    id: String,
+    queued: bool,
+) -> Result<(), String> {
     // A cam still being added goes in first: the friend gets the clip with it.
     let waiting = clip_id.clone();
     let settled = tauri::async_runtime::spawn_blocking(move || {
@@ -389,7 +448,7 @@ pub async fn share_send(app: AppHandle, clip_id: String, friend_id: String) -> R
             .map_err(|err| err.to_string())?
             .ok_or("That clip is gone.")?
     };
-    let presence = crate::friends::presence_of(&app, &friend_id)
+    let presence = crate::friends::presence_of(app, &friend_id)
         .ok_or("They are offline — clips go across only while both of you are online.")?;
     if presence.busy {
         return Err("They are busy right now.".into());
@@ -407,7 +466,6 @@ pub async fn share_send(app: AppHandle, clip_id: String, friend_id: String) -> R
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_else(|| "clip.mp4".into());
-    let id = uuid::Uuid::new_v4().simple().to_string();
     let mut meta = Meta {
         file_name: file_name.clone(),
         title: clip.title.clone(),
@@ -423,7 +481,7 @@ pub async fn share_send(app: AppHandle, clip_id: String, friend_id: String) -> R
     let transfer = Transfer {
         id: id.clone(),
         direction: Direction::Out,
-        friend_name: crate::friends::friend_name(&app, &friend_id)
+        friend_name: crate::friends::friend_name(app, &friend_id)
             .unwrap_or_else(|| "Friend".into()),
         friend_id: friend_id.clone(),
         name: clip.title.clone().unwrap_or(file_name),
@@ -439,6 +497,7 @@ pub async fn share_send(app: AppHandle, clip_id: String, friend_id: String) -> R
         unconfirmed: false,
         refusal: None,
         expires_at: None,
+        queued,
     };
     let secret = uuid::Uuid::new_v4().simple().to_string();
     {
@@ -468,7 +527,7 @@ pub async fn share_send(app: AppHandle, clip_id: String, friend_id: String) -> R
             },
         );
     }
-    emit(&app);
+    emit(app);
 
     // The individual tracks lie in coordinates of the untouched recording;
     // the clip is the stretch from `original.start_ms` on.
@@ -499,7 +558,7 @@ pub async fn share_send(app: AppHandle, clip_id: String, friend_id: String) -> R
             Some(stems) => cut_tracks(&cut_id, &stems, start_ms, length_ms),
             None => Vec::new(),
         });
-        let router = router(&app).await;
+        let router = router(app).await;
         let file = hashing
             .await
             .map_err(|err| err.to_string())
@@ -513,12 +572,12 @@ pub async fn share_send(app: AppHandle, clip_id: String, friend_id: String) -> R
     let (addr, (sent, size, sha256), tracks) = match prepared.await {
         Ok(ok) => ok,
         Err(err) => {
-            set_out(&app, &id, |t| fail(t, &err));
+            set_out(app, &id, |t| fail(t, &err));
             drop_cuts(&id);
             return Err(err);
         }
     };
-    if out_stage(&app, &id) != Some(Stage::Preparing) {
+    if out_stage(app, &id) != Some(Stage::Preparing) {
         drop_cuts(&id);
         return Ok(()); // Called off meanwhile.
     }
@@ -542,8 +601,8 @@ pub async fn share_send(app: AppHandle, clip_id: String, friend_id: String) -> R
         entry.transfer.size = size + extra;
         entry.tracks = tracks;
     }
-    emit(&app);
-    let stable = identity(&app).stable;
+    emit(app);
+    let stable = identity(app).stable;
     let offer = Signal::ShareOffer {
         id: id.clone(),
         size,
@@ -552,18 +611,19 @@ pub async fn share_send(app: AppHandle, clip_id: String, friend_id: String) -> R
         addr,
         meta,
         stable,
+        queued,
     };
-    if !crate::friends::send_relay(&app, &friend_id, &offer) {
+    if !crate::friends::send_relay(app, &friend_id, &offer) {
         let err = "Not connected to the friends server.".to_string();
-        set_out(&app, &id, |t| fail(t, &err));
+        set_out(app, &id, |t| fail(t, &err));
         drop_cuts(&id);
         return Err(err);
     }
-    set_out(&app, &id, |t| t.stage = Stage::Asking);
+    set_out(app, &id, |t| t.stage = Stage::Asking);
 
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        tokio::time::sleep(ANSWER_WITHIN).await;
+        tokio::time::sleep(answer_within(queued)).await;
         if out_stage(&app, &id) == Some(Stage::Asking) {
             set_out(&app, &id, |t| t.stage = Stage::Expired);
             tell_missed(&app, &id);
@@ -577,6 +637,11 @@ pub async fn share_send(app: AppHandle, clip_id: String, friend_id: String) -> R
 /// Yes to an offer: dial the sender and fetch the clip.
 #[tauri::command]
 pub fn share_accept(app: AppHandle, id: String) -> Result<(), String> {
+    accept(app, id)
+}
+
+/// Yes to an offer — the user's, or the app's own ([`auto_accept`]).
+fn accept(app: AppHandle, id: String) -> Result<(), String> {
     let friend = {
         let share = app.state::<Share>();
         let mut incoming = share.incoming.lock();
@@ -716,6 +781,8 @@ pub fn share_cancel(app: AppHandle, id: String) {
 /// to an offer of a deleted clip and get it, or watch it fail after minutes
 /// of retries once its file was gone.
 pub fn clip_deleted(app: &AppHandle, clip_id: &str) {
+    // Nor does it wait for anyone any more.
+    crate::outbox::clip_deleted(app, clip_id);
     let ids = sends_of(&app.state::<Share>().outgoing.lock(), clip_id);
     for id in ids {
         log::info!("share: {id} called off, its clip was deleted");
@@ -795,6 +862,7 @@ pub fn handle_relay(app: &AppHandle, from: &str, body: serde_json::Value) {
             addr,
             meta,
             stable,
+            queued,
         } => {
             let offer = Offer {
                 id,
@@ -804,6 +872,7 @@ pub fn handle_relay(app: &AppHandle, from: &str, body: serde_json::Value) {
                 addr,
                 meta,
                 stable,
+                queued,
             };
             offered(app, from, offer, std::time::Instant::now())
         }
@@ -1004,6 +1073,7 @@ struct Offer {
     addr: EndpointAddr,
     meta: Meta,
     stable: bool,
+    queued: bool,
 }
 
 /// An offer held back until the friends lists are loaded ([`Verdict::Hold`]),
@@ -1013,6 +1083,8 @@ struct Held<T> {
     from: String,
     id: String,
     arrived: std::time::Instant,
+    /// How long it is open from `arrived` ([`answer_within`]).
+    window: Duration,
     offer: T,
 }
 
@@ -1020,24 +1092,33 @@ struct Held<T> {
 const MAX_HELD: usize = 8;
 
 /// How long an offer that came at `arrived` is still open at `now` — `None`
-/// once the [`ANSWER_WITHIN`] the sender waits for an answer is up.
-fn open_for(arrived: std::time::Instant, now: std::time::Instant) -> Option<Duration> {
-    ANSWER_WITHIN
+/// once the `window` the sender waits for an answer ([`answer_within`]) is up.
+fn open_for(
+    arrived: std::time::Instant,
+    now: std::time::Instant,
+    window: Duration,
+) -> Option<Duration> {
+    window
         .checked_sub(now.saturating_duration_since(arrived))
         .filter(|left| !left.is_zero())
 }
 
 /// When an offer that came at `arrived` runs out, in ms since the epoch,
 /// with the clock reading `now_ms` at `now`.
-fn deadline_ms(now_ms: i64, arrived: std::time::Instant, now: std::time::Instant) -> i64 {
-    let left = open_for(arrived, now).unwrap_or_default();
+fn deadline_ms(
+    now_ms: i64,
+    arrived: std::time::Instant,
+    now: std::time::Instant,
+    window: Duration,
+) -> i64 {
+    let left = open_for(arrived, now, window).unwrap_or_default();
     now_ms.saturating_add(i64::try_from(left.as_millis()).unwrap_or(i64::MAX))
 }
 
 /// Puts an offer aside. Offers that have run out go first; an id held
 /// already is not held twice. False when this one was not held.
 fn hold<T>(held: &mut Vec<Held<T>>, offer: Held<T>, now: std::time::Instant) -> bool {
-    held.retain(|h| open_for(h.arrived, now).is_some());
+    held.retain(|h| open_for(h.arrived, now, h.window).is_some());
     if held
         .iter()
         .any(|h| h.id == offer.id && h.from == offer.from)
@@ -1060,7 +1141,7 @@ pub(crate) fn retry_held(app: &AppHandle) {
     let held = std::mem::take(&mut *share.held.lock());
     let now = std::time::Instant::now();
     for entry in held {
-        if open_for(entry.arrived, now).is_some() {
+        if open_for(entry.arrived, now, entry.window).is_some() {
             log::info!(
                 "share: taking up the offer {} from {} held for the friends lists",
                 entry.id,
@@ -1082,7 +1163,9 @@ fn offered(app: &AppHandle, from: &str, offer: Offer, arrived: std::time::Instan
         addr,
         meta,
         stable,
+        queued,
     } = offer;
+    let window = answer_within(queued);
     let relays = addr.relay_urls().count();
     let addr = our_relays_only(addr, &iroh::endpoint::default_relay_mode().relay_map());
     if addr.relay_urls().count() < relays {
@@ -1107,7 +1190,8 @@ fn offered(app: &AppHandle, from: &str, offer: Offer, arrived: std::time::Instan
             || share.cancelled.lock().contains_key(&id),
         asking_already,
     };
-    match verdict(&config, from, known, id.len() <= 64 && sha256.len() == 64) {
+    let verdict = verdict(&config, from, known, id.len() <= 64 && sha256.len() == 64);
+    match verdict {
         Verdict::Ask => {}
         Verdict::Ignore => {
             log::info!(
@@ -1122,6 +1206,7 @@ fn offered(app: &AppHandle, from: &str, offer: Offer, arrived: std::time::Instan
                 from: from.to_owned(),
                 id: id.clone(),
                 arrived,
+                window,
                 offer: Offer {
                     id,
                     size,
@@ -1130,6 +1215,7 @@ fn offered(app: &AppHandle, from: &str, offer: Offer, arrived: std::time::Instan
                     addr,
                     meta,
                     stable,
+                    queued,
                 },
             };
             if hold(&mut share.held.lock(), entry, std::time::Instant::now()) {
@@ -1191,9 +1277,18 @@ fn offered(app: &AppHandle, from: &str, offer: Offer, arrived: std::time::Instan
         recording: meta.recording,
         unconfirmed: false,
         refusal: None,
-        expires_at: Some(deadline_ms(now_ms(), arrived, std::time::Instant::now())),
+        expires_at: Some(deadline_ms(
+            now_ms(),
+            arrived,
+            std::time::Instant::now(),
+            window,
+        )),
+        queued,
     };
     crate::peers::note(app, from, &addr.id.to_string(), stable, "an offer");
+    let looked_at = meta.clone();
+    // In the list before it is told: a second offer from them meanwhile
+    // finds this one asking. The page hears of it once it is decided below.
     app.state::<Share>().incoming.lock().insert(
         id.clone(),
         Incoming {
@@ -1206,6 +1301,106 @@ fn offered(app: &AppHandle, from: &str, offer: Offer, arrived: std::time::Instan
             stable,
         },
     );
+    // A yes without asking, or the question: the free space decides too, and
+    // asking the disk is not for the friends connection's thread.
+    let worth_a_look = config.auto_accept && total <= AUTO_MAX_BYTES;
+    let notice = OfferNotice {
+        id: id.clone(),
+        from: from.to_owned(),
+        friend_name,
+        name,
+        what,
+        total,
+    };
+    let deciding = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let app = deciding;
+        let room = if worth_a_look {
+            let (app, id) = (app.clone(), notice.id.clone());
+            tauri::async_runtime::spawn_blocking(move || {
+                let dir = clip_dir_for(&app, &looked_at);
+                room_for(&app, &id, size, &looked_at, &dir)
+            })
+            .await
+            .unwrap_or(Room::None)
+        } else {
+            Room::None
+        };
+        // Answered or called off while the disk was asked.
+        let open = app
+            .state::<Share>()
+            .incoming
+            .lock()
+            .get(&notice.id)
+            .is_some_and(|i| i.transfer.stage == Stage::Asking);
+        if !open {
+            emit(&app);
+            return;
+        }
+        if auto_accept(&config, &verdict, total, &room) {
+            log::info!(
+                "share: took the offer {} from {} without asking",
+                notice.id,
+                notice.from
+            );
+            match accept(app.clone(), notice.id.clone()) {
+                Ok(()) => return,
+                Err(err) => log::warn!("share: could not take {} on its own: {err}", notice.id),
+            }
+        }
+        ask(&app, &notice);
+    });
+
+    let left = open_for(arrived, std::time::Instant::now(), window).unwrap_or_default();
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(left).await;
+        set_in(&app, &id, |t| {
+            if t.stage == Stage::Asking {
+                t.stage = Stage::Expired;
+            }
+        });
+        // A held offer taken up late can run out while its banner still
+        // waits in the bundle over the game: it goes up for nothing then.
+        crate::friends::clip_settled(&app, &id);
+    });
+}
+
+/// Largest offer taken without asking: a bigger one is a recording of some
+/// length, worth a look first.
+const AUTO_MAX_BYTES: u64 = 2 << 30;
+
+/// Whether an offer is taken without asking: "Accept clips automatically" is
+/// on, "Who can send me clips" let it through ([`verdict`] asks), it is at
+/// most [`AUTO_MAX_BYTES`] with its tracks, and it fits with them.
+fn auto_accept(friends: &FriendsConfig, verdict: &Verdict, total: u64, room: &Room) -> bool {
+    friends.auto_accept
+        && *verdict == Verdict::Ask
+        && total <= AUTO_MAX_BYTES
+        && *room == Room::Fits
+}
+
+/// What the question about an offer says.
+struct OfferNotice {
+    id: String,
+    from: String,
+    friend_name: String,
+    name: String,
+    what: &'static str,
+    total: u64,
+}
+
+/// Puts an offer to the user: the card, the sound, the banner.
+fn ask(app: &AppHandle, notice: &OfferNotice) {
+    let OfferNotice {
+        id,
+        from,
+        friend_name,
+        name,
+        what,
+        total,
+    } = notice;
+    let (what, total) = (*what, *total);
     emit(app);
     // Over the game too: the banner cannot be clicked, so it says where the
     // answer goes — the console has the buttons.
@@ -1219,7 +1414,7 @@ fn offered(app: &AppHandle, from: &str, offer: Offer, arrived: std::time::Instan
         crate::friends::ClipNotice {
             event: crate::friends::ClipEvent::Offer,
             id: id.clone(),
-            friend: from.to_owned(),
+            friend: from.clone(),
             who: friend_name.clone(),
             title: format!("{friend_name} wants to send you a {what}"),
             detail: Some(if hotkey.is_empty() {
@@ -1236,20 +1431,6 @@ fn offered(app: &AppHandle, from: &str, offer: Offer, arrived: std::time::Instan
             what,
         },
     );
-
-    let left = open_for(arrived, std::time::Instant::now()).unwrap_or_default();
-    let app = app.clone();
-    tauri::async_runtime::spawn(async move {
-        tokio::time::sleep(left).await;
-        set_in(&app, &id, |t| {
-            if t.stage == Stage::Asking {
-                t.stage = Stage::Expired;
-            }
-        });
-        // A held offer taken up late can run out while its banner still
-        // waits in the bundle over the game: it goes up for nothing then.
-        crate::friends::clip_settled(&app, &id);
-    });
 }
 
 // --- Receiving -----------------------------------------------------------------
@@ -1269,54 +1450,11 @@ async fn receive(app: &AppHandle, id: &str) -> Result<Clip, String> {
             (entry.transfer.friend_id.clone(), entry.stable),
         )
     };
-    let config = app.state::<AppState>().config_snapshot();
-    let kind = if meta.screenshot {
-        ClipKind::Screenshot
-    } else if meta.recording {
-        ClipKind::Recording
-    } else {
-        ClipKind::Clip
-    };
     let what = noun(meta.screenshot, meta.recording);
-    let dir = crate::filing::dir_for(
-        Path::new(&config.clip_dir),
-        meta.game.as_deref(),
-        false,
-        kind,
-    );
+    let dir = clip_dir_for(app, &meta);
     std::fs::create_dir_all(&dir).map_err(|err| format!("Could not create the folder: {err}"))?;
-    // Room for it first, on both drives: the clip goes to the clip folder,
-    // its tracks to the app data folder — usually both on C:.
-    // Other offers on their way take their share of the same drives: each
-    // alone fitting is not enough when they all land.
     let mut meta = meta;
-    let tracks_size: u64 = meta.tracks.iter().map(|track| track.size).sum();
-    let pending = app
-        .state::<Share>()
-        .incoming
-        .lock()
-        .iter()
-        .filter(|(key, entry)| key.as_str() != id && entry.transfer.stage == Stage::Moving)
-        .map(|(_, entry)| still_to_come(entry.size, entry.transfer.size, entry.transfer.moved))
-        .fold((0u64, 0u64), |sum, left| {
-            (sum.0.saturating_add(left.0), sum.1.saturating_add(left.1))
-        });
-    let data_dir = crate::config::data_dir();
-    let tracks_anywhere = tracks_size > 0 || pending.1 > 0;
-    let same_drive = tracks_anywhere && crate::disk::same_volume(&dir, &data_dir);
-    let data_free = if tracks_size > 0 {
-        crate::disk::free_bytes(&data_dir)
-    } else {
-        None
-    };
-    match room(
-        size,
-        tracks_size,
-        crate::disk::free_bytes(&dir),
-        data_free,
-        same_drive,
-        pending,
-    ) {
+    match room_for(app, id, size, &meta, &dir) {
         Room::Fits => {}
         Room::WithoutTracks => {
             // Tracks are a bonus everywhere else as well: the clip still comes.
@@ -1441,6 +1579,60 @@ async fn receive(app: &AppHandle, id: &str) -> Result<Clip, String> {
     let _ = std::fs::remove_file(&part);
     crate::stems::remove(&clip_id);
     Err(format!("The {what} did not get through: {last_error}"))
+}
+
+/// The folder an offered clip goes to — its game's, like one of one's own.
+fn clip_dir_for(app: &AppHandle, meta: &Meta) -> PathBuf {
+    let config = app.state::<AppState>().config_snapshot();
+    let kind = if meta.screenshot {
+        ClipKind::Screenshot
+    } else if meta.recording {
+        ClipKind::Recording
+    } else {
+        ClipKind::Clip
+    };
+    crate::filing::dir_for(
+        Path::new(&config.clip_dir),
+        meta.game.as_deref(),
+        false,
+        kind,
+    )
+}
+
+/// Whether the offer `id` — a clip of `size` going to `dir`, with the tracks
+/// in `meta` — fits now. Room for it on both drives: the clip goes to the
+/// clip folder, its tracks to the app data folder — usually both on C:.
+/// Other offers on their way take their share of the same drives: each alone
+/// fitting is not enough when they all land. Asks the disk, which on a share
+/// that is gone can take a while: not for the friends connection's thread.
+fn room_for(app: &AppHandle, id: &str, size: u64, meta: &Meta, dir: &Path) -> Room {
+    let tracks_size: u64 = meta.tracks.iter().map(|track| track.size).sum();
+    let pending = app
+        .state::<Share>()
+        .incoming
+        .lock()
+        .iter()
+        .filter(|(key, entry)| key.as_str() != id && entry.transfer.stage == Stage::Moving)
+        .map(|(_, entry)| still_to_come(entry.size, entry.transfer.size, entry.transfer.moved))
+        .fold((0u64, 0u64), |sum, left| {
+            (sum.0.saturating_add(left.0), sum.1.saturating_add(left.1))
+        });
+    let data_dir = crate::config::data_dir();
+    let tracks_anywhere = tracks_size > 0 || pending.1 > 0;
+    let same_drive = tracks_anywhere && crate::disk::same_volume(dir, &data_dir);
+    let data_free = if tracks_size > 0 {
+        crate::disk::free_bytes(&data_dir)
+    } else {
+        None
+    };
+    room(
+        size,
+        tracks_size,
+        crate::disk::free_bytes(dir),
+        data_free,
+        same_drive,
+        pending,
+    )
 }
 
 /// Whether an offer fits on the drives it goes to.
@@ -1729,6 +1921,8 @@ fn file_clip(
         recording: meta.recording,
         tags: vec![crate::clips::from_tag(from)],
         markers: Vec::new(),
+        // Into the Inbox until it is opened.
+        unseen: true,
     };
     let state = app.state::<AppState>();
     let guard = state.library.lock();
@@ -2278,7 +2472,25 @@ fn end_quiet(transfer: &mut Transfer, all_out: bool) -> bool {
 /// Tells the sender that a send did not get there — a no, no answer, or a
 /// failure after the click — the way "has your clip" tells them it did. The
 /// console keeps a Retry for it.
+///
+/// Not a failure of a send from the outbox: the clip goes again by itself,
+/// and the outbox tells once it gives up ([`missed_for_good`]).
 fn tell_missed(app: &AppHandle, id: &str) {
+    let from_outbox = app
+        .state::<Share>()
+        .outgoing
+        .lock()
+        .get(id)
+        .is_some_and(|o| o.transfer.queued && o.transfer.stage == Stage::Failed);
+    if from_outbox {
+        crate::outbox::nudge(app);
+        return;
+    }
+    missed_for_good(app, id);
+}
+
+/// [`tell_missed`] without the outbox's exception — for the outbox itself.
+pub fn missed_for_good(app: &AppHandle, id: &str) {
     let Some(transfer) = app
         .state::<Share>()
         .outgoing
@@ -2418,6 +2630,27 @@ fn set_in(app: &AppHandle, id: &str, change: impl FnOnce(&mut Transfer)) {
     if changed {
         emit(app);
     }
+}
+
+/// Where a send stands, for the outbox — `None` once it is off the list.
+pub fn out_stage_of(app: &AppHandle, id: &str) -> Option<Stage> {
+    out_stage(app, id)
+}
+
+/// Is something of ours on its way to `friend` — being prepared, asked about
+/// or moving? Then the outbox waits with the next.
+pub fn busy_with(app: &AppHandle, friend: &str) -> bool {
+    app.state::<Share>()
+        .outgoing
+        .lock()
+        .values()
+        .any(|o| o.transfer.friend_id == friend && !o.transfer.stage.over())
+}
+
+/// Takes an ended send off the list without a word — one the outbox will
+/// make again.
+pub fn forget(app: &AppHandle, id: &str) {
+    share_dismiss(app.clone(), id.to_owned());
 }
 
 fn out_stage(app: &AppHandle, id: &str) -> Option<Stage> {
@@ -2988,19 +3221,21 @@ mod tests {
     fn a_held_offer_runs_out_with_the_offer() {
         let start = std::time::Instant::now();
         let at = |s: u64| start + Duration::from_secs(s);
-        assert_eq!(open_for(at(0), at(0)), Some(ANSWER_WITHIN));
-        assert_eq!(open_for(at(0), at(45)), Some(Duration::from_secs(15)));
-        assert_eq!(open_for(at(0), at(60)), None);
-        assert_eq!(open_for(at(0), at(600)), None);
+        let live = ANSWER_WITHIN;
+        assert_eq!(open_for(at(0), at(0), live), Some(ANSWER_WITHIN));
+        assert_eq!(open_for(at(0), at(45), live), Some(Duration::from_secs(15)));
+        assert_eq!(open_for(at(0), at(60), live), None);
+        assert_eq!(open_for(at(0), at(600), live), None);
         // The page counts down to when it runs out, counted from when it came.
-        assert_eq!(deadline_ms(1_000_000, at(0), at(0)), 1_060_000);
-        assert_eq!(deadline_ms(1_000_000, at(0), at(45)), 1_015_000);
-        assert_eq!(deadline_ms(1_000_000, at(0), at(90)), 1_000_000);
+        assert_eq!(deadline_ms(1_000_000, at(0), at(0), live), 1_060_000);
+        assert_eq!(deadline_ms(1_000_000, at(0), at(45), live), 1_015_000);
+        assert_eq!(deadline_ms(1_000_000, at(0), at(90), live), 1_000_000);
 
         let held_at = |id: &str, s: u64| Held {
             from: "f".into(),
             id: id.into(),
             arrived: at(s),
+            window: live,
             offer: (),
         };
         let mut held = Vec::new();
@@ -3018,6 +3253,98 @@ mod tests {
         }
         assert_eq!(held.len(), MAX_HELD);
         assert_eq!(held[0].id, "c", "b made room first");
+    }
+
+    /// An offer from the outbox comes when it comes — maybe mid-match — so
+    /// it waits ten minutes; one sent by hand just now waits one.
+    #[test]
+    fn a_queued_offer_stays_open_ten_minutes() {
+        assert_eq!(answer_within(false), Duration::from_secs(60));
+        assert_eq!(answer_within(true), Duration::from_secs(600));
+        let start = std::time::Instant::now();
+        let at = |s: u64| start + Duration::from_secs(s);
+        let queued = answer_within(true);
+        assert_eq!(
+            open_for(at(0), at(90), queued),
+            Some(Duration::from_secs(510))
+        );
+        assert_eq!(open_for(at(0), at(600), queued), None);
+        assert_eq!(deadline_ms(0, at(0), at(0), queued), 600_000);
+    }
+
+    /// The flag on the wire: sent by the outbox, read by a 1.1 receiver, and
+    /// skipped by a 1.0.2 one, which keeps its minute.
+    #[test]
+    fn a_queued_offer_says_so_and_an_older_app_reads_past_it() {
+        let addr = EndpointAddr::new(SecretKey::from_bytes(&[5; 32]).public());
+        let offer = Signal::ShareOffer {
+            id: "q1".into(),
+            size: 5,
+            sha256: "0".repeat(64),
+            secret: "s".into(),
+            addr: addr.clone(),
+            meta: test_meta(),
+            stable: true,
+            queued: true,
+        };
+        let text = serde_json::to_string(&offer).unwrap();
+        assert!(text.contains(r#""queued":true"#), "{text}");
+        match serde_json::from_str::<Signal>(&text).unwrap() {
+            Signal::ShareOffer { queued, .. } => assert!(queued),
+            _ => panic!("wrong kind"),
+        }
+        match serde_json::from_str::<OldSignal>(&text).unwrap() {
+            OldSignal::ShareOffer { id, .. } => assert_eq!(id, "q1"),
+            other => panic!("wrong kind: {other:?}"),
+        }
+    }
+
+    /// The yes without asking: only with the setting on, only for an offer
+    /// "Who can send me clips" lets through, at most 2 GiB, and with room
+    /// for it and its tracks.
+    #[test]
+    fn a_clip_is_taken_without_asking_only_when_everything_fits() {
+        let on = FriendsConfig::default();
+        assert!(on.auto_accept, "on by default");
+        let small = 300 << 20;
+        assert!(auto_accept(&on, &Verdict::Ask, small, &Room::Fits));
+        assert!(auto_accept(&on, &Verdict::Ask, AUTO_MAX_BYTES, &Room::Fits));
+        assert!(!auto_accept(
+            &on,
+            &Verdict::Ask,
+            AUTO_MAX_BYTES + 1,
+            &Room::Fits
+        ));
+        assert!(!auto_accept(&on, &Verdict::Ask, small, &Room::None));
+        assert!(
+            !auto_accept(&on, &Verdict::Ask, small, &Room::WithoutTracks),
+            "losing the tracks is the user's call"
+        );
+        for verdict in [Verdict::Decline, Verdict::Ignore, Verdict::Hold] {
+            assert!(
+                !auto_accept(&on, &verdict, small, &Room::Fits),
+                "{verdict:?}"
+            );
+        }
+        let off = FriendsConfig {
+            auto_accept: false,
+            ..FriendsConfig::default()
+        };
+        assert!(!auto_accept(&off, &Verdict::Ask, small, &Room::Fits));
+        // Who may send decides first: Favorites keeps out everyone else.
+        let favorites = FriendsConfig {
+            accept_clips: AcceptClips::Favorites,
+            favorites: vec!["fav".into()],
+            ..FriendsConfig::default()
+        };
+        let asked = |from: &str| verdict(&favorites, from, FRESH, true);
+        assert!(auto_accept(&favorites, &asked("fav"), small, &Room::Fits));
+        assert!(!auto_accept(
+            &favorites,
+            &asked("other"),
+            small,
+            &Room::Fits
+        ));
     }
 
     #[test]
@@ -3055,6 +3382,7 @@ mod tests {
             unconfirmed: false,
             refusal: None,
             expires_at: None,
+            queued: false,
         }
     }
 
@@ -3543,9 +3871,14 @@ mod tests {
             addr: addr.clone(),
             meta: test_meta(),
             stable: true,
+            queued: false,
         };
         let text = serde_json::to_string(&offer).unwrap();
         assert!(text.contains(r#""stable":true"#));
+        assert!(
+            !text.contains("queued"),
+            "a live offer is what it always was"
+        );
         match serde_json::from_str::<OldSignal>(&text).unwrap() {
             OldSignal::ShareOffer {
                 id, addr: old_addr, ..
@@ -3688,8 +4021,9 @@ mod tests {
                 id,
                 addr: new_addr,
                 stable,
+                queued,
                 ..
-            } => assert!(id == "o2" && new_addr == addr && !stable),
+            } => assert!(id == "o2" && new_addr == addr && !stable && !queued),
             _ => panic!("wrong kind"),
         }
         let old = serde_json::to_string(&OldSignal::ShareAnswer {
