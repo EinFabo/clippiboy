@@ -6,6 +6,7 @@ import { Card } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
 import { Segmented, Toggle } from "@/components/ui/Controls";
 import { Mark } from "@/components/ui/Logo";
+import { IconFriends } from "@/components/icons";
 import { cn } from "@/lib/cn";
 import { rectOf } from "@/lib/monitorMap";
 import { api, inTauri } from "@/lib/ipc";
@@ -15,8 +16,9 @@ import { QUICK_PICKS, setupPicks, skipAddsSources, type QuickPicks } from "@/lib
 import { Hotkeys } from "@/routes/settings/Hotkeys";
 import { hotkeyLabel, shownHotkey } from "@/lib/hotkeyText";
 import { Row, screenChoice, USAGE_HINT } from "@/routes/settings/shared";
+import { cancelSignIn, showSignInCard, startSignIn, useFriends, useFriendsExtra } from "@/lib/friends";
 
-const STEPS = ["welcome", "heard", "screen", "audio", "hotkeys", "ready"] as const;
+const STEPS = ["welcome", "heard", "screen", "audio", "hotkeys", "ready", "signin"] as const;
 type StepName = (typeof STEPS)[number];
 
 /** Answers to "Where did you hear about ClippiBoy?" — the server knows the same keys. */
@@ -29,7 +31,7 @@ const HEARD = [
   { key: "other", label: "Other" },
 ] as const;
 
-const COUNT_WORDS: Record<number, string> = { 4: "Four", 5: "Five" };
+const COUNT_WORDS: Record<number, string> = { 4: "Four", 5: "Five", 6: "Six" };
 
 /** The clip length a first run starts at, in seconds. */
 const FIRST_CLIP = "30";
@@ -106,7 +108,15 @@ export function Setup() {
    * already say where someone came from.
    */
   const [askHeard, setAskHeard] = useState(false);
-  const steps: readonly StepName[] = askHeard ? STEPS : STEPS.filter((s) => s !== "heard");
+  /**
+   * The last step, "Sign in with Discord" — only for someone not signed in
+   * when the setup opened. Optional: an invite link from a friend counts only
+   * at sign-in, so the step says so, and Skip ends the setup all the same.
+   */
+  const [askSignIn, setAskSignIn] = useState(false);
+  const steps: readonly StepName[] = STEPS.filter(
+    (s) => (s !== "heard" || askHeard) && (s !== "signin" || askSignIn),
+  );
 
   // Fresh lists each time it opens: a screen or headset plugged in since start.
   // The choices of the last step start from what is configured now.
@@ -132,6 +142,7 @@ export function Setup() {
     setUsageStats(config.usageStats && config.usageStatsAsked);
     setHeardKey(null);
     setAskHeard(false);
+    setAskSignIn(!useFriends.getState().signedIn);
     // Read as the setup opens: run again from About over sources set up, a
     // "Next" must not add the defaults beside them.
     setPicks(setupPicks(config.sources));
@@ -205,6 +216,8 @@ export function Setup() {
 
   const finish = async () => {
     setBusy(true);
+    // Kept open past `setupDone` for the sign-in step behind.
+    if (askSignIn) setSetupOpen(true);
     try {
       // Left alone, buffer and clip length stay exactly as they were — run
       // again from the settings, the setup must not undo a tuned buffer. A new
@@ -231,7 +244,9 @@ export function Setup() {
         void api.usageSetHeard(heardKey).catch(() => {});
       }
       if (!useEngine.getState().bufferActive) await toggleBuffer();
-      setSetupOpen(false);
+      // Done with the settings; the sign-in step still follows, if there is one.
+      if (askSignIn) setStep((current) => current + 1);
+      else setSetupOpen(false);
     } finally {
       setBusy(false);
     }
@@ -269,7 +284,7 @@ export function Setup() {
               />
             ))}
           </div>
-          {!last && (
+          {!last && name !== "ready" && (
             <Button size="sm" variant="ghost" disabled={busy} onClick={() => void skip()}>
               Skip setup
             </Button>
@@ -381,6 +396,15 @@ export function Setup() {
             </Step>
           )}
 
+          {name === "signin" && (
+            <Step
+              title="Sign in with Discord"
+              hint="Optional. See who is playing and send clips to friends — an invite link from a friend counts once you sign in."
+            >
+              <SignInStep />
+            </Step>
+          )}
+
           {name === "ready" && (
             <Step title="Almost done" hint="How long a clip reaches back, and how ClippiBoy starts.">
               <BufferExplainer
@@ -433,13 +457,15 @@ export function Setup() {
         <footer className="mt-10 flex items-center justify-between">
           <Button
             variant="ghost"
-            className={cn(step === 0 && "invisible")}
+            className={cn((step === 0 || name === "signin") && "invisible")}
             disabled={busy}
             onClick={() => setStep(step - 1)}
           >
             Back
           </Button>
-          {last ? (
+          {name === "signin" ? (
+            <SignInFooter onClose={() => setSetupOpen(false)} />
+          ) : name === "ready" ? (
             <Button variant="primary" disabled={busy} onClick={() => void finish()}>
               {busy ? "Starting…" : bufferActive ? "Finish" : "Finish and start buffer"}
             </Button>
@@ -452,6 +478,60 @@ export function Setup() {
       </div>
     </div>,
     document.body,
+  );
+}
+
+/** The last step's body: how the sign-in goes. Optional — Skip ends the setup as well. */
+function SignInStep() {
+  const signedIn = useFriends((s) => s.signedIn);
+  const signingIn = useFriends((s) => s.signingIn);
+  const me = useFriends((s) => s.me);
+  const error = useFriendsExtra((s) => s.signInError);
+  // The line below says why a sign-in failed — no toast as well.
+  useEffect(showSignInCard, []);
+  return (
+    <Card className="flex flex-col items-center gap-3 px-8 py-8 text-center">
+      <span className="grid h-14 w-14 place-items-center rounded-pill bg-[#5865f2]/15 text-[#8891f7]">
+        <IconFriends className="h-7 w-7" />
+      </span>
+      {signedIn ? (
+        <p className="text-sm font-semibold">Signed in{me ? ` as ${me.displayName}` : ""}</p>
+      ) : signingIn ? (
+        <>
+          <p className="text-sm font-semibold">Waiting for Discord…</p>
+          <div className="flex gap-2">
+            <Button size="sm" variant="ghost" onClick={cancelSignIn}>
+              Cancel
+            </Button>
+            <Button size="sm" onClick={startSignIn}>
+              Open browser again
+            </Button>
+          </div>
+        </>
+      ) : (
+        <>
+          <Button variant="primary" onClick={startSignIn}>
+            {error ? "Try again" : "Sign in with Discord"}
+          </Button>
+          {error && <p className="text-[13px] text-live">{error}</p>}
+          <p className="text-xs text-ink-faint">ClippiBoy only reads your Discord name and picture.</p>
+        </>
+      )}
+    </Card>
+  );
+}
+
+/** The last step's button: Skip until signed in, then Done. */
+function SignInFooter({ onClose }: { onClose: () => void }) {
+  const signedIn = useFriends((s) => s.signedIn);
+  return signedIn ? (
+    <Button variant="primary" onClick={onClose}>
+      Done
+    </Button>
+  ) : (
+    <Button variant="ghost" onClick={onClose}>
+      Skip
+    </Button>
   );
 }
 

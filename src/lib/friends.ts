@@ -3,7 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import { create } from "zustand";
 import { inTauri } from "./ipc";
 import { isSignInReason, nextDrop, signInFailed, signedOutUnasked, type Drop } from "./friendsPage";
-import { mockFriends } from "./mock";
+import { mockFriends, mockLonely } from "./mock";
 import type { FriendPresence, FriendsView } from "./types";
 
 /**
@@ -54,6 +54,8 @@ const empty: FriendsView = {
   presence: {},
   lastSeen: {},
   add: null,
+  group: null,
+  loaded: false,
 };
 
 export const useFriends = create<FriendsView>(() => empty);
@@ -65,6 +67,8 @@ if (inTauri) {
   // Browser mode: `?mock=friends` signs in with a few friends.
   const mocked = mockFriends(window.location.search);
   if (mocked) useFriends.setState(mocked.view, true);
+  const lonely = mockLonely(window.location.search);
+  if (lonely) useFriends.setState(lonely, true);
 }
 
 /**

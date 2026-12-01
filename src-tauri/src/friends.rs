@@ -109,6 +109,12 @@ pub struct FriendsView {
     /// Add field once per `seq`. The user still presses Add — a link from any
     /// web page must not send a request on its own.
     pub add: Option<AddLink>,
+    /// The last `clippiboy://group?code=…` link: the page offers to join that
+    /// group once per `seq`. Joining stays the user's click, as with `add`.
+    pub group: Option<AddLink>,
+    /// The lists have been fetched since signing in: until then an empty
+    /// friends list says nothing about having friends.
+    pub loaded: bool,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -181,6 +187,18 @@ pub fn start(app: &AppHandle) {
 pub fn handle_url(app: &AppHandle, url: &str) {
     // `clippiboy://webhook?data=…`: a channel to post clips to.
     if crate::webhook::handle_url(app, url) {
+        return;
+    }
+    if let Some(code) = group_code_from_url(url) {
+        // "Open ClippiBoy" after "Join" on a group link's page.
+        let friends = app.state::<Friends>();
+        {
+            let mut view = friends.view.lock();
+            let seq = view.group.as_ref().map_or(0, |group| group.seq) + 1;
+            view.group = Some(AddLink { code, seq });
+        }
+        emit(app);
+        crate::tray::show_main_window(app);
         return;
     }
     if let Some(code) = add_code_from_url(url) {
@@ -333,6 +351,60 @@ pub async fn friends_accept(app: AppHandle, id: String) -> Result<(), String> {
     refresh(&app, false).await
 }
 
+/// The user's own group links still open, as the server lists them.
+#[tauri::command]
+pub async fn friends_groups(app: AppHandle) -> Result<serde_json::Value, String> {
+    request(&app, reqwest::Method::GET, "/groups", None).await
+}
+
+/// A new group link; the answer is the list with it.
+#[tauri::command]
+pub async fn friends_group_create(app: AppHandle) -> Result<serde_json::Value, String> {
+    request(&app, reqwest::Method::POST, "/groups", None).await
+}
+
+/// Takes a group link back; the friendships it made stay.
+#[tauri::command]
+pub async fn friends_group_revoke(
+    app: AppHandle,
+    code: String,
+) -> Result<serde_json::Value, String> {
+    let code = checked_group_code(&code)?;
+    request(
+        &app,
+        reqwest::Method::DELETE,
+        &format!("/groups/{code}"),
+        None,
+    )
+    .await
+}
+
+/// Joins a group link: friends with everyone in it, as the server rules.
+/// The number of new friends comes back.
+#[tauri::command]
+pub async fn friends_group_join(app: AppHandle, code: String) -> Result<u64, String> {
+    let code = checked_group_code(&code)?;
+    let answer = request(
+        &app,
+        reqwest::Method::POST,
+        &format!("/groups/{code}/join"),
+        None,
+    )
+    .await?;
+    {
+        let friends = app.state::<Friends>();
+        let mut view = friends.view.lock();
+        if view.group.as_ref().is_some_and(|group| group.code == code) {
+            view.group = None;
+        }
+    }
+    refresh(&app, false).await?;
+    Ok(answer
+        .get("friends")
+        .and_then(|friends| friends.as_u64())
+        .unwrap_or(0))
+}
+
 /// Declines, withdraws, or unfriends.
 #[tauri::command]
 pub async fn friends_remove(app: AppHandle, id: String) -> Result<(), String> {
@@ -470,10 +542,13 @@ async fn refresh(app: &AppHandle, announce: bool) -> Result<(), String> {
     let me: Me = serde_json::from_value(me).map_err(|err| err.to_string())?;
     let lists: Lists = serde_json::from_value(lists).map_err(|err| err.to_string())?;
     let friends = app.state::<Friends>();
+    // Before this fetch the lists were empty for want of one, not for want of friends.
+    let was_loaded = friends.loaded.load(Ordering::SeqCst);
     let previous = {
         let mut view = friends.view.lock();
         let previous = std::mem::replace(&mut view.lists, lists.clone());
         view.me = Some(me);
+        view.loaded = true;
         // Presence of someone who is no longer a friend must not linger.
         let ids: HashSet<&str> = lists.friends.iter().map(|user| user.id.as_str()).collect();
         view.presence.retain(|id, _| ids.contains(id.as_str()));
@@ -525,6 +600,19 @@ async fn refresh(app: &AppHandle, announce: bool) -> Result<(), String> {
                 &friend.display_name,
                 &format!("{} accepted your friend request", friend.display_name),
                 friend.avatar.clone(),
+            );
+        }
+        // Friends who came without a request either way: a group link joined.
+        let met = joined_friends(&previous, &lists, was_loaded);
+        if let Some(first) = met.first() {
+            let names: Vec<&str> = met.iter().map(|user| user.display_name.as_str()).collect();
+            alert(
+                app,
+                Alert::Accepted,
+                &first.id,
+                &first.display_name,
+                &met_text(&names),
+                first.avatar.clone(),
             );
         }
     }
@@ -1456,6 +1544,63 @@ fn add_code_from_url(url: &str) -> Option<String> {
     (code.len() == 8 && code.chars().all(|c| ALPHABET.contains(c))).then_some(code)
 }
 
+/// The group code in `clippiboy://group?code=K7QXM2PDABCD`, or None.
+fn group_code_from_url(url: &str) -> Option<String> {
+    let rest = url.strip_prefix("clippiboy://group")?;
+    if !(rest.is_empty() || rest.starts_with('/') || rest.starts_with('?')) {
+        return None;
+    }
+    let raw = rest
+        .trim_start_matches('/')
+        .trim_start_matches('?')
+        .split('&')
+        .find_map(|pair| pair.strip_prefix("code="))?;
+    checked_group_code(raw).ok()
+}
+
+/// Twelve characters of the friend code's alphabet (`server/src/groups.ts`):
+/// it goes into a URL path.
+fn checked_group_code(raw: &str) -> Result<String, String> {
+    let code = raw.trim().to_ascii_uppercase();
+    const ALPHABET: &str = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+    if code.len() == 12 && code.chars().all(|c| ALPHABET.contains(c)) {
+        Ok(code)
+    } else {
+        Err("That group link isn't valid.".into())
+    }
+}
+
+/// New friends who were in no list before — no request either way, so a
+/// group link made them. Nothing on the first fetch after signing in, when
+/// every friend is new to this session.
+fn joined_friends<'a>(previous: &Lists, lists: &'a Lists, was_loaded: bool) -> Vec<&'a User> {
+    if !was_loaded {
+        return Vec::new();
+    }
+    let known: HashSet<&str> = previous
+        .friends
+        .iter()
+        .chain(previous.incoming.iter().map(|p| &p.user))
+        .chain(previous.outgoing.iter().map(|p| &p.user))
+        .map(|user| user.id.as_str())
+        .collect();
+    lists
+        .friends
+        .iter()
+        .filter(|user| !known.contains(user.id.as_str()))
+        .collect()
+}
+
+/// "You and Sam are friends now", or with more: "… Sam and 3 others …".
+fn met_text(names: &[&str]) -> String {
+    match names {
+        [] => String::new(),
+        [one] => format!("You and {one} are friends now"),
+        [one, two] => format!("You are friends with {one} and {two} now"),
+        [one, rest @ ..] => format!("You are friends with {one} and {} others now", rest.len()),
+    }
+}
+
 fn emit(app: &AppHandle) {
     let view = app.state::<Friends>().view.lock().clone();
     let _ = app.emit("friends-state", view);
@@ -1540,6 +1685,103 @@ mod tests {
         assert!(same_session(Some("new"), "new"));
         assert!(!same_session(Some("new"), "old"));
         assert!(!same_session(None, "old"), "signed out already");
+    }
+
+    #[test]
+    fn a_group_link_carries_a_group_code() {
+        let code = Some("K7QXM2PDABCD".to_string());
+        assert_eq!(
+            group_code_from_url("clippiboy://group?code=K7QXM2PDABCD"),
+            code
+        );
+        assert_eq!(
+            group_code_from_url("clippiboy://group/?code=k7qxm2pdabcd"),
+            code
+        );
+        assert_eq!(
+            group_code_from_url("clippiboy://group?x=1&code=K7QXM2PDABCD"),
+            code
+        );
+        assert_eq!(
+            group_code_from_url("clippiboy://group?code=K7QXM2PDABC"),
+            None
+        );
+        assert_eq!(
+            group_code_from_url("clippiboy://group?code=K7QXM2PDABC0"),
+            None
+        );
+        assert_eq!(
+            group_code_from_url("clippiboy://group?code=../me/x12"),
+            None
+        );
+        assert_eq!(
+            group_code_from_url("clippiboy://groups?code=K7QXM2PDABCD"),
+            None
+        );
+        assert_eq!(
+            group_code_from_url("clippiboy://add?code=K7QXM2PDABCD"),
+            None
+        );
+        // A friend code is no group code, and the other way round.
+        assert_eq!(add_code_from_url("clippiboy://group?code=K7QXM2PD"), None);
+        assert!(checked_group_code("K7QXM2PD").is_err());
+    }
+
+    fn user(id: &str) -> User {
+        User {
+            id: id.into(),
+            username: id.into(),
+            display_name: id.to_uppercase(),
+            avatar: None,
+        }
+    }
+
+    fn request_from(id: &str) -> Pending {
+        Pending {
+            user: user(id),
+            since: 0,
+        }
+    }
+
+    #[test]
+    fn friends_without_a_request_are_the_ones_a_group_link_made() {
+        let previous = Lists {
+            friends: vec![user("old")],
+            incoming: vec![request_from("asked-me")],
+            outgoing: vec![request_from("i-asked")],
+            blocked: vec![],
+        };
+        let lists = Lists {
+            friends: vec![
+                user("old"),
+                user("asked-me"),
+                user("i-asked"),
+                user("sam"),
+                user("kim"),
+            ],
+            ..Lists::default()
+        };
+        let met: Vec<&str> = joined_friends(&previous, &lists, true)
+            .iter()
+            .map(|u| u.id.as_str())
+            .collect();
+        assert_eq!(met, ["sam", "kim"]);
+        // The first fetch after signing in knows nobody yet: no notice at all.
+        assert!(joined_friends(&Lists::default(), &lists, false).is_empty());
+    }
+
+    #[test]
+    fn the_group_notice_names_one_two_or_counts() {
+        assert_eq!(met_text(&["Sam"]), "You and Sam are friends now");
+        assert_eq!(
+            met_text(&["Sam", "Kim"]),
+            "You are friends with Sam and Kim now"
+        );
+        assert_eq!(
+            met_text(&["Sam", "Kim", "Jo", "Max"]),
+            "You are friends with Sam and 3 others now"
+        );
+        assert_eq!(met_text(&[]), "");
     }
 
     #[test]

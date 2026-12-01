@@ -555,6 +555,30 @@
           "markdownDescription": "Enables the friends_delete_account command without any pre-configured scope."
         },
         {
+          "description": "Enables the friends_group_create command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-friends-group-create",
+          "markdownDescription": "Enables the friends_group_create command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the friends_group_join command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-friends-group-join",
+          "markdownDescription": "Enables the friends_group_join command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the friends_group_revoke command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-friends-group-revoke",
+          "markdownDescription": "Enables the friends_group_revoke command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the friends_groups command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-friends-groups",
+          "markdownDescription": "Enables the friends_groups command without any pre-configured scope."
+        },
+        {
           "description": "Enables the friends_reconnect command without any pre-configured scope.",
           "type": "string",
           "const": "allow-friends-reconnect",
@@ -1243,6 +1267,30 @@
           "type": "string",
           "const": "deny-friends-delete-account",
           "markdownDescription": "Denies the friends_delete_account command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the friends_group_create command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-friends-group-create",
+          "markdownDescription": "Denies the friends_group_create command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the friends_group_join command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-friends-group-join",
+          "markdownDescription": "Denies the friends_group_join command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the friends_group_revoke command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-friends-group-revoke",
+          "markdownDescription": "Denies the friends_group_revoke command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the friends_groups command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-friends-groups",
+          "markdownDescription": "Denies the friends_groups command without any pre-configured scope."
         },
         {
           "description": "Denies the friends_reconnect command without any pre-configured scope.",

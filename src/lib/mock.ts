@@ -11,6 +11,7 @@ import type {
   ClipTrack,
   EncoderInfo,
   FriendsView,
+  GroupLink,
   LowSpace,
   MarkerTimeline,
   Transfer,
@@ -208,6 +209,7 @@ export const mockConfig: AppConfig = {
     autoAccept: true,
     tagFriends: true,
     discordStatus: true,
+    shareCard: { clip: null, done: false },
   },
   sounds: {
     enabled: true,
@@ -557,6 +559,8 @@ export function mockFriends(search: string): { view: FriendsView; transfers: Tra
     },
     lastSeen: { robin: now - 12 * 60_000, jo: now - 26 * 3_600_000 },
     add: null,
+    group: null,
+    loaded: true,
   };
   const waiting: Waiting[] = ["c1", "c2"].map((clipId, i) => ({
     id: `w${i}`,
@@ -586,6 +590,52 @@ export function mockFriends(search: string): { view: FriendsView; transfers: Tra
     },
   ];
   return { view, transfers, waiting };
+}
+
+/**
+ * `?mock=lonely`: signed in with nobody on the list — the invite card — and a
+ * group link joined by three; `?mock=lonely,join` also brings a group link's
+ * "Open ClippiBoy". `?mock=lonely,shared` adds the Overview's share card.
+ */
+export function mockLonely(search: string): FriendsView | null {
+  if (!wants(search, "lonely")) return null;
+  return {
+    signedIn: true,
+    signingIn: false,
+    connected: true,
+    me: { id: "me", username: "fabi", displayName: "Fabi", avatar: null, friendCode: "ABCD2345", allowRequests: true },
+    lists: { friends: [], incoming: [], outgoing: [], blocked: [] },
+    presence: {},
+    lastSeen: {},
+    add: null,
+    group: wants(search, "join") ? { code: "K7QXM2PDABCD", seq: 1 } : null,
+    loaded: true,
+  };
+}
+
+/** Group links for the browser mode: one with `?mock=lonely` or `?mock=friends`. */
+export function mockGroups(search: string): { groups: GroupLink[]; max: number } | null {
+  if (!wants(search, "lonely") && !wants(search, "friends")) return { groups: [], max: 3 };
+  const now = Date.now();
+  return {
+    groups: [
+      {
+        code: "K7QXM2PDABCD",
+        url: "https://clippiboy.com/g/K7QXM2PDABCD",
+        createdAt: now - 26 * 3_600_000,
+        expiresAt: now + 6 * 86_400_000 - 26 * 3_600_000,
+        members: 4,
+      },
+    ],
+    max: 3,
+  };
+}
+
+/** `?mock=lonely,shared`: the Overview's share card stands for the newest clip. */
+export function mockShareConfig(config: AppConfig, clips: Clip[], search: string): AppConfig {
+  if (!wants(search, "shared")) return config;
+  const newest = [...clips].sort((a, b) => b.createdAt - a.createdAt)[0];
+  return { ...config, friends: { ...config.friends, shareCard: { clip: newest?.id ?? null, done: false } } };
 }
 
 /** `?mock=friends`: two clips came from friends and were not opened yet. */

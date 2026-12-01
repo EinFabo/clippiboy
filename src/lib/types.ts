@@ -489,6 +489,24 @@ export interface FriendsConfig {
   tagFriends: boolean;
   /** "Using ClippiBoy" in one's Discord status (`presence.rs`). */
   discordStatus: boolean;
+  /** The Overview's once-only "Show it to your friends" card (`coldStart.ts`). */
+  shareCard: ShareCard;
+}
+
+/** One of the user's own group links, as the server lists it. */
+export interface GroupLink {
+  code: string;
+  url: string;
+  createdAt: number;
+  expiresAt: number;
+  /** People in it, the owner included. */
+  members: number;
+}
+
+/** Where that card stands: the clip it is for, and whether it is over. */
+export interface ShareCard {
+  clip: string | null;
+  done: boolean;
 }
 
 /** Whose clips may be offered at all. */
@@ -537,6 +555,10 @@ export interface FriendsView {
   lastSeen: Record<string, number>;
   /** The last `clippiboy://add?code=…` link — goes into the Add field once per `seq`. */
   add: { code: string; seq: number } | null;
+  /** The last `clippiboy://group?code=…` link — offered to join once per `seq`. */
+  group: { code: string; seq: number } | null;
+  /** The lists have been fetched since signing in. */
+  loaded: boolean;
 }
 
 /** A clip on its way to or from a friend — see `share.rs`. */

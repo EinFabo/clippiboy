@@ -13,6 +13,8 @@ import {
   useFriends,
   useFriendsExtra,
 } from "@/lib/friends";
+import { groupsApi, joinGroup, useGroups } from "@/lib/groups";
+import { groupLine, inviteMessage, showsColdStart } from "@/lib/coldStart";
 import {
   STATUS_LABEL,
   addAnswer,
@@ -230,6 +232,8 @@ function GhostList() {
 
 /** The last `clippiboy://add` link already put into the field. */
 let takenAddSeq = 0;
+/** The last `clippiboy://group` link already offered. */
+let takenGroupSeq = 0;
 
 function SignedIn() {
   const lists = useFriends((s) => s.lists);
@@ -238,6 +242,8 @@ function SignedIn() {
   const connected = useFriends((s) => s.connected);
   const me = useFriends((s) => s.me);
   const add = useFriends((s) => s.add);
+  const groupInvite = useFriends((s) => s.group);
+  const loaded = useFriends((s) => s.loaded);
   const drop = useFriendsExtra((s) => s.drop);
   const favorites = useEngine((s) => s.config.friends.favorites);
   const streamer = useStreamer((s) => s.active);
@@ -254,6 +260,14 @@ function SignedIn() {
     takenAddSeq = add.seq;
     setAdding({ query: formatCode(add.code), key: add.seq });
   }, [add]);
+
+  // "Open ClippiBoy" after "Join" on a group link's page: asked here, once.
+  const [joining, setJoining] = useState<string | null>(null);
+  useEffect(() => {
+    if (!groupInvite || groupInvite.seq <= takenGroupSeq) return;
+    takenGroupSeq = groupInvite.seq;
+    setJoining(groupInvite.code);
+  }, [groupInvite]);
 
   const transfers = useShare((s) => s.transfers);
   const ended = useTransferMemory((s) => s.ended);
@@ -312,6 +326,8 @@ function SignedIn() {
         </Card>
       )}
 
+      {joining && <JoinGroupCard code={joining} onDone={() => setJoining(null)} />}
+
       {inbox.length > 0 && <Inbox clips={inbox} now={now} />}
 
       {pending.length > 0 && (
@@ -330,7 +346,8 @@ function SignedIn() {
       )}
 
       {lists.friends.length === 0 ? (
-        <EmptyCard me={me} streamer={streamer} onAdd={() => setAdding({ query: "", key: Date.now() })} />
+        // Below the Inbox and the requests; until the lists came, nothing.
+        showsColdStart({ signedIn: true, loaded, lists }) && <ColdStartCard me={me} streamer={streamer} />
       ) : away ? (
         <Group title="Friends" friends={awayList} presence={{}} lastSeen={awaySeen} now={now} transfers={transfers} ended={ended} />
       ) : (
@@ -381,42 +398,214 @@ function useCopy(): [string | null, (what: string, text: string) => void] {
   return [copied, copy];
 }
 
-/** No friends yet: one's code and the two ways to bring someone in. */
-function EmptyCard({ me, streamer, onAdd }: { me: FriendMe | null; streamer: boolean; onAdd: () => void }) {
+/**
+ * No friends yet: in place of the list, one's invite link, a message for
+ * Discord ready to paste, and the group link that brings a whole group in.
+ */
+function ColdStartCard({ me, streamer }: { me: FriendMe | null; streamer: boolean }) {
   const [copied, copy] = useCopy();
+  const link = me ? inviteLink(me.friendCode) : null;
+  const iconButton = "grid h-7 w-7 shrink-0 place-items-center rounded-pill text-ink transition-colors hover:bg-hover";
   return (
-    <Card className="mx-auto mt-14 flex w-[440px] max-w-full flex-col items-center gap-3.5 px-8 pt-9 pb-8 text-center">
-      <span className="grid h-14 w-14 place-items-center rounded-pill bg-accent/15 text-accent-bright">
-        <IconFriends className="h-7 w-7" />
-      </span>
-      <div className="space-y-1">
-        <p className="text-lg font-semibold">No friends yet</p>
-        <p className="text-[13px] text-ink-muted">Send clips straight to friends</p>
+    <Card className="mx-auto mt-6 flex w-[480px] max-w-full flex-col gap-3 px-6 pt-7 pb-5">
+      <div className="flex flex-col items-center gap-3 text-center">
+        <span className="grid h-14 w-14 place-items-center rounded-pill bg-accent/15 text-accent-bright">
+          <IconFriends className="h-7 w-7" />
+        </span>
+        <div className="space-y-1">
+          <p className="text-lg font-semibold">No friends yet</p>
+          <p className="text-[13px] text-ink-muted">Bring them in with a link</p>
+        </div>
       </div>
-      {me && (
-        <button
-          onClick={() => copy("code", formatCode(me.friendCode))}
-          title="Copy your friend code"
-          className="flex h-9 items-center gap-2 rounded-pill border border-line bg-elevated px-3.5 font-mono text-sm
-            tracking-[0.08em] transition-colors hover:bg-hover"
-        >
-          {streamer ? maskedCode(me.friendCode) : formatCode(me.friendCode)}
-          {copied === "code" ? <IconCheck className="h-4 w-4 text-ok" /> : <IconCopy className="h-4 w-4 text-ink-muted" />}
-        </button>
+      {link && me && (
+        <>
+          <div className="mt-2 flex h-10 items-center gap-2.5 rounded-inner bg-elevated pr-1.5 pl-3.5 text-[13px]">
+            <IconLink className="h-4 w-4 shrink-0 text-ink-muted" />
+            Invite link
+            <span className="ml-auto truncate text-ink-muted">{streamer ? "Hidden" : shortLink(me.friendCode)}</span>
+            <button
+              aria-label="Copy invite link"
+              title="Copy invite link"
+              onClick={() => copy("link", link)}
+              className={iconButton}
+            >
+              {copied === "link" ? <IconCheck className="h-[15px] w-[15px] text-ok" /> : <IconCopy className="h-[15px] w-[15px]" />}
+            </button>
+          </div>
+          <div className="flex items-start gap-2.5 rounded-inner bg-elevated py-2.5 pr-1.5 pl-3.5">
+            <p className="min-w-0 flex-1 text-[13px] leading-relaxed text-ink-muted">
+              {streamer ? inviteMessage("clippiboy.com/i/••••••••") : inviteMessage(link)}
+            </p>
+            <button
+              aria-label="Copy message for Discord"
+              title="Copy message for Discord"
+              onClick={() => copy("message", inviteMessage(link))}
+              className={iconButton}
+            >
+              {copied === "message" ? <IconCheck className="h-[15px] w-[15px] text-ok" /> : <IconCopy className="h-[15px] w-[15px]" />}
+            </button>
+          </div>
+          <div className="mx-1 mt-1 border-t border-white/8" />
+          <GroupLinks streamer={streamer} />
+        </>
       )}
-      <div className="flex gap-2">
-        <Button
-          variant="primary"
-          disabled={!me}
-          icon={copied === "link" ? <IconCheck className="h-4 w-4" /> : <IconLink className="h-4 w-4" />}
-          onClick={() => me && copy("link", inviteLink(me.friendCode))}
-        >
+    </Card>
+  );
+}
+
+/**
+ * The same, short, where a clip is about to go and nobody is there to take
+ * it: the send picker.
+ */
+export function ColdStartShort({ me, onAdd }: { me: FriendMe | null; onAdd: () => void }) {
+  const [copied, copy] = useCopy();
+  const groups = useGroups((s) => s.groups);
+  useEffect(() => {
+    void groupsApi.refresh().catch(() => {});
+  }, []);
+  if (!me) return null;
+  const link = inviteLink(me.friendCode);
+  const group = groups[0];
+  const check = <IconCheck className="h-3.5 w-3.5 text-ok" />;
+  return (
+    <div className="rounded-inner bg-elevated px-4 py-3">
+      <div className="flex items-center gap-3">
+        <p className="flex-1 text-sm text-ink-muted">No friends yet.</p>
+        <Button size="sm" variant="primary" icon={<IconPlus className="h-4 w-4" />} onClick={onAdd}>
+          Add friend
+        </Button>
+      </div>
+      <div className="mt-2.5 flex flex-wrap gap-2">
+        <Button size="sm" icon={copied === "link" ? check : <IconLink className="h-3.5 w-3.5" />} onClick={() => copy("link", link)}>
           {copied === "link" ? "Copied" : "Copy invite link"}
         </Button>
-        <Button icon={<IconPlus className="h-4 w-4" />} onClick={onAdd}>
-          Add by name
+        <Button
+          size="sm"
+          icon={copied === "message" ? check : <IconCopy className="h-3.5 w-3.5" />}
+          title="A message with your invite link, ready for Discord"
+          onClick={() => copy("message", inviteMessage(link))}
+        >
+          {copied === "message" ? "Copied" : "Copy for Discord"}
+        </Button>
+        <Button
+          size="sm"
+          icon={copied === "group" ? check : <IconFriends className="h-3.5 w-3.5" />}
+          title="Everyone who joins becomes friends with everyone in it"
+          onClick={() => {
+            if (group) copy("group", group.url);
+            else
+              void groupsApi
+                .create()
+                .then(() => {
+                  const made = useGroups.getState().groups[0];
+                  if (made) copy("group", made.url);
+                })
+                .catch(report);
+          }}
+        >
+          {copied === "group" ? "Copied" : group ? "Copy group link" : "Create group link"}
         </Button>
       </div>
+    </div>
+  );
+}
+
+/**
+ * "Group invite link": one's own links (three at most, seven days each) with
+ * how many joined, to copy or take back, and a new one.
+ */
+function GroupLinks({ streamer }: { streamer: boolean }) {
+  const { groups, max, busy } = useGroups(useShallow((s) => ({ groups: s.groups, max: s.max, busy: s.busy })));
+  const [copied, copy] = useCopy();
+  const now = useNow();
+  useEffect(() => {
+    void groupsApi.refresh().catch(() => {});
+  }, []);
+  const row = "flex h-10 items-center gap-2.5 px-1.5 text-[13px] text-ink/80";
+  const iconButton = "grid h-7 w-7 shrink-0 place-items-center rounded-pill text-ink transition-colors hover:bg-hover";
+  const create = () =>
+    void groupsApi
+      .create()
+      .then(() => {
+        const made = useGroups.getState().groups[0];
+        if (made) copy(made.code, made.url);
+      })
+      .catch(report);
+  return (
+    <>
+      <div className={row}>
+        <IconFriends className="h-4 w-4 shrink-0 text-ink-muted" />
+        <span title="Everyone who joins becomes friends with everyone in it">Group invite link</span>
+        {groups.length < max && (
+          <Button
+            size="xs"
+            className="ml-auto"
+            disabled={busy}
+            icon={<IconPlus className="h-3.5 w-3.5" />}
+            title="A new link, open for 7 days, for up to 25 people"
+            onClick={create}
+          >
+            {groups.length === 0 ? "Create" : "New"}
+          </Button>
+        )}
+      </div>
+      {groups.map((group) => (
+        <div key={group.code} className={cn(row, "pl-8")}>
+          <span className="min-w-0 truncate text-ink-muted">{streamer ? "Hidden" : group.url.replace(/^https:\/\//, "")}</span>
+          <span className="ml-auto shrink-0 text-xs text-ink-faint">{groupLine(group, now)}</span>
+          <button
+            aria-label="Copy group link"
+            title="Copy group link"
+            onClick={() => copy(group.code, group.url)}
+            className={iconButton}
+          >
+            {copied === group.code ? <IconCheck className="h-[15px] w-[15px] text-ok" /> : <IconCopy className="h-[15px] w-[15px]" />}
+          </button>
+          <button
+            aria-label="Take back group link"
+            title="Take back — nobody joins any more; friends stay friends"
+            disabled={busy}
+            onClick={() => void groupsApi.revoke(group.code).catch(report)}
+            className={cn(iconButton, "text-ink-muted hover:text-live")}
+          >
+            <IconClose className="h-[15px] w-[15px]" />
+          </button>
+        </div>
+      ))}
+    </>
+  );
+}
+
+/** A group link handed over by "Open ClippiBoy": joining is a click here, never the link alone. */
+function JoinGroupCard({ code, onDone }: { code: string; onDone: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const join = () => {
+    setBusy(true);
+    joinGroup(code)
+      .then((count) => {
+        toast("ok", count === 0 ? "You joined the group." : `You joined the group — ${count} new ${count === 1 ? "friend" : "friends"}.`);
+        onDone();
+      })
+      .catch((err) => {
+        report(err);
+        setBusy(false);
+      });
+  };
+  return (
+    <Card className="flex items-center gap-4 px-5 py-4">
+      <span className="grid h-9 w-9 shrink-0 place-items-center rounded-pill bg-accent/15 text-accent-bright">
+        <IconFriends className="h-[18px] w-[18px]" />
+      </span>
+      <div className="min-w-0 flex-1">
+        <p className="text-sm font-semibold">Join this group?</p>
+        <p className="mt-0.5 text-[13px] text-ink-muted">You become friends with everyone in it</p>
+      </div>
+      <Button size="sm" variant="ghost" disabled={busy} onClick={onDone}>
+        Not now
+      </Button>
+      <Button size="sm" variant="primary" disabled={busy} onClick={join}>
+        Join
+      </Button>
     </Card>
   );
 }
@@ -842,6 +1031,7 @@ export function AddFriendForm({
               {copied === "link" ? <IconCheck className="h-[15px] w-[15px] text-ok" /> : <IconCopy className="h-[15px] w-[15px]" />}
             </button>
           </div>
+          <GroupLinks streamer={streamer} />
           <div className={row}>
             <IconHash className="h-4 w-4 shrink-0 text-ink-muted" />
             Your code
