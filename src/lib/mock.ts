@@ -11,6 +11,7 @@ import type {
   Clip,
   ClipTrack,
   EncoderInfo,
+  FacecamView,
   FriendsView,
   GroupLink,
   LowSpace,
@@ -236,7 +237,7 @@ export const mockConfig: AppConfig = {
     resolution: "p720",
     fps: 30,
     layout: { visible: true, x: 1, y: 1, size: 0.25, shape: "rounded", mirror: false },
-    portrait: { split: 0.35, gameX: 0.5 },
+    portrait: { split: 0.35, gameX: 0.5, arrangement: "band", camX: 0, camY: 0.12, camSize: 0.16 },
     delayMs: -40,
     inClips: true,
     inRecordings: true,
@@ -271,7 +272,7 @@ export const mockClips: Clip[] = [
     original: null,
     originalAvailable: false,
 
-    facecam: { layout: { visible: true, x: 1, y: 1, size: 0.25, shape: "rounded", mirror: false }, portrait: { split: 0.35, gameX: 0.5 }, delayMs: -40, state: "pending" },
+    facecam: { layout: { visible: true, x: 1, y: 1, size: 0.25, shape: "rounded", mirror: false }, portrait: { split: 0.35, gameX: 0.5, arrangement: "band", camX: 0, camY: 0.12, camSize: 0.16 }, delayMs: -40, state: "pending" },
     screenshot: false,
     recording: false,
     tags: ["ace", "clutch"],
@@ -294,7 +295,7 @@ export const mockClips: Clip[] = [
     original: null,
     originalAvailable: false,
 
-    facecam: { layout: { visible: true, x: 0, y: 1, size: 0.25, shape: "circle", mirror: false }, portrait: { split: 0.35, gameX: 0.5 }, delayMs: -40, state: "ready" },
+    facecam: { layout: { visible: true, x: 0, y: 1, size: 0.25, shape: "circle", mirror: false }, portrait: { split: 0.35, gameX: 0.5, arrangement: "band", camX: 0, camY: 0.12, camSize: 0.16 }, delayMs: -40, state: "ready" },
     screenshot: false,
     recording: false,
     tags: ["clutch"],
@@ -695,4 +696,20 @@ export function mockInbox(clips: Clip[], search: string): Clip[] {
           }
         : clip,
   );
+}
+
+/** The movable camera's sources for the browser mode: no files behind them,
+ *  but the editor's camera section and the 9:16 preview open. */
+export function mockFacecamView(clip: Clip | undefined): FacecamView | null {
+  if (!clip?.facecam || clip.facecam.state === "baked") return null;
+  return {
+    cleanPath: clip.path.replace(/\.mp4$/, ".clean.mp4"),
+    camPath: clip.path.replace(/\.mp4$/, ".cam.mp4"),
+    camWidth: 1280,
+    camHeight: 720,
+    cleanLeadMs: 0,
+    camLeadMs: 0,
+    gapsMs: [],
+    showsCam: false,
+  };
 }

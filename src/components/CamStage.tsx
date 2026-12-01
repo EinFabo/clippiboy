@@ -1,6 +1,7 @@
 import { useEffect, useState, type RefObject } from "react";
 import { camBox } from "@/lib/facecam";
-import { portraitBoxes } from "@/lib/camGeometry";
+import { layoutFromRect, portraitBoxes, snapLayout } from "@/lib/camGeometry";
+import { safeZoneRects } from "@/lib/portraitTemplates";
 import { fileUrl } from "@/lib/ipc";
 import type { PictureBox } from "@/lib/pictureBox";
 import type { CamLayout, FacecamView, PortraitLayout } from "@/lib/types";
@@ -10,6 +11,8 @@ export interface PortraitPreview {
   layout: PortraitLayout;
   onChange: (layout: PortraitLayout) => void;
   onCommit: (layout: PortraitLayout) => void;
+  /** Draws what TikTok and Shorts cover — never part of the export. */
+  safeZones?: boolean;
 }
 import { inGap } from "@/lib/slaved";
 import { useSlavedMedia } from "@/lib/useSlavedMedia";
@@ -151,11 +154,11 @@ export function CamStage({
 }
 
 /**
- * The 9:16 export as it will come out: the camera fills the band on top, the
- * clean picture shows through the game window below. The same two elements as
- * the landscape stage, placed by CSS only — a `<video>` moved to another
- * parent reloads in WebView2. The numbers are `portraitBoxes`, the twin of the
- * filter's geometry, at 1080×1920 and scaled to the frame.
+ * The 9:16 export as it will come out: the camera in the band on top or the
+ * box in a corner, the clean picture shows through the game window. The same
+ * two elements as the landscape stage, placed by CSS only — a `<video>` moved
+ * to another parent reloads in WebView2. The numbers are `portraitBoxes`, the
+ * twin of the filter's geometry, at 1080×1920 and scaled to the frame.
  */
 function PortraitStage({
   view,
@@ -178,33 +181,50 @@ function PortraitStage({
   setCam: (element: HTMLVideoElement | null) => void;
   gap: boolean;
 }) {
+  const OUT = { width: 1080, height: 1920 };
   const fh = Math.min(stage.height, (stage.width * 16) / 9);
   const fw = (fh * 9) / 16;
   const fx = (stage.width - fw) / 2;
   const fy = (stage.height - fh) / 2;
   const k = fw / 1080;
   const cam = layout.visible ? { width: view.camWidth, height: view.camHeight } : null;
-  const g = portraitBoxes(frame, cam, portrait.layout, { width: 1080, height: 1920 });
+  const g = portraitBoxes(frame, cam, portrait.layout, OUT);
   const c = g.gameCrop;
   const free = g.gameScaled.width - c.width;
+  const arrangement = cam ? portrait.layout.arrangement : "gameOnly";
+  const box = g.camAt;
 
-  // Dragging: the split line moves the band's edge, the game moves its window.
-  const drag = (kind: "split" | "game") => (down: React.PointerEvent) => {
+  // Dragging: the split line moves the band's edge, the game moves its
+  // window, the corner box moves and its handle sizes it.
+  const drag = (kind: "split" | "game" | "move" | "size") => (down: React.PointerEvent) => {
     down.preventDefault();
     down.stopPropagation();
     const target = down.currentTarget as HTMLElement;
     target.setPointerCapture(down.pointerId);
-    const start = { x: down.clientX, y: down.clientY, layout: portrait.layout };
+    const start = { x: down.clientX, y: down.clientY, layout: portrait.layout, box };
     let last = portrait.layout;
+    const corner = (rect: { x: number; y: number; width: number; height: number }) => {
+      const placed = snapLayout(layoutFromRect(rect, OUT, "rect"));
+      return { ...start.layout, camX: placed.x, camY: placed.y, camSize: placed.size };
+    };
     const move = (event: PointerEvent) => {
-      const next =
-        kind === "split"
-          ? { ...start.layout, split: Math.min(0.5, Math.max(0.25, start.layout.split + (event.clientY - start.y) / fh)) }
-          : {
-              ...start.layout,
-              // Dragging the picture right shows more of its left.
-              gameX: free > 0 ? Math.min(1, Math.max(0, start.layout.gameX - (event.clientX - start.x) / (free * k))) : start.layout.gameX,
-            };
+      const dx = (event.clientX - start.x) / k;
+      const dy = (event.clientY - start.y) / k;
+      const b = start.box;
+      let next = start.layout;
+      if (kind === "split") {
+        next = { ...start.layout, split: Math.min(0.5, Math.max(0.25, start.layout.split + (event.clientY - start.y) / fh)) };
+      } else if (kind === "game") {
+        // Dragging the picture right shows more of its left.
+        next = {
+          ...start.layout,
+          gameX: free > 0 ? Math.min(1, Math.max(0, start.layout.gameX - (event.clientX - start.x) / (free * k))) : start.layout.gameX,
+        };
+      } else if (b && kind === "move") {
+        next = corner({ x: b.x + dx, y: b.y + dy, width: b.width, height: b.height });
+      } else if (b && kind === "size") {
+        next = corner({ x: b.x, y: b.y, width: b.width + dx, height: b.height + dy });
+      }
       last = next;
       portrait.onChange(next);
     };
@@ -239,7 +259,9 @@ function PortraitStage({
           clipPath: inset,
         }}
       />
-      {g.band && (
+      {/* Kept mounted with no box ("Game only"): a `<video>` that comes and
+          goes would load the camera file again each time. */}
+      {cam && (
         <video
           ref={setCam}
           src={released ? undefined : fileUrl(view.camPath)}
@@ -247,14 +269,18 @@ function PortraitStage({
           playsInline
           preload="auto"
           className="absolute object-cover"
-          style={{
-            left: fx + g.band.x * k,
-            top: fy + g.band.y * k,
-            width: g.band.width * k,
-            height: g.band.height * k,
-            transform: layout.mirror ? "scaleX(-1)" : undefined,
-            visibility: gap ? "hidden" : undefined,
-          }}
+          style={
+            box
+              ? {
+                  left: fx + box.x * k,
+                  top: fy + box.y * k,
+                  width: box.width * k,
+                  height: box.height * k,
+                  transform: layout.mirror ? "scaleX(-1)" : undefined,
+                  visibility: gap ? "hidden" : undefined,
+                }
+              : { left: fx, top: fy, width: 2, height: 2, visibility: "hidden" }
+          }
         />
       )}
       {/* The game window drags sideways; the line between band and game sets the split. */}
@@ -263,13 +289,36 @@ function PortraitStage({
         style={{ left: fx, top: fy + g.gameAt.y * k, width: fw, height: c.height * k }}
         onPointerDown={drag("game")}
       />
-      {g.band && (
+      {box && arrangement === "band" && (
         <div
           className="absolute flex cursor-ns-resize items-center justify-center"
-          style={{ left: fx, top: fy + g.band.height * k - 6, width: fw, height: 12 }}
+          style={{ left: fx, top: fy + box.height * k - 6, width: fw, height: 12 }}
           onPointerDown={drag("split")}
         >
           <div className="h-0.5 w-full bg-white/70" />
+        </div>
+      )}
+      {box && arrangement === "corner" && (
+        <div
+          className="absolute cursor-move ring-1 ring-white/70"
+          style={{ left: fx + box.x * k, top: fy + box.y * k, width: box.width * k, height: box.height * k }}
+          onPointerDown={drag("move")}
+        >
+          <div
+            className="absolute -bottom-1.5 -right-1.5 h-3 w-3 cursor-nwse-resize rounded-full bg-white"
+            onPointerDown={drag("size")}
+          />
+        </div>
+      )}
+      {portrait.safeZones && (
+        <div className="pointer-events-none absolute" style={{ left: fx, top: fy, width: fw, height: fh }}>
+          {safeZoneRects(OUT).map((r, i) => (
+            <div
+              key={i}
+              className="absolute border border-dashed border-white/50 bg-black/45"
+              style={{ left: r.x * k, top: r.y * k, width: r.width * k, height: r.height * k }}
+            />
+          ))}
         </div>
       )}
     </div>

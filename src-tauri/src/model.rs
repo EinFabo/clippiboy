@@ -693,12 +693,21 @@ pub enum CamShape {
     Rect,
 }
 
-/// A 9:16 export: the cam's share of the height, and where the game window sits.
+/// A 9:16 export: how the cam and the game share the frame, the cam's share
+/// of the height in a band, where the game window sits, and where the cam
+/// box stands in a corner. Rows written before the corner and game-only
+/// arrangements read as a band; a 1.0.2 app reads every row as one.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct PortraitLayout {
     pub split: f32,
     pub game_x: f32,
+    pub arrangement: PortraitArrangement,
+    /// The corner box, as `CamLayout` places a cam: 0–1 across the free room.
+    pub cam_x: f32,
+    pub cam_y: f32,
+    /// Its height over the frame's, 12–50 %.
+    pub cam_size: f32,
 }
 
 impl Default for PortraitLayout {
@@ -706,7 +715,47 @@ impl Default for PortraitLayout {
         Self {
             split: 0.35,
             game_x: 0.5,
+            arrangement: PortraitArrangement::Band,
+            cam_x: 0.0,
+            cam_y: 0.12,
+            cam_size: 0.16,
         }
+    }
+}
+
+/// Where a 9:16 export puts the cam. One this version does not know reads as
+/// the band.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PortraitArrangement {
+    /// The game fills the width in the middle, the cam a box over it.
+    Corner,
+    /// The game alone, across the width in the middle.
+    GameOnly,
+    /// The cam fills a band on top, the game the rest.
+    #[default]
+    #[serde(other)]
+    Band,
+}
+
+/// Every number of a 9:16 layout inside its range; anything not a number
+/// back to its default.
+pub fn clean_portrait(layout: PortraitLayout) -> PortraitLayout {
+    fn within(value: f32, low: f32, high: f32, default: f32) -> f32 {
+        if value.is_finite() {
+            value.clamp(low, high)
+        } else {
+            default
+        }
+    }
+    let d = PortraitLayout::default();
+    PortraitLayout {
+        split: within(layout.split, 0.25, 0.5, d.split),
+        game_x: within(layout.game_x, 0.0, 1.0, d.game_x),
+        arrangement: layout.arrangement,
+        cam_x: within(layout.cam_x, 0.0, 1.0, d.cam_x),
+        cam_y: within(layout.cam_y, 0.0, 1.0, d.cam_y),
+        cam_size: within(layout.cam_size, 0.12, 0.5, d.cam_size),
     }
 }
 
@@ -735,12 +784,10 @@ pub fn clean_facecam(cam: &mut FacecamConfig) {
         }
     }
     let layout = CamLayout::default();
-    let portrait = PortraitLayout::default();
     cam.layout.x = within(cam.layout.x, 0.0, 1.0, layout.x);
     cam.layout.y = within(cam.layout.y, 0.0, 1.0, layout.y);
     cam.layout.size = within(cam.layout.size, 0.12, 0.5, layout.size);
-    cam.portrait.split = within(cam.portrait.split, 0.25, 0.5, portrait.split);
-    cam.portrait.game_x = within(cam.portrait.game_x, 0.0, 1.0, portrait.game_x);
+    cam.portrait = clean_portrait(cam.portrait);
     cam.delay_ms = ((cam.delay_ms as f64 / 10.0).round() as i32 * 10).clamp(-300, 300);
     cam.fps = 30;
     for field in [&mut cam.device_id, &mut cam.device_name] {
@@ -1670,10 +1717,32 @@ mod tests {
         assert_eq!(clean(&|c| c.fps = 60).fps, 30);
         assert_eq!(clean(&|c| c.portrait.split = 0.9).portrait.split, 0.5);
         assert!((clean(&|c| c.portrait.game_x = f32::NAN).portrait.game_x - 0.5).abs() < 1e-6);
+        assert_eq!(clean(&|c| c.portrait.cam_size = 0.9).portrait.cam_size, 0.5);
+        assert_eq!(clean(&|c| c.portrait.cam_y = -3.0).portrait.cam_y, 0.0);
         assert_eq!(
             clean(&|c| c.device_id = Some(String::new())).device_id,
             None
         );
+    }
+
+    /// A row from before the 9:16 templates reads as the band it was, and an
+    /// arrangement from a later version as a band too.
+    #[test]
+    fn an_old_portrait_row_reads_as_a_band() {
+        let old: PortraitLayout = serde_json::from_str(r#"{"split":0.3,"gameX":0.2}"#).unwrap();
+        assert_eq!(old.arrangement, PortraitArrangement::Band);
+        assert_eq!((old.split, old.game_x), (0.3, 0.2));
+        assert_eq!(old.cam_size, PortraitLayout::default().cam_size);
+        let later: PortraitLayout =
+            serde_json::from_str(r#"{"split":0.3,"gameX":0.2,"arrangement":"triple"}"#).unwrap();
+        assert_eq!(later.arrangement, PortraitArrangement::Band);
+        let corner = PortraitLayout {
+            arrangement: PortraitArrangement::GameOnly,
+            ..Default::default()
+        };
+        let text = serde_json::to_string(&corner).unwrap();
+        assert!(text.contains(r#""arrangement":"gameOnly""#), "{text}");
+        assert!(text.contains(r#""camSize":"#), "{text}");
     }
 
     /// Only `#rrggbb` gets into the CSS of three windows — the rest is violet.

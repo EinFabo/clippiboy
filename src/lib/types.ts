@@ -376,7 +376,16 @@ export interface CamLayout {
 export interface PortraitLayout {
   split: number;
   gameX: number;
+  /** The camera as a band on top, a box in a corner, or left out. */
+  arrangement: PortraitArrangement;
+  /** The corner box, placed like `CamLayout`: 0–1 across the free room. */
+  camX: number;
+  camY: number;
+  /** Its height over the frame's, 0.12–0.5. */
+  camSize: number;
 }
+
+export type PortraitArrangement = "band" | "corner" | "gameOnly";
 
 export type ClockKind = "device" | "deviceReference" | "sampleTime" | "arrival";
 

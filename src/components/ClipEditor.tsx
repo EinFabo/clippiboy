@@ -8,8 +8,9 @@ import { inTauri } from "@/lib/ipc";
 import { cn } from "@/lib/cn";
 import { isTrimmed } from "@/lib/editRules";
 import type { TrackState } from "@/lib/useClipMix";
-import type { CamShape, Clip, ClipTrack } from "@/lib/types";
+import type { CamShape, Clip, ClipTrack, PortraitLayout } from "@/lib/types";
 import type { FacecamDraft } from "@/lib/camGeometry";
+import { PORTRAIT_TEMPLATES, applyTemplate, templateOf } from "@/lib/portraitTemplates";
 
 /** The clip's camera as the editor offers it; `null` hides the section. */
 export type EditorCam =
@@ -29,6 +30,12 @@ export type EditorCam =
       /** The stage shows the 9:16 export. */
       portrait: boolean;
       onPortrait: (on: boolean) => void;
+      /** The 9:16 layout; a template sets it and stores it at once. */
+      portraitLayout: PortraitLayout | null;
+      onPortraitLayout: (layout: PortraitLayout) => void;
+      /** The covered areas drawn over the 9:16 preview. */
+      safeZones: boolean;
+      onSafeZones: (on: boolean) => void;
     };
 
 export interface Trim {
@@ -418,6 +425,14 @@ export function CameraSection({ cam, busy }: { cam: EditorCam; busy: boolean }) 
       <CamRow label="9:16">
         <Toggle checked={cam.portrait} disabled={busy} onChange={cam.onPortrait} />
       </CamRow>
+      {cam.portrait && cam.portraitLayout && (
+        <PortraitTemplates layout={cam.portraitLayout} disabled={busy} onPick={cam.onPortraitLayout} />
+      )}
+      {cam.portrait && (
+        <CamRow label="Safe zones">
+          <Toggle checked={cam.safeZones} onChange={cam.onSafeZones} />
+        </CamRow>
+      )}
       <CamRow label="Sync">
         <div className={cn("flex w-44 items-center gap-2", (busy || hidden) && "pointer-events-none opacity-40")}>
           <Slider
@@ -456,6 +471,36 @@ export function CameraSection({ cam, busy }: { cam: EditorCam; busy: boolean }) 
           </Button>
         ))}
     </section>
+  );
+}
+
+/** One click to a ready 9:16 layout; the preview adjusts it from there. */
+function PortraitTemplates({
+  layout,
+  disabled,
+  onPick,
+}: {
+  layout: PortraitLayout;
+  disabled: boolean;
+  onPick: (layout: PortraitLayout) => void;
+}) {
+  const current = templateOf(layout);
+  return (
+    <div className={cn("space-y-1.5", disabled && "pointer-events-none opacity-40")}>
+      {PORTRAIT_TEMPLATES.map((template) => (
+        <button
+          key={template.key}
+          title={template.title}
+          onClick={() => onPick(applyTemplate(template.key, layout))}
+          className={cn(
+            "flex w-full items-center rounded-inner border px-3 py-2 text-left text-[13px] transition-colors",
+            current === template.key ? "border-white/25 bg-elevated" : "border-line text-ink-muted hover:bg-elevated/60",
+          )}
+        >
+          {template.label}
+        </button>
+      ))}
+    </div>
   );
 }
 
