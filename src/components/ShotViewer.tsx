@@ -59,6 +59,7 @@ import {
 import { WATERMARK_OPACITY, WATERMARK_SRC, markRect } from "@/lib/watermark";
 import { RectLayer } from "@/components/ui/RectLayer";
 import { useEngine } from "@/store";
+import { ReactionBar, ReactionsPill } from "@/components/Reactions";
 import { useMarkSeen } from "@/lib/useMarkSeen";
 import type { Clip, ShotEdit } from "@/lib/types";
 
@@ -903,6 +904,8 @@ export function ShotViewer({
             )}
           </div>
           <div className="flex shrink-0 items-center gap-3">
+            <ReactionBar clip={clip} />
+            <ReactionsPill clip={clip} className="bg-elevated" />
             <ShareMenuButton clip={clip} disabled={busy || mode !== "view"} />
             <button
               aria-label="Close viewer"

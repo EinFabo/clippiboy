@@ -64,6 +64,7 @@ import {
 } from "@/lib/clipFilter";
 import { HeartBurst } from "@/components/ui/HeartBurst";
 import { ConfirmDelete } from "@/components/ui/ConfirmDelete";
+import { ReactionsPill } from "@/components/Reactions";
 import { ExportDialog } from "@/components/ExportDialog";
 import { animate, EASE_SPRING } from "@/lib/motion";
 import type { Clip, FocusClip, Trashed } from "@/lib/types";
@@ -958,6 +959,7 @@ const ClipCard = memo(function ClipCard({
               {clip.facecam?.state === "pending" && (
                 <Pill title="The cam is being added to this clip">Adding cam</Pill>
               )}
+              <ReactionsPill clip={clip} />
               {clip.original && (
                 <Pill title="Trimmed — the original sits beside it">
                   <IconScissors className="h-3 w-3" />

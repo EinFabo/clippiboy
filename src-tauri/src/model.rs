@@ -414,6 +414,9 @@ pub struct FriendsConfig {
     pub busy: bool,
     /// Friend ids pinned to the top. Only here — the server never hears of it.
     pub favorites: Vec<String>,
+    /// Friends whose coming online and starting a game make no banner and
+    /// no sound; their clips still do. Only here, like the favourites.
+    pub muted: Vec<String>,
     /// Whose clips may be offered at all.
     pub accept_clips: AcceptClips,
     /// Clips from those `accept_clips` lets through are taken without
@@ -462,6 +465,7 @@ impl Default for FriendsConfig {
             status: String::new(),
             busy: false,
             favorites: Vec::new(),
+            muted: Vec::new(),
             accept_clips: AcceptClips::All,
             auto_accept: true,
             tag_friends: true,
@@ -1331,6 +1335,37 @@ pub struct Clip {
     /// on the Friends page. Everything from before the Inbox counts as seen.
     #[serde(default)]
     pub unseen: bool,
+    /// Came from a friend, since 1.1: who, the offer it came with — what a
+    /// reaction names — and one's own reaction to it (`reactions.rs`).
+    #[serde(default)]
+    pub received: Option<Received>,
+    /// Friends' reactions to this clip, one per friend it went to.
+    #[serde(default)]
+    pub reactions: Vec<Reaction>,
+}
+
+/// Where a clip from a friend came from, and how one reacted to it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Received {
+    pub friend_id: String,
+    /// The offer's id: the sender knows its own clip by it.
+    pub offer: String,
+    /// One of the five (`reactions::EMOJI`), or none.
+    #[serde(default)]
+    pub reaction: Option<String>,
+}
+
+/// A friend's reaction to a clip one sent them.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Reaction {
+    pub friend_id: String,
+    /// Their name when it came — they may have left the list since.
+    pub name: String,
+    pub emoji: String,
+    /// When, Unix ms.
+    pub at: i64,
 }
 
 /// A clip in Recently deleted (`trash.rs`): the clip as it was, its `path`
@@ -1721,6 +1756,7 @@ mod tests {
         assert_eq!(json["notifyClips"], true);
         assert_eq!(json["notifyGamesFavoritesOnly"], false);
         assert!(parsed.auto_accept, "accepting by itself comes on with 1.1");
+        assert!(parsed.muted.is_empty(), "nobody muted before 1.1");
         assert_eq!(json["autoAccept"], true);
     }
 
@@ -1732,5 +1768,8 @@ mod tests {
             "width":1,"height":1,"sizeBytes":1,"thumbPath":null}"#;
         let clip: Clip = serde_json::from_str(old).unwrap();
         assert!(!clip.unseen);
+        // Nor did it come with an offer to react to, or reactions.
+        assert!(clip.received.is_none());
+        assert!(clip.reactions.is_empty());
     }
 }

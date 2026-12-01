@@ -122,6 +122,24 @@ impl Library {
         // A clip from a friend not opened yet (`Clip::unseen`). Whatever is
         // there already counts as seen — the Inbox starts empty.
         self.add_column("unseen", "INTEGER NOT NULL DEFAULT 0")?;
+        // Reactions (`reactions.rs`): where a clip from a friend came from
+        // and one's own reaction to it, and the friends' reactions to one's
+        // own — JSON, none for every clip from before.
+        self.add_column("received", "TEXT")?;
+        self.add_column("reactions", "TEXT")?;
+        // Which clip each offer sent, so a reaction naming the offer finds
+        // it after a restart. Rows of clips gone for good go at the start;
+        // one in Recently deleted may come back.
+        self.conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS sent (
+                 offer     TEXT PRIMARY KEY,
+                 clip_id   TEXT NOT NULL,
+                 friend_id TEXT NOT NULL,
+                 at        INTEGER NOT NULL
+             );
+             DELETE FROM sent WHERE clip_id NOT IN (SELECT id FROM clips)
+                 AND clip_id NOT IN (SELECT id FROM trash);",
+        )?;
         Ok(())
     }
 
@@ -315,6 +333,59 @@ impl Library {
             )?;
         }
         Ok(changed)
+    }
+
+    /// Where a clip from a friend came from, with one's own reaction.
+    pub fn set_received(
+        &self,
+        id: &str,
+        received: Option<&crate::model::Received>,
+    ) -> rusqlite::Result<()> {
+        self.conn.execute(
+            "UPDATE clips SET received = ?2 WHERE id = ?1",
+            params![id, encode_json(received)],
+        )?;
+        Ok(())
+    }
+
+    /// The friends' reactions to one's own clip.
+    pub fn set_reactions(
+        &self,
+        id: &str,
+        reactions: &[crate::model::Reaction],
+    ) -> rusqlite::Result<()> {
+        self.conn.execute(
+            "UPDATE clips SET reactions = ?2 WHERE id = ?1",
+            params![id, encode_reactions(reactions)],
+        )?;
+        Ok(())
+    }
+
+    /// An offer of `clip_id` went to `friend_id`.
+    pub fn note_sent(
+        &self,
+        offer: &str,
+        clip_id: &str,
+        friend_id: &str,
+        at: i64,
+    ) -> rusqlite::Result<()> {
+        self.conn.execute(
+            "INSERT OR REPLACE INTO sent (offer, clip_id, friend_id, at) VALUES (?1, ?2, ?3, ?4)",
+            params![offer, clip_id, friend_id, at],
+        )?;
+        Ok(())
+    }
+
+    /// The clip an offer to `friend_id` sent — only theirs: an offer id from
+    /// someone else names nothing.
+    pub fn sent_clip(&self, offer: &str, friend_id: &str) -> rusqlite::Result<Option<String>> {
+        self.conn
+            .query_row(
+                "SELECT clip_id FROM sent WHERE offer = ?1 AND friend_id = ?2",
+                params![offer, friend_id],
+                |row| row.get(0),
+            )
+            .optional()
     }
 
     pub fn set_favorite(&self, id: &str, favorite: bool) -> rusqlite::Result<()> {
@@ -615,7 +686,7 @@ pub fn remove_file_patiently(path: &Path, attempts: u32) -> std::io::Result<()> 
 
 const CLIP_COLUMNS: &str = "SELECT id, path, created_at, duration_ms, game, width, height,
     size_bytes, thumb_path, title, description, edit, original, favorite, screenshot, recording,
-    facecam, markers, unseen FROM clips";
+    facecam, markers, unseen, received, reactions FROM clips";
 
 /// One `CLIP_COLUMNS` row as a clip, tags left empty. Shared by `list` and
 /// `get`, so the two cannot drift apart. It costs a file check per row
@@ -629,9 +700,9 @@ fn put_row(conn: &Connection, verb: &str, clip: &Clip) -> rusqlite::Result<()> {
             "{verb} INTO clips
              (id, path, created_at, duration_ms, game, width, height, size_bytes,
               thumb_path, title, description, edit, original, favorite, screenshot,
-              recording, facecam, markers, unseen)
+              recording, facecam, markers, unseen, received, reactions)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18,
-                     ?19)"
+                     ?19, ?20, ?21)"
         ),
         params![
             clip.id,
@@ -653,6 +724,8 @@ fn put_row(conn: &Connection, verb: &str, clip: &Clip) -> rusqlite::Result<()> {
             encode_facecam(clip.facecam.as_ref()),
             encode_markers(&clip.markers),
             clip.unseen,
+            encode_json(clip.received.as_ref()),
+            encode_reactions(&clip.reactions),
         ],
     )?;
     Ok(())
@@ -699,7 +772,24 @@ fn row_to_clip(row: &rusqlite::Row) -> rusqlite::Result<Clip> {
         tags: Vec::new(),
         markers: decode_markers(row.get::<_, Option<String>>(17)?),
         unseen: row.get(18)?,
+        received: decode_json(row.get::<_, Option<String>>(19)?),
+        reactions: decode_json(row.get::<_, Option<String>>(20)?).unwrap_or_default(),
     })
+}
+
+/// A value as JSON in a column; none is no value.
+fn encode_json<T: serde::Serialize>(value: Option<&T>) -> Option<String> {
+    value.and_then(|value| serde_json::to_string(value).ok())
+}
+
+/// Reactions as stored: none is no value, as with the markers.
+fn encode_reactions(reactions: &[crate::model::Reaction]) -> Option<String> {
+    (!reactions.is_empty()).then(|| serde_json::to_string(reactions).unwrap_or_default())
+}
+
+/// Unreadable is none: it must never cost the clip its row.
+fn decode_json<T: serde::de::DeserializeOwned>(text: Option<String>) -> Option<T> {
+    text.and_then(|text| serde_json::from_str(&text).ok())
 }
 
 /// Markers as stored: none is no value, so a row without them stays as small
@@ -753,6 +843,8 @@ mod tests {
             tags: Vec::new(),
             markers: Vec::new(),
             unseen: false,
+            received: None,
+            reactions: Vec::new(),
         }
     }
 
@@ -1048,6 +1140,63 @@ mod tests {
     }
 
     /// A recording has to come back as one, or it would be filed with the clips.
+    /// Reactions outlast a restart: the clip from a friend keeps the offer
+    /// it came with and one's own reaction, one's own clip the friends'
+    /// reactions, and an offer still names its clip — for that friend only.
+    #[test]
+    fn reactions_and_the_offers_they_name_are_kept() {
+        use crate::model::{Reaction, Received};
+        let lib = Library::in_memory().unwrap();
+        let mut got = clip("from-friend", 2);
+        got.received = Some(Received {
+            friend_id: "luca".into(),
+            offer: "o9".into(),
+            reaction: None,
+        });
+        lib.insert(&got).unwrap();
+        lib.insert(&clip("own", 1)).unwrap();
+        assert_eq!(
+            lib.get("from-friend").unwrap().unwrap().received,
+            got.received
+        );
+        assert_eq!(lib.get("own").unwrap().unwrap().received, None);
+
+        let reacted = Received {
+            reaction: Some("😂".into()),
+            ..got.received.clone().unwrap()
+        };
+        lib.set_received("from-friend", Some(&reacted)).unwrap();
+        assert_eq!(
+            lib.get("from-friend").unwrap().unwrap().received,
+            Some(reacted)
+        );
+
+        lib.note_sent("o1", "own", "luca", 5).unwrap();
+        assert_eq!(lib.sent_clip("o1", "luca").unwrap().as_deref(), Some("own"));
+        assert_eq!(lib.sent_clip("o1", "matti").unwrap(), None);
+        assert_eq!(lib.sent_clip("o2", "luca").unwrap(), None);
+        let reactions = vec![Reaction {
+            friend_id: "luca".into(),
+            name: "Luca".into(),
+            emoji: "🔥".into(),
+            at: 6,
+        }];
+        lib.set_reactions("own", &reactions).unwrap();
+        assert_eq!(lib.get("own").unwrap().unwrap().reactions, reactions);
+        assert!(lib.list().unwrap().iter().any(|c| c.reactions == reactions));
+        lib.set_reactions("own", &[]).unwrap();
+        assert!(lib.get("own").unwrap().unwrap().reactions.is_empty());
+        // In Recently deleted the clip may come back: its offers stay.
+        let own = lib.get("own").unwrap().unwrap();
+        lib.trash(&own, &own.path, 7).unwrap();
+        lib.migrate().unwrap();
+        assert_eq!(lib.sent_clip("o1", "luca").unwrap().as_deref(), Some("own"));
+        // Gone for good: the offer goes at the next start.
+        lib.forget("own").unwrap();
+        lib.migrate().unwrap();
+        assert_eq!(lib.sent_clip("o1", "luca").unwrap(), None);
+    }
+
     /// A received clip stays unseen until it is opened; one saved here never
     /// is, and neither is anything a database from before the Inbox holds.
     #[test]

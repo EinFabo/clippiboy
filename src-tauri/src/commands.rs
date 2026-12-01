@@ -936,6 +936,31 @@ pub async fn set_facecam_enabled(
     .await
 }
 
+/// Mutes a friend's coming online and starting a game, or unmutes them —
+/// from the Friends page and from the console, which has no `set_config`.
+#[tauri::command]
+pub async fn friends_mute(
+    app: tauri::AppHandle,
+    webview: tauri::WebviewWindow,
+    id: String,
+    muted: bool,
+) -> AppConfig {
+    blocking(move || -> AppConfig {
+        let state = app.state::<AppState>();
+        let mut next = state.config_snapshot();
+        next.friends.muted.retain(|other| *other != id);
+        if muted {
+            next.friends.muted.push(id);
+        }
+        let saved = state.replace_config(next);
+        if webview.label() != "main" {
+            tell_main(&app, &saved);
+        }
+        saved
+    })
+    .await
+}
+
 /// Windows' camera privacy page, for "Blocked by Windows privacy".
 #[tauri::command]
 pub fn open_camera_privacy(app: tauri::AppHandle) -> Result<()> {
@@ -3794,6 +3819,8 @@ mod tests {
             tags: Vec::new(),
             markers: Vec::new(),
             unseen: false,
+            received: None,
+            reactions: Vec::new(),
         }
     }
 

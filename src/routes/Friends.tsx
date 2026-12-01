@@ -60,6 +60,7 @@ import type { Clip, FriendMe, FriendPending, FriendPresence, FriendsConfig, Frie
 import { useEngine } from "@/store";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
+import { ReactionBar } from "@/components/Reactions";
 import { ConfirmDelete } from "@/components/ui/ConfirmDelete";
 import { Toggle } from "@/components/ui/Controls";
 import { ProgressBar } from "@/components/ui/ProgressBar";
@@ -82,6 +83,8 @@ import {
   IconRetry,
   IconSend,
   IconSettings,
+  IconSpeaker,
+  IconSpeakerOff,
 } from "@/components/icons";
 
 /** Shows what the core answered — a refusal from the server reads as it is. */
@@ -1291,6 +1294,7 @@ function InboxRow({ clip, now }: { clip: Clip; now: number }) {
           {clip.game && ` · ${clip.game}`} · {ago(clip.createdAt, now)}
         </p>
       </div>
+      <ReactionBar clip={clip} />
       <Button size="sm" variant="ghost" onClick={() => openClip(clip.id)}>
         Open
       </Button>
@@ -1380,6 +1384,7 @@ function FriendRow({
   const menu = useMenu();
   const { config, patchConfig } = useEngine(useShallow((s) => ({ config: s.config.friends, patchConfig: s.patchConfig })));
   const favorite = config.favorites.includes(friend.id);
+  const muted = (config.muted ?? []).includes(friend.id);
   const status: Status = friendStatus(presence);
   const duration = presence?.game ? playingFor(presence.since, now) : null;
   /** Remove and Block each ask once, in the row, like Delete on a clip. */
@@ -1392,6 +1397,12 @@ function FriendRow({
         favorites: favorite ? config.favorites.filter((id) => id !== friend.id) : [...config.favorites, friend.id],
       },
     });
+
+  /** Their coming online and games stay quiet; their clips still come. */
+  const toggleMuted = () => {
+    const list = (config.muted ?? []).filter((id) => id !== friend.id);
+    void patchConfig({ friends: { ...config, muted: muted ? list : [...list, friend.id] } });
+  };
 
   const chooseFor = useShare((s) => s.chooseFor);
   const reachable = canReceive(presence);
@@ -1413,6 +1424,13 @@ function FriendRow({
         label: favorite ? "Remove from favorites" : "Add to favorites",
         icon: <IconHeart filled={favorite} className="h-4 w-4" />,
         onSelect: toggleFavorite,
+      },
+      {
+        kind: "item",
+        label: muted ? "Unmute" : "Mute",
+        icon: muted ? <IconSpeaker className="h-4 w-4" /> : <IconSpeakerOff className="h-4 w-4" />,
+        title: muted ? undefined : "No banner when they come online or start a game",
+        onSelect: toggleMuted,
       },
       {
         kind: "item",
@@ -1487,6 +1505,11 @@ function FriendRow({
           <p className="flex min-w-0 items-center gap-1.5 text-sm font-medium">
             <span className="truncate">{friend.displayName}</span>
             {favorite && <IconHeart filled className="h-3.5 w-3.5 shrink-0 text-accent-bright" />}
+            {muted && (
+              <span title="Muted" className="shrink-0 text-ink-muted">
+                <IconSpeakerOff className="h-3.5 w-3.5" />
+              </span>
+            )}
             {presence?.status && (
               <span className="truncate text-xs font-normal text-ink-muted">— {presence.status}</span>
             )}

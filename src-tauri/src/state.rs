@@ -2127,6 +2127,8 @@ impl AppState {
                 tags: Vec::new(),
                 markers,
                 unseen: false,
+                received: None,
+                reactions: Vec::new(),
             },
             cam,
         ))
@@ -2238,6 +2240,8 @@ impl AppState {
             tags: Vec::new(),
             markers: Vec::new(),
             unseen: false,
+            received: None,
+            reactions: Vec::new(),
         })
     }
 }
@@ -2633,6 +2637,8 @@ impl AppState {
                 .collect(),
             markers: meta.markers_ms.clone(),
             unseen: false,
+            received: None,
+            reactions: Vec::new(),
         })
     }
 

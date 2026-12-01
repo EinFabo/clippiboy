@@ -196,7 +196,7 @@ impl Transfer {
     }
 }
 
-fn noun(screenshot: bool, recording: bool) -> &'static str {
+pub(crate) fn noun(screenshot: bool, recording: bool) -> &'static str {
     if screenshot {
         "screenshot"
     } else if recording {
@@ -307,6 +307,17 @@ enum Signal {
     },
     #[serde(rename_all = "camelCase")]
     ShareCancel { id: String },
+    /// Receiver to sender, any time after: a reaction to the clip that came
+    /// with `offer` (`reactions.rs`). `id` is this message's own, for a
+    /// `relayFailed`; `emoji` none takes the reaction back. New in 1.1 — an
+    /// older app cannot read the kind and skips it.
+    #[serde(rename_all = "camelCase")]
+    ClipReaction {
+        id: String,
+        offer: String,
+        #[serde(default)]
+        emoji: Option<String>,
+    },
 }
 
 /// The first line on the stream, receiver to sender.
@@ -443,10 +454,16 @@ pub async fn offer(
         let library = guard
             .as_ref()
             .ok_or("The clip database is not available.")?;
-        library
+        let clip = library
             .get(&clip_id)
             .map_err(|err| err.to_string())?
-            .ok_or("That clip is gone.")?
+            .ok_or("That clip is gone.")?;
+        // Which clip this offer is, for a reaction to it later on — kept
+        // whether it arrives or not: a reaction only comes if it did.
+        if let Err(err) = library.note_sent(&id, &clip.id, &friend_id, now_ms()) {
+            log::warn!("share: could not note the offer {id}: {err}");
+        }
+        clip
     };
     let presence = crate::friends::presence_of(app, &friend_id)
         .ok_or("They are offline — clips go across only while both of you are online.")?;
@@ -960,7 +977,30 @@ pub fn handle_relay(app: &AppHandle, from: &str, body: serde_json::Value) {
             set_in(app, &id, cancel);
             crate::friends::clip_settled(app, &id);
         }
+        Signal::ClipReaction { offer, emoji, .. } => {
+            crate::reactions::came(app, from, &offer, emoji.as_deref())
+        }
     }
+}
+
+/// Hands the friend who sent a clip our reaction to it. False when there is
+/// no connection to send it on.
+pub fn send_reaction(
+    app: &AppHandle,
+    to: &str,
+    message: &str,
+    offer: &str,
+    emoji: Option<&str>,
+) -> bool {
+    crate::friends::send_relay(
+        app,
+        to,
+        &Signal::ClipReaction {
+            id: message.to_owned(),
+            offer: offer.to_owned(),
+            emoji: emoji.map(str::to_owned),
+        },
+    )
 }
 
 /// The server could not pass one of our messages on.
@@ -1559,8 +1599,16 @@ async fn receive(app: &AppHandle, id: &str) -> Result<Clip, String> {
                 }
                 // ffmpeg makes the thumbnail: seconds, not for an async worker.
                 let app = app.clone();
+                // What a reaction to it will name (`reactions.rs`).
+                let received = crate::model::Received {
+                    friend_id: friend_id.clone(),
+                    offer: id.to_owned(),
+                    reaction: None,
+                };
                 return tokio::task::spawn_blocking(move || {
-                    file_clip(&app, &clip_id, &target, &meta, size, &from, has_tracks)
+                    file_clip(
+                        &app, &clip_id, &target, &meta, size, &from, received, has_tracks,
+                    )
                 })
                 .await
                 .map_err(|err| err.to_string())?;
@@ -1872,6 +1920,7 @@ async fn fetch(
 }
 
 /// Into the library, tagged with who sent it.
+#[allow(clippy::too_many_arguments)]
 fn file_clip(
     app: &AppHandle,
     id: &str,
@@ -1879,6 +1928,7 @@ fn file_clip(
     meta: &Meta,
     size: u64,
     from: &str,
+    received: crate::model::Received,
     has_tracks: bool,
 ) -> Result<Clip, String> {
     let id = id.to_owned();
@@ -1923,6 +1973,8 @@ fn file_clip(
         markers: Vec::new(),
         // Into the Inbox until it is opened.
         unseen: true,
+        received: Some(received),
+        reactions: Vec::new(),
     };
     let state = app.state::<AppState>();
     let guard = state.library.lock();
@@ -3297,6 +3349,49 @@ mod tests {
             OldSignal::ShareOffer { id, .. } => assert_eq!(id, "q1"),
             other => panic!("wrong kind: {other:?}"),
         }
+    }
+
+    /// A reaction on the wire: its own kind, the offer it is about, the
+    /// emoji or none for taken back — and a kind an older app cannot read,
+    /// so `handle_relay` there drops it as unknown, like any later kind.
+    #[test]
+    fn a_reaction_goes_as_a_kind_of_its_own() {
+        let reaction = Signal::ClipReaction {
+            id: "m1".into(),
+            offer: "o1".into(),
+            emoji: Some("😂".into()),
+        };
+        let text = serde_json::to_string(&reaction).unwrap();
+        let json: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(json["kind"], "clipReaction");
+        assert_eq!(json["id"], "m1");
+        assert_eq!(json["offer"], "o1");
+        assert_eq!(json["emoji"], "😂");
+        match serde_json::from_str::<Signal>(&text).unwrap() {
+            Signal::ClipReaction { id, offer, emoji } => {
+                assert_eq!((id.as_str(), offer.as_str()), ("m1", "o1"));
+                assert_eq!(emoji.as_deref(), Some("😂"));
+            }
+            _ => panic!("wrong kind"),
+        }
+        // Taken back: no emoji, written or left out.
+        let back = serde_json::to_value(Signal::ClipReaction {
+            id: "m2".into(),
+            offer: "o1".into(),
+            emoji: None,
+        })
+        .unwrap();
+        assert!(back["emoji"].is_null());
+        match serde_json::from_str::<Signal>(r#"{"kind":"clipReaction","id":"m3","offer":"o1"}"#)
+            .unwrap()
+        {
+            Signal::ClipReaction { emoji, .. } => assert_eq!(emoji, None),
+            _ => panic!("wrong kind"),
+        }
+        // The server takes `id` as the reference of a failed relay.
+        assert!(json.get("id").is_some());
+        // 1.0.2 and before: not a kind they know — skipped, nothing else.
+        assert!(serde_json::from_str::<OldSignal>(&text).is_err());
     }
 
     /// The yes without asking: only with the setting on, only for an offer

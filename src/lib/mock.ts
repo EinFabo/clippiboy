@@ -205,6 +205,7 @@ export const mockConfig: AppConfig = {
     status: "",
     busy: false,
     favorites: [],
+    muted: [],
     acceptClips: "all",
     autoAccept: true,
     tagFriends: true,
@@ -534,6 +535,7 @@ function wants(search: string, what: string): boolean {
  * `?mock=friends`: signed in with five friends — two playing, one busy, two
  * offline with clips waiting in the outbox for one of them — two clips from
  * friends in the Inbox and an offer from the outbox. Nothing without it.
+ * `?mock=friends,offline`: the same with the friends server out of reach.
  */
 export function mockFriends(search: string): { view: FriendsView; transfers: Transfer[]; waiting: Waiting[] } | null {
   if (!wants(search, "friends")) return null;
@@ -546,17 +548,21 @@ export function mockFriends(search: string): { view: FriendsView; transfers: Tra
     user("robin", "Robin"),
     user("jo", "Jo"),
   ];
+  // Out of reach, the core knows nobody's presence.
+  const offline = wants(search, "offline");
   const view: FriendsView = {
     signedIn: true,
     signingIn: false,
-    connected: true,
+    connected: !offline,
     me: { ...user("me", "Fabi"), friendCode: "ABCD2345", allowRequests: true },
     lists: { friends, incoming: [], outgoing: [], blocked: [] },
-    presence: {
-      luca: { game: "Counter-Strike 2", since: now - 42 * 60_000, status: null, busy: false },
-      matti: { game: "Valorant", since: now - 75 * 60_000, status: null, busy: false },
-      kim: { game: null, since: null, status: null, busy: true },
-    },
+    presence: offline
+      ? {}
+      : {
+          luca: { game: "Counter-Strike 2", since: now - 42 * 60_000, status: null, busy: false },
+          matti: { game: "Valorant", since: now - 75 * 60_000, status: null, busy: false },
+          kim: { game: null, since: null, status: null, busy: true },
+        },
     lastSeen: { robin: now - 12 * 60_000, jo: now - 26 * 3_600_000 },
     add: null,
     group: null,
@@ -631,18 +637,40 @@ export function mockGroups(search: string): { groups: GroupLink[]; max: number }
   };
 }
 
-/** `?mock=lonely,shared`: the Overview's share card stands for the newest clip. */
+/** `?mock=lonely,shared`: the Overview's share card stands for the newest clip;
+ *  `?mock=friends`: Jo is muted. */
 export function mockShareConfig(config: AppConfig, clips: Clip[], search: string): AppConfig {
+  if (wants(search, "friends")) config = { ...config, friends: { ...config.friends, muted: ["jo"] } };
   if (!wants(search, "shared")) return config;
   const newest = [...clips].sort((a, b) => b.createdAt - a.createdAt)[0];
   return { ...config, friends: { ...config.friends, shareCard: { clip: newest?.id ?? null, done: false } } };
 }
 
-/** `?mock=friends`: two clips came from friends and were not opened yet. */
+/**
+ * `?mock=friends`: two clips came from friends and were not opened yet — one
+ * reacted to with 😂 — and the newest of one's own got two reactions back.
+ */
 export function mockInbox(clips: Clip[], search: string): Clip[] {
   if (!wants(search, "friends")) return clips;
   const from: Record<string, string> = { c2: "Luca", c3: "Matti" };
+  const reacted: Record<string, string> = { c2: "😂" };
+  const now = Date.now();
   return clips.map((clip) =>
-    from[clip.id] ? { ...clip, unseen: true, tags: [...clip.tags, `from ${from[clip.id]}`] } : clip,
+    from[clip.id]
+      ? {
+          ...clip,
+          unseen: true,
+          tags: [...clip.tags, `from ${from[clip.id]}`],
+          received: { friendId: from[clip.id].toLowerCase(), offer: `offer-${clip.id}`, reaction: reacted[clip.id] ?? null },
+        }
+      : clip.id === "c1"
+        ? {
+            ...clip,
+            reactions: [
+              { friendId: "luca", name: "Luca", emoji: "🔥", at: now - 120_000 },
+              { friendId: "matti", name: "Matti", emoji: "😂", at: now - 60_000 },
+            ],
+          }
+        : clip,
   );
 }

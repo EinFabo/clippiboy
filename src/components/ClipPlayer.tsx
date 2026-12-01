@@ -35,6 +35,7 @@ import { beforeSharing, leaving as closing, sliderOwns, typesText } from "@/lib/
 import { guardViewer } from "@/lib/viewerGuard";
 import { useShare } from "@/lib/share";
 import { useGrants } from "@/lib/useGrants";
+import { ReactionBar, ReactionsPill } from "@/components/Reactions";
 import { useMarkSeen } from "@/lib/useMarkSeen";
 import type { Clip, ClipEdit, FacecamView, PortraitLayout } from "@/lib/types";
 
@@ -1086,6 +1087,8 @@ export function ClipPlayer({
           />
         ) : (
           <div className="flex shrink-0 items-center gap-3">
+            <ReactionBar clip={clip} />
+            <ReactionsPill clip={clip} className="bg-elevated" />
             <ShareMenuButton
               clip={clip}
               disabled={saving || restoring}

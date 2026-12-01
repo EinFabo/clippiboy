@@ -6,9 +6,11 @@ import { clipName } from "@/lib/format";
 import { newClipsLine } from "@/lib/inbox";
 import { fromThisPc } from "@/lib/waiting";
 import { api, inTauri } from "@/lib/ipc";
+import { OFFLINE_LINE, friendsReach } from "@/lib/friendsOffline";
+import { useServerDown } from "@/lib/useServerDown";
 import { shownName, useStreamer } from "@/lib/streamer";
 import type { Clip, FriendPresence, FriendUser } from "@/lib/types";
-import { IconClock, IconClips, IconClose, IconSend } from "@/components/icons";
+import { IconClock, IconClips, IconClose, IconSend, IconSpeaker, IconSpeakerOff } from "@/components/icons";
 
 /**
  * Die Freunde in der Konsole — c01 und c05 aus dem Freunde-Labor: oben offene
@@ -35,9 +37,11 @@ export function FriendsPanel({
   const { signedIn, lists, presence, lastSeen } = useFriends();
   const [showOffline, setShowOffline] = useState(false);
   const now = useNow();
-  const favorites = useFavorites();
+  const { favorites, muted, setMuted } = useFriendsConfig();
+  const down = useServerDown();
+  const reach = friendsReach({ signedIn, down, friends: lists.friends.length });
 
-  if (!signedIn) {
+  if (reach === "signedOut") {
     return <p className="text-sm text-ink-muted">Sign in with Discord under Friends in the main window.</p>;
   }
 
@@ -55,10 +59,11 @@ export function FriendsPanel({
           {newClipsLine(unseen)}
         </p>
       )}
-      {lists.incoming.map((request) => (
-        <Request key={request.id} user={request} onError={onError} />
-      ))}
-      {lists.friends.length === 0 && lists.incoming.length === 0 && (
+      {reach === "offline" && <OfflineNote />}
+      {/* Answering needs the server: no requests while it is gone. */}
+      {reach !== "offline" &&
+        lists.incoming.map((request) => <Request key={request.id} user={request} onError={onError} />)}
+      {reach === "noFriends" && lists.incoming.length === 0 && (
         <p className="text-sm text-ink-muted">No friends yet. Add them under Friends in the main window.</p>
       )}
       {[...playing, ...online].map((friend) => (
@@ -69,6 +74,8 @@ export function FriendsPanel({
           now={now}
           latest={latest}
           onSend={onSend}
+          muted={muted.includes(friend.id)}
+          onMute={(on) => setMuted(friend.id, on)}
         />
       ))}
       {offline.length > 0 && (
@@ -81,7 +88,15 @@ export function FriendsPanel({
           </button>
           {showOffline &&
             offline.map((friend) => (
-              <Row key={friend.id} friend={friend} presence={null} lastSeen={lastSeen[friend.id]} now={now} />
+              <Row
+                key={friend.id}
+                friend={friend}
+                presence={null}
+                lastSeen={lastSeen[friend.id]}
+                now={now}
+                muted={muted.includes(friend.id)}
+                onMute={(on) => setMuted(friend.id, on)}
+              />
             ))}
         </>
       )}
@@ -128,6 +143,16 @@ function Request({ user, onError }: { user: FriendUser; onError: (text: string) 
   );
 }
 
+/** Signed in, and the friends server out of reach — instead of "nobody online". */
+function OfflineNote() {
+  return (
+    <p className="mb-1 flex items-center gap-2 justify-self-start rounded-pill bg-white/10 px-3 py-1.5 text-xs font-semibold">
+      <span className="h-1.5 w-1.5 shrink-0 rounded-pill bg-warn" />
+      {OFFLINE_LINE}
+    </p>
+  );
+}
+
 function Row({
   friend,
   presence,
@@ -135,6 +160,8 @@ function Row({
   now,
   latest,
   onSend,
+  muted,
+  onMute,
 }: {
   friend: FriendUser;
   presence: FriendPresence | null;
@@ -142,8 +169,12 @@ function Row({
   now: number;
   latest?: Clip | null;
   onSend?: (clip: Clip, friend: FriendUser) => void;
+  muted: boolean;
+  onMute: (muted: boolean) => void;
 }) {
   const streamer = useStreamer((s) => s.active);
+  /** The friend's menu, folded out in the row: the console has no pop-up menus. */
+  const [menu, setMenu] = useState(false);
   const duration = presence?.game ? playingFor(presence.since, now) : null;
   const line = !presence
     ? lastSeenText(lastSeen, now)
@@ -156,10 +187,29 @@ function Row({
     <div className={cn("flex items-center gap-3 rounded-[14px] px-2 py-2", !presence && "opacity-60")}>
       <Face user={friend} status={!presence ? "off" : presence.busy ? "busy" : presence.game ? "game" : "on"} />
       <div className="min-w-0 flex-1">
-        <p className="truncate text-[13px] font-semibold">{shownName(friend.displayName, streamer)}</p>
+        <p className="flex min-w-0 items-center gap-1.5 text-[13px] font-semibold">
+          <span className="truncate">{shownName(friend.displayName, streamer)}</span>
+          {muted && (
+            <span title="Muted" className="shrink-0 text-ink-muted">
+              <IconSpeakerOff className="h-3 w-3" />
+            </span>
+          )}
+        </p>
         <p className={cn("truncate text-xs", presence?.game ? "text-accent-bright" : "text-ink-muted")}>{line}</p>
       </div>
-      {latest && onSend && canReceive(presence) && !streamer && (
+      {menu ? (
+        <button
+          title={muted ? undefined : "No banner when they come online or start a game"}
+          onClick={() => {
+            onMute(!muted);
+            setMenu(false);
+          }}
+          className="flex shrink-0 items-center gap-1.5 rounded-pill bg-white/10 px-3 py-1.5 text-xs font-semibold transition-colors hover:bg-white/15"
+        >
+          {muted ? <IconSpeaker className="h-3.5 w-3.5" /> : <IconSpeakerOff className="h-3.5 w-3.5" />}
+          {muted ? "Unmute" : "Mute"}
+        </button>
+      ) : latest && onSend && canReceive(presence) && !streamer && (
         <button
           title={`Send latest clip: ${clipName(latest)}`}
           onClick={() => onSend(latest, friend)}
@@ -167,6 +217,25 @@ function Row({
         >
           <IconSend className="h-3.5 w-3.5" />
           Latest clip
+        </button>
+      )}
+      {/* Streamer mode: who it is stays hidden, so nothing done blind here. */}
+      {!streamer && (
+        <button
+          aria-label={menu ? "Close" : `More for ${friend.displayName}`}
+          aria-expanded={menu}
+          onClick={() => setMenu((open) => !open)}
+          className="grid h-7 w-7 shrink-0 place-items-center rounded-pill text-ink-muted transition-colors hover:bg-white/10 hover:text-ink"
+        >
+          {menu ? (
+            <IconClose className="h-3 w-3" />
+          ) : (
+            <svg viewBox="0 0 24 24" className="h-3.5 w-3.5" fill="currentColor">
+              <circle cx="5" cy="12" r="1.8" />
+              <circle cx="12" cy="12" r="1.8" />
+              <circle cx="19" cy="12" r="1.8" />
+            </svg>
+          )}
         </button>
       )}
     </div>
@@ -181,6 +250,8 @@ function Row({
 export function SendTo({ clip, onSend, onClose }: { clip: Clip; onSend: (clip: Clip, friend: FriendUser) => void; onClose: () => void }) {
   const { signedIn, lists, presence } = useFriends();
   const streamer = useStreamer((s) => s.active);
+  const down = useServerDown();
+  const reach = friendsReach({ signedIn, down, friends: lists.friends.length });
   const reachable = lists.friends.filter((f) => canReceive(presence[f.id]));
   const later = lists.friends.filter((f) => !canReceive(presence[f.id]));
   return (
@@ -196,14 +267,21 @@ export function SendTo({ clip, onSend, onClose }: { clip: Clip; onSend: (clip: C
         </button>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto">
-        {!signedIn ? (
+        {reach === "signedOut" ? (
           <p className="px-1 text-xs text-ink-muted">Sign in under Friends in the main window first.</p>
         ) : streamer ? (
           <p className="px-1 text-xs text-ink-muted">Send from the app in streamer mode.</p>
-        ) : lists.friends.length === 0 ? (
+        ) : reach === "noFriends" ? (
           <p className="px-1 text-xs text-ink-muted">No friends yet.</p>
         ) : (
-          [...reachable, ...later].map((friend, index) => {
+          <>
+          {reach === "offline" && (
+            <p className="flex items-center gap-1.5 px-1 pb-1 text-xs font-semibold">
+              <span className="h-1.5 w-1.5 shrink-0 rounded-pill bg-warn" />
+              {OFFLINE_LINE}
+            </p>
+          )}
+          {[...reachable, ...later].map((friend, index) => {
             const now = index < reachable.length;
             const name = shownName(friend.displayName, streamer);
             return (
@@ -228,7 +306,8 @@ export function SendTo({ clip, onSend, onClose }: { clip: Clip; onSend: (clip: C
                 )}
               </button>
             );
-          })
+          })}
+          </>
         )}
       </div>
     </div>
@@ -281,26 +360,39 @@ function Face({
 }
 
 /**
- * The friends marked as favorites, for the order. The settings are read when
- * the panel opens — the console gets no word of changes made meanwhile, and a
- * favorite is set in the main window anyway.
+ * The friends marked as favorites, for the order, and the muted ones. The
+ * settings are read when the panel opens — the console gets no word of
+ * changes made meanwhile, and a favorite is set in the main window anyway.
+ * Muting from here goes through the core, which tells the main window.
  */
-function useFavorites(): string[] {
+function useFriendsConfig(): { favorites: string[]; muted: string[]; setMuted: (id: string, on: boolean) => void } {
   const [favorites, setFavorites] = useState<string[]>([]);
+  const [muted, setMutedList] = useState<string[]>([]);
   useEffect(() => {
     if (!inTauri) return;
     let live = true;
     api
       .getConfig()
       .then((config) => {
-        if (live) setFavorites(config.friends.favorites);
+        if (!live) return;
+        setFavorites(config.friends.favorites);
+        setMutedList(config.friends.muted ?? []);
       })
       .catch(() => {});
     return () => {
       live = false;
     };
   }, []);
-  return favorites;
+  const setMuted = (id: string, on: boolean) => {
+    // Shown at once; the core's answer is the list as saved.
+    setMutedList((list) => (on ? [...list.filter((x) => x !== id), id] : list.filter((x) => x !== id)));
+    if (!inTauri) return;
+    void friendsApi
+      .mute(id, on)
+      .then((config) => setMutedList(config.friends.muted))
+      .catch(() => {});
+  };
+  return { favorites, muted, setMuted };
 }
 
 /** Die Uhr für „42 min" — eine halbe Minute genügt. */

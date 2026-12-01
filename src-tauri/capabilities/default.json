@@ -130,6 +130,8 @@
     "allow-share-outbox",
     "allow-share-queue",
     "allow-share-unqueue",
+    "allow-share-react",
+    "allow-friends-mute",
     "allow-usage-source",
     "allow-usage-set-heard"
   ]

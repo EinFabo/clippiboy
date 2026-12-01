@@ -32,7 +32,18 @@ export type MenuEntry =
       checked?: boolean;
       onSelect: () => void;
     }
-  | { kind: "separator" };
+  | { kind: "separator" }
+  /** A row of small choices side by side — the five reactions on a clip
+   *  from a friend. Picking one runs `onPick` and closes the menu. */
+  | {
+      kind: "choices";
+      label: string;
+      options: readonly string[];
+      chosen: string | null;
+      /** Hover text of each option. */
+      titleOf: (option: string) => string;
+      onPick: (option: string) => void;
+    };
 
 /**
  * What is enough to open: a position and the ability to swallow the event. Fits
@@ -279,6 +290,27 @@ function Surface({
         {entries.map((entry, index) =>
           entry.kind === "separator" ? (
             <div key={index} className="my-1.5 border-t border-line" />
+          ) : entry.kind === "choices" ? (
+            <div key={index} role="group" aria-label={entry.label} className="mx-1.5 flex items-center gap-0.5 px-1 py-0.5">
+              {entry.options.map((option) => (
+                <button
+                  key={option}
+                  role="menuitemradio"
+                  aria-checked={entry.chosen === option}
+                  title={entry.titleOf(option)}
+                  onClick={() => {
+                    onClose();
+                    entry.onPick(option);
+                  }}
+                  className={cn(
+                    "grid h-8 flex-1 place-items-center rounded-inner text-[16px] leading-none transition-colors duration-100",
+                    entry.chosen === option ? "bg-accent/25" : "hover:bg-hover",
+                  )}
+                >
+                  {option}
+                </button>
+              ))}
+            </div>
           ) : (
             <button
               key={index}

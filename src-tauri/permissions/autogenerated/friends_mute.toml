@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-friends-mute"
+description = "Enables the friends_mute command without any pre-configured scope."
+commands.allow = ["friends_mute"]
+
+[[permission]]
+identifier = "deny-friends-mute"
+description = "Denies the friends_mute command without any pre-configured scope."
+commands.deny = ["friends_mute"]

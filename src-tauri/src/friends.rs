@@ -888,7 +888,11 @@ async fn handle_message(app: &AppHandle, text: &str) {
         }
         ServerMessage::Relay { from, body } => crate::share::handle_relay(app, &from, body),
         ServerMessage::RelayFailed { reference, reason } => {
-            crate::share::relay_failed(app, reference.as_ref().and_then(|r| r.as_str()), &reason)
+            let reference = reference.as_ref().and_then(|r| r.as_str());
+            if let Some(reference) = reference {
+                crate::reactions::relay_failed(app, reference);
+            }
+            crate::share::relay_failed(app, reference, &reason)
         }
         ServerMessage::Presence {
             id,
@@ -1083,6 +1087,8 @@ enum Alert {
     Game,
     /// A clip between friends, either way ([`clip_alert`]).
     Clip,
+    /// A friend reacted to one of our clips — under the clip banners' switch.
+    Reaction,
 }
 
 /// Where a notice about a friend goes.
@@ -1129,25 +1135,35 @@ impl Moment {
     }
 }
 
-/// Where a notice of `kind` goes — about a friend who is a favourite or not.
-fn route(
-    config: &crate::model::FriendsConfig,
-    kind: Alert,
+/// Who a notice is about, as far as the settings tell them apart.
+#[derive(Debug, Clone, Copy, Default)]
+struct Who {
+    /// Pinned to the top.
     favorite: bool,
-    moment: Moment,
-) -> Route {
+    /// Muted in their menu: their coming online and starting a game stay
+    /// quiet, their clips do not.
+    muted: bool,
+}
+
+/// Where a notice of `kind` about a friend goes.
+fn route(config: &crate::model::FriendsConfig, kind: Alert, who: Who, moment: Moment) -> Route {
     let wanted = match kind {
         Alert::Request | Alert::Accepted => config.notify_requests,
-        Alert::Online => config.notify_online,
-        Alert::Game => config.notify_games && (favorite || !config.notify_games_favorites_only),
-        Alert::Clip => config.notify_clips,
+        Alert::Online => config.notify_online && !who.muted,
+        Alert::Game => {
+            config.notify_games
+                && !who.muted
+                && (who.favorite || !config.notify_games_favorites_only)
+        }
+        Alert::Clip | Alert::Reaction => config.notify_clips,
     };
     if !wanted || config.busy {
         return Route::Nowhere;
     }
     if moment.in_front {
         // An offer, a clip that came or went: the window shows it as a card,
-        // or in the friend's row. A toast on top said it once more.
+        // or in the friend's row. A toast on top said it once more. A
+        // reaction shows only on the clip's tile: that one gets its toast.
         return if kind == Alert::Clip {
             Route::Nowhere
         } else {
@@ -1158,7 +1174,7 @@ fn route(
         // "Clips only": a clip keeps its banner over the game — an offer
         // waits for an answer, and the clip banners have a switch of their
         // own. Windows' notification never: it steals the focus in some games.
-        return if kind == Alert::Clip && moment.banners {
+        return if matches!(kind, Alert::Clip | Alert::Reaction) && moment.banners {
             Route::Banner
         } else {
             Route::Nowhere
@@ -1176,9 +1192,12 @@ fn route(
 /// `who` their name in `text`, for streamer mode to hide.
 fn alert(app: &AppHandle, kind: Alert, id: &str, who: &str, text: &str, avatar: Option<String>) {
     let config = app.state::<AppState>().config_snapshot();
-    let favorite = config.friends.favorites.iter().any(|fav| fav == id);
+    let who_is = Who {
+        favorite: config.friends.favorites.iter().any(|fav| fav == id),
+        muted: config.friends.muted.iter().any(|m| m == id),
+    };
     let moment = Moment::now(app, &config);
-    let route = route(&config.friends, kind, favorite, moment);
+    let route = route(&config.friends, kind, who_is, moment);
     if route == Route::Nowhere {
         return;
     }
@@ -1205,8 +1224,8 @@ fn alert(app: &AppHandle, kind: Alert, id: &str, who: &str, text: &str, avatar: 
                         .then(|| format!("{} to answer", config.console_hotkey_spoken())),
                 ),
                 Alert::Accepted => (BannerKind::Friend, None),
-                // Clips come through `clip_alert`.
-                Alert::Clip => return,
+                // Clips and reactions come through `clip_alert`.
+                Alert::Clip | Alert::Reaction => return,
             };
             crate::overlay::show_friend(app, kind, who, text.to_owned(), detail, None, avatar);
         }
@@ -1244,13 +1263,18 @@ pub enum ClipEvent {
     Delivered,
     /// One of ours did not: a no, no answer, or a failure.
     Missed,
+    /// A friend reacted to one of ours with this emoji (`reactions.rs`).
+    Reacted(&'static str),
 }
 
 impl ClipEvent {
     /// Coming in, and so worth folding into one banner while playing
     /// ([`BUNDLE_WINDOW`]). What one sent oneself is answered one by one.
     fn bundles(self) -> bool {
-        matches!(self, ClipEvent::Offer | ClipEvent::Arrived)
+        matches!(
+            self,
+            ClipEvent::Offer | ClipEvent::Arrived | ClipEvent::Reacted(_)
+        )
     }
 }
 
@@ -1284,13 +1308,20 @@ const BUNDLE_WINDOW: Duration = Duration::from_millis(2500);
 /// shows it already or the settings say so.
 pub fn clip_alert(app: &AppHandle, notice: ClipNotice) {
     let config = app.state::<AppState>().config_snapshot();
+    let kind = if matches!(notice.event, ClipEvent::Reacted(_)) {
+        Alert::Reaction
+    } else {
+        Alert::Clip
+    };
     match route(
         &config.friends,
-        Alert::Clip,
-        false,
+        kind,
+        Who::default(),
         Moment::now(app, &config),
     ) {
-        Route::Nowhere | Route::InApp => {}
+        Route::Nowhere => {}
+        // Only a reaction comes here: the window has no card for it.
+        Route::InApp => crate::notify(app, "ok", &notice.toast),
         Route::Windows => windows_notice(app, &notice.who, &notice.toast),
         Route::Banner => {
             let Some(friends) = app.try_state::<Friends>() else {
@@ -1385,8 +1416,14 @@ struct Bundle {
     friend: Option<String>,
 }
 
-/// "3 clips arrived", "2 clips waiting for you", "3 clips from Luca".
+/// "3 clips arrived", "2 clips waiting for you", "3 clips from Luca" — and
+/// reactions to one's own clips, "3 reactions to your clips", or said
+/// after the clips when both came.
 fn bundled(notices: &[ClipNotice], hotkey: &str) -> Bundle {
+    let (reactions, clips): (Vec<&ClipNotice>, Vec<&ClipNotice>) = notices
+        .iter()
+        .partition(|notice| matches!(notice.event, ClipEvent::Reacted(_)));
+    let all: Vec<&ClipNotice> = notices.iter().collect();
     let Some(first) = notices.first() else {
         return Bundle {
             title: String::new(),
@@ -1395,42 +1432,57 @@ fn bundled(notices: &[ClipNotice], hotkey: &str) -> Bundle {
             friend: None,
         };
     };
-    let count = notices.len();
-    let thing = if notices.iter().all(|notice| notice.what == first.what) {
-        first.what
-    } else {
-        "clip"
-    };
-    let things = if count == 1 {
-        thing.to_owned()
-    } else {
-        format!("{thing}s")
-    };
-    let mut friends: Vec<&str> = notices.iter().map(|n| n.friend.as_str()).collect();
-    friends.sort_unstable();
-    friends.dedup();
-    let one_friend = friends.len() == 1;
-    let from = if one_friend {
+    let (from, one_friend) = from_whom(&all);
+    let who = if one_friend {
         first.who.clone()
     } else {
-        format!("{} friends", friends.len())
+        String::new()
     };
-    let offers = notices
+    let friend = one_friend.then(|| first.friend.clone());
+    let emoji: String = reactions
+        .iter()
+        .filter_map(|notice| match notice.event {
+            ClipEvent::Reacted(emoji) => Some(emoji),
+            _ => None,
+        })
+        .collect();
+    if clips.is_empty() {
+        let count = reactions.len();
+        return Bundle {
+            title: format!(
+                "{count} {} to your {}",
+                plural(count, "reaction"),
+                plural(2, thing_of(&reactions))
+            ),
+            detail: Some(format!("{emoji} · From {from}")),
+            who,
+            friend,
+        };
+    }
+
+    let count = clips.len();
+    let things = plural(count, thing_of(&clips));
+    let offers = clips
         .iter()
         .filter(|notice| notice.event == ClipEvent::Offer)
         .count();
+    let (clips_from, clips_one) = from_whom(&clips);
     let (title, from_said) = if offers == 0 {
         (format!("{count} {things} arrived"), false)
     } else if offers == count {
         (format!("{count} {things} waiting for you"), false)
-    } else if one_friend {
-        (format!("{count} {things} from {from}"), true)
+    } else if clips_one {
+        (format!("{count} {things} from {clips_from}"), true)
     } else {
         (format!("{count} {things} from friends"), true)
     };
     let mut detail = Vec::new();
     if !from_said {
-        detail.push(format!("From {from}"));
+        detail.push(format!("From {clips_from}"));
+    }
+    if !reactions.is_empty() {
+        let count = reactions.len();
+        detail.push(format!("{count} {} {emoji}", plural(count, "reaction")));
     }
     if offers > 0 && !hotkey.is_empty() {
         detail.push(format!("{hotkey} to answer"));
@@ -1438,12 +1490,36 @@ fn bundled(notices: &[ClipNotice], hotkey: &str) -> Bundle {
     Bundle {
         title,
         detail: (!detail.is_empty()).then(|| detail.join(" · ")),
-        who: if one_friend {
-            first.who.clone()
-        } else {
-            String::new()
-        },
-        friend: one_friend.then(|| first.friend.clone()),
+        who,
+        friend,
+    }
+}
+
+/// The friend's name when they all came from one, else "2 friends" — and
+/// whether it was one.
+fn from_whom(notices: &[&ClipNotice]) -> (String, bool) {
+    let mut friends: Vec<&str> = notices.iter().map(|n| n.friend.as_str()).collect();
+    friends.sort_unstable();
+    friends.dedup();
+    match (friends.len(), notices.first()) {
+        (1, Some(first)) => (first.who.clone(), true),
+        (count, _) => (format!("{count} friends"), false),
+    }
+}
+
+/// "clip", "screenshot" or "recording" when they are all one, else "clip".
+fn thing_of(notices: &[&ClipNotice]) -> &'static str {
+    match notices.first() {
+        Some(first) if notices.iter().all(|notice| notice.what == first.what) => first.what,
+        _ => "clip",
+    }
+}
+
+fn plural(count: usize, word: &str) -> String {
+    if count == 1 {
+        word.to_owned()
+    } else {
+        format!("{word}s")
     }
 }
 
@@ -1877,24 +1953,149 @@ mod tests {
         in_game: false,
         banners: true,
     };
+    const NOBODY: Who = Who {
+        favorite: false,
+        muted: false,
+    };
+    const FAV: Who = Who {
+        favorite: true,
+        muted: false,
+    };
+
+    /// A muted friend coming online or starting a game makes no banner and
+    /// no sound — favourite or not, in game or not — while their requests
+    /// and their clips still do.
+    #[test]
+    fn a_muted_friend_comes_online_and_plays_in_silence() {
+        let config = crate::model::FriendsConfig {
+            notify_online: true,
+            notify_while_playing: true,
+            ..Default::default()
+        };
+        let muted = Who {
+            favorite: true,
+            muted: true,
+        };
+        let front = Moment {
+            in_front: true,
+            ..DESKTOP
+        };
+        for moment in [DESKTOP, front] {
+            for kind in [Alert::Online, Alert::Game] {
+                assert_eq!(
+                    route(&config, kind, muted, moment),
+                    Route::Nowhere,
+                    "{kind:?}"
+                );
+                assert_ne!(
+                    route(&config, kind, FAV, moment),
+                    Route::Nowhere,
+                    "{kind:?}"
+                );
+            }
+        }
+        assert_eq!(
+            route(&config, Alert::Request, muted, DESKTOP),
+            Route::Banner
+        );
+        assert_eq!(route(&config, Alert::Clip, muted, DESKTOP), Route::Banner);
+    }
+
+    /// A reaction goes where clip banners go, by their switch; with the
+    /// window in front it is a toast — the tile alone would say it quietly.
+    #[test]
+    fn a_reaction_is_a_clip_banner() {
+        let config = crate::model::FriendsConfig::default();
+        assert_eq!(
+            route(&config, Alert::Reaction, NOBODY, DESKTOP),
+            Route::Banner
+        );
+        let in_game = Moment {
+            in_game: true,
+            ..DESKTOP
+        };
+        assert_eq!(
+            route(&config, Alert::Reaction, NOBODY, in_game),
+            Route::Banner
+        );
+        let front = Moment {
+            in_front: true,
+            ..DESKTOP
+        };
+        assert_eq!(route(&config, Alert::Reaction, NOBODY, front), Route::InApp);
+        let off = crate::model::FriendsConfig {
+            notify_clips: false,
+            ..config.clone()
+        };
+        assert_eq!(
+            route(&off, Alert::Reaction, NOBODY, DESKTOP),
+            Route::Nowhere
+        );
+        let busy = crate::model::FriendsConfig {
+            busy: true,
+            ..config
+        };
+        assert_eq!(
+            route(&busy, Alert::Reaction, NOBODY, DESKTOP),
+            Route::Nowhere
+        );
+    }
+
+    /// Reactions in a match fold into one banner like clips do, on their
+    /// own or said after the clips; a changed one takes its own place.
+    #[test]
+    fn reactions_while_playing_go_up_as_one_banner() {
+        let reactions = [
+            notice(ClipEvent::Reacted("😂"), "r1", "luca", "clip"),
+            notice(ClipEvent::Reacted("🔥"), "r2", "matti", "clip"),
+            notice(ClipEvent::Reacted("💀"), "r3", "luca", "clip"),
+        ];
+        let one = bundled(&reactions, "Alt+C");
+        assert_eq!(one.title, "3 reactions to your clips");
+        assert_eq!(one.detail.as_deref(), Some("😂🔥💀 · From 2 friends"));
+        assert_eq!(one.friend, None);
+
+        let mixed = [
+            notice(ClipEvent::Arrived, "1", "luca", "clip"),
+            notice(ClipEvent::Arrived, "2", "luca", "clip"),
+            notice(ClipEvent::Reacted("👍"), "r1", "luca", "clip"),
+        ];
+        let one = bundled(&mixed, "Alt+C");
+        assert_eq!(one.title, "2 clips arrived");
+        assert_eq!(one.detail.as_deref(), Some("From LUCA · 1 reaction 👍"));
+        assert_eq!(one.friend.as_deref(), Some("luca"));
+
+        let mut bundle = Vec::new();
+        gather(
+            &mut bundle,
+            notice(ClipEvent::Reacted("😂"), "r1", "luca", "clip"),
+        );
+        gather(
+            &mut bundle,
+            notice(ClipEvent::Reacted("🔥"), "r1", "luca", "clip"),
+        );
+        assert_eq!(bundle.len(), 1);
+        assert_eq!(bundle[0].event, ClipEvent::Reacted("🔥"));
+        assert!(ClipEvent::Reacted("😂").bundles());
+    }
 
     #[test]
     fn a_clip_has_a_banner_switch_of_its_own() {
         let mut config = crate::model::FriendsConfig::default();
-        assert_eq!(route(&config, Alert::Clip, false, DESKTOP), Route::Banner);
+        assert_eq!(route(&config, Alert::Clip, NOBODY, DESKTOP), Route::Banner);
         config.notify_clips = false;
-        assert_eq!(route(&config, Alert::Clip, false, DESKTOP), Route::Nowhere);
+        assert_eq!(route(&config, Alert::Clip, NOBODY, DESKTOP), Route::Nowhere);
         // Without banners at all, not even Windows' notification.
         let bare = Moment {
             banners: false,
             ..DESKTOP
         };
-        assert_eq!(route(&config, Alert::Clip, false, bare), Route::Nowhere);
+        assert_eq!(route(&config, Alert::Clip, NOBODY, bare), Route::Nowhere);
         config.notify_clips = true;
-        assert_eq!(route(&config, Alert::Clip, false, bare), Route::Windows);
+        assert_eq!(route(&config, Alert::Clip, NOBODY, bare), Route::Windows);
         // Do not disturb holds for clips too.
         config.busy = true;
-        assert_eq!(route(&config, Alert::Clip, false, DESKTOP), Route::Nowhere);
+        assert_eq!(route(&config, Alert::Clip, NOBODY, DESKTOP), Route::Nowhere);
     }
 
     #[test]
@@ -1910,25 +2111,25 @@ mod tests {
         };
         for kind in [Alert::Request, Alert::Accepted, Alert::Online, Alert::Game] {
             assert_eq!(
-                route(&config, kind, true, in_game),
+                route(&config, kind, FAV, in_game),
                 Route::Nowhere,
                 "{kind:?}"
             );
             assert_eq!(
-                route(&config, kind, true, DESKTOP),
+                route(&config, kind, FAV, DESKTOP),
                 Route::Banner,
                 "{kind:?}"
             );
         }
         // An offer waits for an answer: its banner comes over the game too,
         // unless the clip banners are off.
-        assert_eq!(route(&config, Alert::Clip, false, in_game), Route::Banner);
+        assert_eq!(route(&config, Alert::Clip, NOBODY, in_game), Route::Banner);
         let no_clips = crate::model::FriendsConfig {
             notify_clips: false,
             ..config.clone()
         };
         assert_eq!(
-            route(&no_clips, Alert::Clip, false, in_game),
+            route(&no_clips, Alert::Clip, NOBODY, in_game),
             Route::Nowhere
         );
         // Never Windows' notification over the game: it steals the focus.
@@ -1936,12 +2137,12 @@ mod tests {
             banners: false,
             ..in_game
         };
-        assert_eq!(route(&config, Alert::Clip, false, bare), Route::Nowhere);
+        assert_eq!(route(&config, Alert::Clip, NOBODY, bare), Route::Nowhere);
         let all = crate::model::FriendsConfig {
             notify_while_playing: true,
             ..config
         };
-        assert_eq!(route(&all, Alert::Game, false, in_game), Route::Banner);
+        assert_eq!(route(&all, Alert::Game, NOBODY, in_game), Route::Banner);
     }
 
     #[test]
@@ -1952,21 +2153,24 @@ mod tests {
             ..DESKTOP
         };
         // Its card or row says it already.
-        assert_eq!(route(&config, Alert::Clip, false, front), Route::Nowhere);
+        assert_eq!(route(&config, Alert::Clip, NOBODY, front), Route::Nowhere);
         // A request has no card on every page: the toast stays.
-        assert_eq!(route(&config, Alert::Request, false, front), Route::InApp);
+        assert_eq!(route(&config, Alert::Request, NOBODY, front), Route::InApp);
     }
 
     #[test]
     fn game_notices_can_be_kept_for_favourites() {
         let mut config = crate::model::FriendsConfig::default();
-        assert_eq!(route(&config, Alert::Game, false, DESKTOP), Route::Banner);
+        assert_eq!(route(&config, Alert::Game, NOBODY, DESKTOP), Route::Banner);
         config.notify_games_favorites_only = true;
-        assert_eq!(route(&config, Alert::Game, false, DESKTOP), Route::Nowhere);
-        assert_eq!(route(&config, Alert::Game, true, DESKTOP), Route::Banner);
+        assert_eq!(route(&config, Alert::Game, NOBODY, DESKTOP), Route::Nowhere);
+        assert_eq!(route(&config, Alert::Game, FAV, DESKTOP), Route::Banner);
         // Only the game notice — coming online is its own switch.
         config.notify_online = true;
-        assert_eq!(route(&config, Alert::Online, false, DESKTOP), Route::Banner);
+        assert_eq!(
+            route(&config, Alert::Online, NOBODY, DESKTOP),
+            Route::Banner
+        );
     }
 
     fn notice(event: ClipEvent, id: &str, friend: &str, what: &'static str) -> ClipNotice {

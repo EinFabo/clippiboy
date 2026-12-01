@@ -42,6 +42,7 @@ pub mod peers;
 pub mod pipeline;
 pub mod presence;
 pub mod preview;
+pub mod reactions;
 pub mod reccam;
 pub mod recorder;
 pub mod room;
@@ -2695,6 +2696,7 @@ pub fn run() {
         // as it loads, and that can beat the three seconds `setup` takes.
         .manage(share::Share::default())
         .manage(outbox::Outbox::default())
+        .manage(reactions::Reactions::default())
         .setup(move |app| {
             let handle = app.handle();
             // Only the start that got past single-instance gets here — also one
@@ -2801,6 +2803,7 @@ pub fn run() {
             friends::start(handle);
             // Clips waiting for friends from the last run go on waiting.
             outbox::start(handle);
+            reactions::start(handle);
             {
                 use tauri_plugin_deep_link::DeepLinkExt;
                 // The installer registers the scheme; this keeps it pointing
@@ -2985,6 +2988,8 @@ pub fn run() {
             outbox::share_outbox,
             outbox::share_queue,
             outbox::share_unqueue,
+            reactions::share_react,
+            commands::friends_mute,
             telemetry::usage_source,
             telemetry::usage_set_heard,
         ])

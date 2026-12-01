@@ -481,6 +481,8 @@ export interface FriendsConfig {
   busy: boolean;
   /** Friend ids pinned to the top — kept only on this PC. */
   favorites: string[];
+  /** Friends whose coming online and starting a game stay quiet — only on this PC. */
+  muted: string[];
   acceptClips: AcceptClips;
   /** Clips from those `acceptClips` lets through come in without asking
    *  (not over 2 GiB, and only with room for them). */
@@ -674,6 +676,28 @@ export interface Clip {
   markers?: number[];
   /** Came from a friend and was not opened yet: it stands in the Inbox. */
   unseen?: boolean;
+  /** Came from a friend, since 1.1: who, the offer — what a reaction names —
+      and one's own reaction (`reactions.rs`). */
+  received?: Received | null;
+  /** Friends' reactions to one's own clip, one per friend. */
+  reactions?: Reaction[];
+}
+
+/** Where a clip from a friend came from, and one's own reaction to it. */
+export interface Received {
+  friendId: string;
+  offer: string;
+  reaction: string | null;
+}
+
+/** A friend's reaction to a clip one sent them. */
+export interface Reaction {
+  friendId: string;
+  /** Their name when it came. */
+  name: string;
+  emoji: string;
+  /** Unix ms. */
+  at: number;
 }
 
 /** A marker in the buffer (`markers.rs`), on the QPC clock (100 ns). */
