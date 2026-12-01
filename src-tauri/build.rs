@@ -11,6 +11,7 @@ fn main() {
         "cam_preview_frame",
         "set_facecam_enabled",
         "open_camera_privacy",
+        "retry_camera",
         "set_virtual_camera",
         "remove_virtual_camera",
         "bake_clip_cam",

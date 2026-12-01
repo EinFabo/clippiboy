@@ -20,6 +20,7 @@
     "allow-cam-preview-frame",
     "allow-set-facecam-enabled",
     "allow-open-camera-privacy",
+    "allow-retry-camera",
     "allow-set-virtual-camera",
     "allow-remove-virtual-camera",
     "allow-bake-clip-cam",

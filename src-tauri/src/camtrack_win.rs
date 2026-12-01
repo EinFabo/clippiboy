@@ -426,6 +426,22 @@ impl Worker {
             self.stop_all();
             return;
         }
+        if self
+            .shared
+            .retry
+            .swap(false, std::sync::atomic::Ordering::SeqCst)
+            && !self.stopped
+        {
+            // Open but silent: still the other app's. Let go and ask again.
+            if self.source.is_some() && matches!(self.state, CamState::Taken { .. }) {
+                self.close_camera();
+            }
+            if self.source.is_none() {
+                self.backoff.reset();
+                self.retry_at = None;
+                self.state = CamState::Starting;
+            }
+        }
         if self.stopped {
             return;
         }

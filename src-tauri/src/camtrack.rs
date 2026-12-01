@@ -195,6 +195,8 @@ pub struct CamShared {
     /// ClippiBoy Camera is listed: every raw frame goes into `vcam`, whether or
     /// not Windows has told us yet that an app watches.
     pub vcam_on: Arc<std::sync::atomic::AtomicBool>,
+    /// "Retry" was pressed: the worker opens the camera again at once.
+    pub retry: std::sync::atomic::AtomicBool,
 }
 
 type PlanSender = Arc<Mutex<Option<crossbeam_channel::Sender<CamPlan>>>>;
@@ -226,6 +228,7 @@ impl CamTrack {
                 open_generation: std::sync::atomic::AtomicU64::new(0),
                 vcam: Mutex::new(None),
                 vcam_on: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+                retry: std::sync::atomic::AtomicBool::new(false),
             }),
         }
     }
@@ -254,6 +257,15 @@ impl CamTrack {
         {
             let _ = (&self.plans, plan);
         }
+    }
+
+    /// Another try at the camera now, for "Retry" after another app held
+    /// it: no wait for the back-off, and a camera open without a picture is
+    /// let go and opened anew. Nothing while the cam is off.
+    pub fn retry(&self) {
+        self.shared
+            .retry
+            .store(true, std::sync::atomic::Ordering::SeqCst);
     }
 
     pub fn latest_frame(&self) -> Option<Arc<Frame>> {
