@@ -119,6 +119,9 @@ impl Library {
         self.add_column("kept_since", "INTEGER")?;
         // The markers inside the clip, ms as a JSON array (`Clip::markers`).
         self.add_column("markers", "TEXT")?;
+        // A clip from a friend not opened yet (`Clip::unseen`). Whatever is
+        // there already counts as seen — the Inbox starts empty.
+        self.add_column("unseen", "INTEGER NOT NULL DEFAULT 0")?;
         Ok(())
     }
 
@@ -301,6 +304,19 @@ impl Library {
     }
 
     /// Set or take away the heart.
+    /// Marks clips as opened: they leave the Inbox. Returns how many were
+    /// unseen until now.
+    pub fn mark_seen(&self, ids: &[String]) -> rusqlite::Result<usize> {
+        let mut changed = 0;
+        for id in ids {
+            changed += self.conn.execute(
+                "UPDATE clips SET unseen = 0 WHERE id = ?1 AND unseen = 1",
+                params![id],
+            )?;
+        }
+        Ok(changed)
+    }
+
     pub fn set_favorite(&self, id: &str, favorite: bool) -> rusqlite::Result<()> {
         self.conn.execute(
             "UPDATE clips SET favorite = ?2 WHERE id = ?1",
@@ -599,7 +615,7 @@ pub fn remove_file_patiently(path: &Path, attempts: u32) -> std::io::Result<()> 
 
 const CLIP_COLUMNS: &str = "SELECT id, path, created_at, duration_ms, game, width, height,
     size_bytes, thumb_path, title, description, edit, original, favorite, screenshot, recording,
-    facecam, markers FROM clips";
+    facecam, markers, unseen FROM clips";
 
 /// One `CLIP_COLUMNS` row as a clip, tags left empty. Shared by `list` and
 /// `get`, so the two cannot drift apart. It costs a file check per row
@@ -613,8 +629,9 @@ fn put_row(conn: &Connection, verb: &str, clip: &Clip) -> rusqlite::Result<()> {
             "{verb} INTO clips
              (id, path, created_at, duration_ms, game, width, height, size_bytes,
               thumb_path, title, description, edit, original, favorite, screenshot,
-              recording, facecam, markers)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)"
+              recording, facecam, markers, unseen)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18,
+                     ?19)"
         ),
         params![
             clip.id,
@@ -635,6 +652,7 @@ fn put_row(conn: &Connection, verb: &str, clip: &Clip) -> rusqlite::Result<()> {
             clip.recording,
             encode_facecam(clip.facecam.as_ref()),
             encode_markers(&clip.markers),
+            clip.unseen,
         ],
     )?;
     Ok(())
@@ -680,6 +698,7 @@ fn row_to_clip(row: &rusqlite::Row) -> rusqlite::Result<Clip> {
         // Filled in by the caller, from the table of their own.
         tags: Vec::new(),
         markers: decode_markers(row.get::<_, Option<String>>(17)?),
+        unseen: row.get(18)?,
     })
 }
 
@@ -733,6 +752,7 @@ mod tests {
             recording: false,
             tags: Vec::new(),
             markers: Vec::new(),
+            unseen: false,
         }
     }
 
@@ -1028,6 +1048,58 @@ mod tests {
     }
 
     /// A recording has to come back as one, or it would be filed with the clips.
+    /// A received clip stays unseen until it is opened; one saved here never
+    /// is, and neither is anything a database from before the Inbox holds.
+    #[test]
+    fn a_received_clip_is_unseen_until_it_is_opened() {
+        let lib = Library::in_memory().unwrap();
+        let mut received = clip("from-friend", 2);
+        received.unseen = true;
+        lib.insert(&received).unwrap();
+        lib.insert(&clip("own", 1)).unwrap();
+        assert!(lib.get("from-friend").unwrap().unwrap().unseen);
+        assert!(!lib.get("own").unwrap().unwrap().unseen);
+        assert_eq!(
+            lib.mark_seen(&["from-friend".into(), "own".into()])
+                .unwrap(),
+            1
+        );
+        assert!(!lib.get("from-friend").unwrap().unwrap().unseen);
+        assert_eq!(
+            lib.mark_seen(&["from-friend".into()]).unwrap(),
+            0,
+            "once is enough"
+        );
+    }
+
+    #[test]
+    fn a_database_from_before_the_inbox_opens_with_every_clip_seen() {
+        let lib = Library {
+            conn: Connection::open_in_memory().unwrap(),
+        };
+        // The table as 1.0.2 left it: everything up to the markers.
+        lib.conn
+            .execute_batch(
+                "CREATE TABLE clips (
+                     id TEXT PRIMARY KEY, path TEXT NOT NULL UNIQUE,
+                     created_at INTEGER NOT NULL, duration_ms INTEGER NOT NULL,
+                     game TEXT, width INTEGER NOT NULL, height INTEGER NOT NULL,
+                     size_bytes INTEGER NOT NULL, thumb_path TEXT, title TEXT,
+                     description TEXT, edit TEXT, original TEXT,
+                     favorite INTEGER NOT NULL DEFAULT 0,
+                     screenshot INTEGER NOT NULL DEFAULT 0,
+                     recording INTEGER NOT NULL DEFAULT 0,
+                     facecam TEXT, kept_since INTEGER, markers TEXT);
+                 INSERT INTO clips (id, path, created_at, duration_ms, width, height, size_bytes)
+                 VALUES ('old', 'C:/clips/old.mp4', 1, 1000, 1920, 1080, 10);",
+            )
+            .unwrap();
+        lib.migrate().unwrap();
+        let old = lib.get("old").unwrap().unwrap();
+        assert!(!old.unseen);
+        assert_eq!(lib.list().unwrap().len(), 1);
+    }
+
     #[test]
     fn the_recording_flag_survives_the_roundtrip() {
         let lib = Library::in_memory().unwrap();

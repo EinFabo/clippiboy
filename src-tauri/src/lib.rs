@@ -36,6 +36,7 @@ pub mod markers;
 pub mod mft;
 pub mod model;
 pub mod muxer;
+pub mod outbox;
 pub mod overlay;
 pub mod peers;
 pub mod pipeline;
@@ -2693,6 +2694,7 @@ pub fn run() {
         // Here rather than in `setup`: the page asks for the transfers as soon
         // as it loads, and that can beat the three seconds `setup` takes.
         .manage(share::Share::default())
+        .manage(outbox::Outbox::default())
         .setup(move |app| {
             let handle = app.handle();
             // Only the start that got past single-instance gets here — also one
@@ -2797,6 +2799,8 @@ pub fn run() {
             streamer::start(handle);
             inputpoll::start(handle);
             friends::start(handle);
+            // Clips waiting for friends from the last run go on waiting.
+            outbox::start(handle);
             {
                 use tauri_plugin_deep_link::DeepLinkExt;
                 // The installer registers the scheme; this keeps it pointing
@@ -2919,6 +2923,7 @@ pub fn run() {
             commands::write_screenshot,
             commands::screenshot_edit,
             commands::list_clips,
+            commands::clips_mark_seen,
             commands::delete_clip,
             commands::list_trash,
             commands::restore_clip,
@@ -2973,6 +2978,9 @@ pub fn run() {
             share::share_cancel,
             share::share_dismiss,
             share::share_clear,
+            outbox::share_outbox,
+            outbox::share_queue,
+            outbox::share_unqueue,
             telemetry::usage_source,
             telemetry::usage_set_heard,
         ])

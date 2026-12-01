@@ -20,6 +20,7 @@
     "allow-export-shot-for-discord",
     "allow-file-clip",
     "allow-list-clips",
+    "allow-clips-mark-seen",
     "allow-marker-timeline",
     "allow-save-clip",
     "allow-save-marked-range",
@@ -37,6 +38,9 @@
     "allow-share-decline",
     "allow-share-send",
     "allow-share-dismiss",
+    "allow-share-outbox",
+    "allow-share-queue",
+    "allow-share-unqueue",
     "allow-link-exists",
     "allow-webhook-state",
     "allow-webhook-post"

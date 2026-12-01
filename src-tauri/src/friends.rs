@@ -895,6 +895,30 @@ pub fn presence_of(app: &AppHandle, id: &str) -> Option<Presence> {
         .cloned()
 }
 
+/// Whether the live connection to the friends server stands — without it,
+/// nobody's presence is known and no offer can go.
+pub fn connected(app: &AppHandle) -> bool {
+    app.try_state::<Friends>()
+        .is_some_and(|friends| friends.view.lock().connected)
+}
+
+/// The ids on one's friends list, once it has been loaded — `None` before,
+/// when nobody can be told to be a friend or not.
+pub fn friend_ids(app: &AppHandle) -> Option<HashSet<String>> {
+    let friends = app.try_state::<Friends>()?;
+    if !friends.loaded.load(Ordering::SeqCst) {
+        return None;
+    }
+    let view = friends.view.lock();
+    Some(
+        view.lists
+            .friends
+            .iter()
+            .map(|user| user.id.clone())
+            .collect(),
+    )
+}
+
 /// Friends playing this game right now, by name — for the tags on a clip saved
 /// in this moment. Whether it is the same match nobody can tell from here;
 /// the same game at the same time is what there is.
