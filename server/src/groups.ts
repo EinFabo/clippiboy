@@ -1,8 +1,9 @@
 // Group links: clippiboy.com/g/<code> brings a whole Discord group in at
 // once. Whoever joins becomes friends with everyone who joined the same link
 // before them, its owner included — joining the same link is everybody's
-// consent — except where either side blocked the other, someone is
-// suspended, or either side has reached the friend limit. A link lives seven
+// consent — except where either side blocked the other, the two turned a
+// request down in the last ten minutes, someone is suspended, or either side
+// has reached the friend limit. A link lives seven
 // days, takes 25 people, and its owner can revoke it; the members are kept
 // only while it lives (migration 0018).
 //
@@ -66,6 +67,11 @@ export interface JoinFacts {
   members: { id: string; banned: boolean }[];
   /** Members with a block between them and `me`, either way. */
   blocked: ReadonlySet<string>;
+  /**
+   * Members resting with `me` after a request declined or withdrawn
+   * (`request_cooldowns`, `REQUEST_COOLDOWN_MS`): a link is no way around a no.
+   */
+  cooling: ReadonlySet<string>;
   /** The pair's row between `me` and a member, if there is one. */
   existing: Readonly<Record<string, "pending" | "accepted">>;
   /** Accepted friends so far, by id — `me` and the members. */
@@ -90,7 +96,7 @@ export function joinRule(f: JoinFacts): JoinOutcome {
   const befriend: string[] = [];
   let mine = f.friendCounts[f.me] ?? 0;
   for (const member of f.members) {
-    if (member.banned || f.blocked.has(member.id)) continue;
+    if (member.banned || f.blocked.has(member.id) || f.cooling.has(member.id)) continue;
     if (f.existing[member.id] === "accepted") continue;
     if (mine >= MAX_FRIENDS || (f.friendCounts[member.id] ?? 0) >= MAX_FRIENDS) continue;
     befriend.push(member.id);

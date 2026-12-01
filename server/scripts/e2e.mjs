@@ -236,7 +236,8 @@ check("unfriending a stranger is fine", stray.status === 200, stray);
 check("unfriending a stranger tells nobody", (await waitFor(sa3.inbox, (m) => m.t === "friends", 2000)) === null);
 sa3.ws.close();
 
-// Group links: whoever joins becomes friends with everyone in it, a block left out.
+// Group links: whoever joins becomes friends with everyone in it, a block or a
+// fresh no left out.
 if (C) {
   // The steps above spent most of A's and B's friend limit (ten a minute).
   console.log("… a minute's rest for the friend limit");
@@ -293,6 +294,19 @@ if (C) {
   await api(A, "DELETE", `/friends/${C.id}`);
   await api(A, "DELETE", `/friends/${B.id}`);
   sc.ws.close();
+  // A request just declined rests the pair: a link is no way around that no.
+  console.log("… a minute's rest for the friend limit");
+  await sleep(61_000);
+  for (const old of (await api(A, "GET", "/groups")).data.groups) await api(A, "DELETE", `/groups/${old.code}`);
+  await api(A, "DELETE", `/friends/${C.id}`);
+  const asked = await api(C, "POST", "/friends/request", { query: "testalpha" });
+  check("C asks A", asked.status === 200 && asked.data.status === "sent", asked);
+  await api(A, "DELETE", `/friends/${C.id}`);
+  const fresh = (await api(A, "POST", "/groups")).data?.groups?.[0];
+  const rested = await api(C, "POST", `/groups/${fresh?.code}/join`);
+  check("C joins A's new link, but they stay apart after A's no", rested.status === 200 && rested.data.friends === 0, rested);
+  check("A is not friends with C", !(await api(A, "GET", "/friends")).data.friends.some((f) => f.id === C.id));
+  await api(A, "DELETE", `/groups/${fresh?.code}`);
 } else {
   console.log("SKIP group links: seed again for the third account");
 }

@@ -39,6 +39,7 @@ function facts(over: Partial<JoinFacts> = {}): JoinFacts {
       { id: M2, banned: false },
     ],
     blocked: new Set(),
+    cooling: new Set(),
     existing: {},
     friendCounts: {},
     now,
@@ -72,6 +73,12 @@ test("joining makes friends with every member, the owner included", () => {
 
 test("a block either way leaves that pair out, the rest still join", () => {
   const outcome = joinRule(facts({ blocked: new Set([M1]) }));
+  assert.deepEqual(outcome, { kind: "join", befriend: [OWNER, M2] });
+});
+
+test("a pair that just turned a request down is not made friends again by joining", () => {
+  // M1 declined (or withdrew) a request with me less than ten minutes ago.
+  const outcome = joinRule(facts({ cooling: new Set([M1]) }));
   assert.deepEqual(outcome, { kind: "join", befriend: [OWNER, M2] });
 });
 

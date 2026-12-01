@@ -149,7 +149,8 @@ A sign-in's start signs its state with the Discord client secret, so for
 `DISCORD_CLIENT_SECRET="local-dev-not-a-secret"`. Opening the live connection
 is limited to ten a minute per account, and a run opens seven for the first
 one: leave a minute between runs. Before the group links it rests a minute
-itself, since the steps before spend the friend limit.
+itself, since the steps before spend the friend limit, and once more before
+the last group step.
 
 It goes to `http://127.0.0.1:8799`, or to `FRIENDS_SERVER`. Any server that is
 not this computer, the deployed worker included, it refuses unless run with
