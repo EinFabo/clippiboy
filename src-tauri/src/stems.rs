@@ -22,6 +22,7 @@ use std::path::{Path, PathBuf};
 
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 use crate::config;
 use crate::model::{AudioSource, Clip, ClipTrack, ProcessMode, SourceKind, SourceRole, TrackMix};
@@ -445,18 +446,63 @@ impl LeaveOut {
     pub fn any(self) -> bool {
         self.voice || self.music
     }
+}
 
-    /// The folder of Discord copies made this way, inside the clip's own: a
-    /// copy made under other settings is never handed out for these. `None`
-    /// when nothing is left out (the clip's folder itself).
-    pub fn folder(self) -> Option<&'static str> {
-        match (self.voice, self.music) {
-            (false, false) => None,
-            (true, false) => Some("without-discord"),
-            (false, true) => Some("without-music"),
-            (true, true) => Some("without-voice-and-music"),
-        }
+/// The tracks of these a copy for the public leaves out ([`leaves_out`]), by
+/// name as [`role_of`] matches them — trimmed, in lower case — sorted and
+/// each once.
+pub fn dropped_labels<'a>(
+    labels: impl IntoIterator<Item = &'a str>,
+    sources: &[AudioSource],
+    leave: LeaveOut,
+) -> Vec<String> {
+    let mut dropped: Vec<String> = labels
+        .into_iter()
+        .filter(|label| leaves_out(label, sources, leave))
+        .map(|label| label.trim().to_lowercase())
+        .collect();
+    dropped.sort();
+    dropped.dedup();
+    dropped
+}
+
+/// The folder of a clip's Discord copies that leave out `dropped`
+/// ([`dropped_labels`]), inside the clip's own: named by those tracks, so a
+/// copy made before a source was marked as voice chat or music — or before
+/// the switches changed — is never handed out for one that must leave more
+/// out. `None` when nothing is left out: the clip's folder itself, where the
+/// copies with the full sound lie.
+pub fn copies_folder(dropped: &[String]) -> Option<String> {
+    if dropped.is_empty() {
+        return None;
     }
+    let digest = Sha256::digest(dropped.join("\n").as_bytes());
+    let short: String = digest[..8]
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    Some(format!("left-out-{short}"))
+}
+
+/// The tracks a copy of `clip` for the public leaves out, as [`public_sound`]
+/// will mix it: from the store, or, for a clip from before it, from the
+/// tracks in its file. Empty when nothing is: a still, a mix saved into the
+/// file, a clip of one track, or one whose tracks cannot be told.
+pub fn left_out(clip: &Clip, sources: &[AudioSource], leave: LeaveOut) -> Vec<String> {
+    if !leave.any() || clip.screenshot || clip.edit.as_ref().is_some_and(|edit| edit.baked) {
+        return Vec::new();
+    }
+    let tracks = stored(&clip.id)
+        .or_else(|| tracks_in_file(&crate::edit::source_path(clip)).ok())
+        .unwrap_or_default();
+    if tracks.len() < 2 {
+        return Vec::new();
+    }
+    dropped_labels(
+        tracks.iter().map(|track| track.label.as_str()),
+        sources,
+        leave,
+    )
 }
 
 /// What a track carries: the role set on the source of that name, else voice
@@ -552,17 +598,19 @@ fn kept_tracks(
     Some(kept)
 }
 
-/// What leaving voice chat and music out makes of a clip's sound.
+/// A clip's sound for a copy that leaves the PC: what leaving voice chat and
+/// music out makes of it.
 #[derive(Debug, Clone, PartialEq)]
-pub enum WithoutDiscord {
-    /// Nothing to leave out: no separate track for it — voices in the main
+pub enum PublicSound {
+    /// Nothing to leave out: no separate track for them — voices in the main
     /// mix cannot be taken out of it — or a single track with the mix saved
     /// into the file.
     Unchanged,
-    /// The sound mixed again without it.
+    /// The sound mixed again without them.
     Remix(Remix),
     /// The clip had tracks of its own, but they are no longer there to mix
-    /// from: its sound goes as it is, Discord perhaps with it. Worth saying.
+    /// from: its sound goes as it is, voices or music perhaps with it. Worth
+    /// saying.
     Impossible,
 }
 
@@ -573,10 +621,10 @@ pub enum WithoutDiscord {
 /// its tracks inside the MP4, and they are pulled out as the editor would.
 /// A store folder without a complete index lost its tracks: nothing can be
 /// told about it, and that is said rather than passed over.
-pub fn without_discord(clip: &Clip, sources: &[AudioSource], leave: LeaveOut) -> WithoutDiscord {
+pub fn public_sound(clip: &Clip, sources: &[AudioSource], leave: LeaveOut) -> PublicSound {
     let edit = clip.edit.as_ref();
     if clip.screenshot || edit.is_some_and(|edit| edit.baked) {
-        return WithoutDiscord::Unchanged;
+        return PublicSound::Unchanged;
     }
     let tracks = match stored(&clip.id) {
         Some(tracks) => tracks,
@@ -588,10 +636,10 @@ pub fn without_discord(clip: &Clip, sources: &[AudioSource], leave: LeaveOut) ->
                     Ok(list) if list.len() > 1 && list.iter().all(|t| t.preview_path.is_some()) => {
                         list
                     }
-                    _ => return WithoutDiscord::Impossible,
+                    _ => return PublicSound::Impossible,
                 },
-                Unstored::Single => return WithoutDiscord::Unchanged,
-                Unstored::Lost => return WithoutDiscord::Impossible,
+                Unstored::Single => return PublicSound::Unchanged,
+                Unstored::Lost => return PublicSound::Impossible,
             }
         }
     };
@@ -599,12 +647,12 @@ pub fn without_discord(clip: &Clip, sources: &[AudioSource], leave: LeaveOut) ->
     match kept_tracks(&tracks, mix, |track| {
         leaves_out(&track.label, sources, leave)
     }) {
-        Some(tracks) => WithoutDiscord::Remix(Remix {
+        Some(tracks) => PublicSound::Remix(Remix {
             tracks,
             start_ms: clip.original.map(|original| original.start_ms).unwrap_or(0),
             length_ms: clip.duration_ms,
         }),
-        None => WithoutDiscord::Unchanged,
+        None => PublicSound::Unchanged,
     }
 }
 
@@ -890,23 +938,50 @@ mod tests {
         assert!(!leaves_out("Chat", &sources, BOTH));
     }
 
+    /// A copy for Discord is kept by what it leaves out, not by the two
+    /// switches: once "GoXLR Chat" is marked as voice chat, the copy made
+    /// before — with the chat in it — is never handed out again.
     #[test]
-    fn copies_of_each_kind_lie_apart() {
+    fn copies_leaving_out_other_tracks_lie_apart() {
         let voice = LeaveOut {
             voice: true,
             music: false,
         };
-        let music = LeaveOut {
-            voice: false,
-            music: true,
-        };
-        assert_eq!(LeaveOut::default().folder(), None);
-        let folders = [voice.folder(), music.folder(), BOTH.folder()];
-        assert!(folders.iter().all(Option::is_some));
-        assert_ne!(folders[0], folders[1]);
-        assert_ne!(folders[1], folders[2]);
-        assert_ne!(folders[0], folders[2]);
-        assert_eq!(voice.folder(), Some("without-discord"));
+        let labels = ["Main mix", "Game", "GoXLR Chat", "Discord"];
+        let unmarked = [marked("GoXLR Chat", SourceRole::None)];
+        let marked_now = [marked("GoXLR Chat", SourceRole::Voice)];
+        let before = dropped_labels(labels, &unmarked, voice);
+        let after = dropped_labels(labels, &marked_now, voice);
+        assert_eq!(before, ["discord"]);
+        assert_eq!(after, ["discord", "goxlr chat"]);
+        let (before, after) = (copies_folder(&before), copies_folder(&after));
+        assert!(before.is_some() && after.is_some());
+        assert_ne!(before, after, "same switches, other tracks left out");
+        // Nothing left out: the clip's own folder, with the full-sound copies.
+        assert_eq!(
+            copies_folder(&dropped_labels(labels, &unmarked, LeaveOut::default())),
+            None
+        );
+        assert_eq!(
+            copies_folder(&dropped_labels(["Main mix", "Game"], &marked_now, BOTH)),
+            None
+        );
+        // Told by the names alone, whatever their order or case.
+        assert_eq!(
+            copies_folder(&dropped_labels(
+                [" discord", "GOXLR CHAT", "Game"],
+                &marked_now,
+                voice
+            )),
+            after
+        );
+        // 1.0.2 kept its copies without Discord in `without-discord`: what
+        // lies there is never taken for one of these.
+        for folder in [before, after] {
+            let folder = folder.unwrap();
+            assert!(folder.starts_with("left-out-"), "{folder}");
+            assert_ne!(folder, "without-discord");
+        }
     }
 
     #[test]

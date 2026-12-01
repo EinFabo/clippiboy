@@ -396,9 +396,9 @@ pub fn orphan_stores(root: &Path, known: &HashSet<String>, before: SystemTime) -
 
 /// The Discord copies under `root` last changed before `before`: a clip's
 /// whole folder when everything in it is that old (an empty one by its own
-/// time), otherwise the old copies in it one by one. The copies without the
-/// Discord track lie in a folder inside the clip's (`without-discord`) and
-/// are looked at the same way.
+/// time), otherwise the old copies in it one by one. The copies that leave
+/// voice chat or music out lie in a folder inside the clip's (`left-out-…`,
+/// `without-discord` from 1.0.2) and are looked at the same way.
 pub fn aged_copies(root: &Path, before: SystemTime) -> Vec<PathBuf> {
     let Ok(folders) = std::fs::read_dir(root) else {
         return Vec::new();
