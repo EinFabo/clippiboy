@@ -2,8 +2,8 @@
 // once. Whoever joins becomes friends with everyone who joined the same link
 // before them, its owner included — joining the same link is everybody's
 // consent — except where either side blocked the other, the two turned a
-// request down in the last ten minutes, someone is suspended, or either side
-// has reached the friend limit. A link lives seven
+// request down or ended their friendship in the last ten minutes, someone is
+// suspended, or either side has reached the friend limit. A link lives seven
 // days, takes 25 people, and its owner can revoke it; the members are kept
 // only while it lives (migration 0018).
 //
@@ -26,6 +26,8 @@ export const MAX_GROUP_MEMBERS = 25;
  * friends without each pair's yes must not grow that without end.
  */
 export const MAX_FRIENDS = 200;
+/** How long two people who ended their friendship stay apart for group links (`unfriend_rests`). */
+export const UNFRIEND_REST_MS = 10 * 60 * 1000;
 /** As friend codes, no 0/O or 1/I/L; twelve of them, so nobody guesses one. */
 const ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
 export const GROUP_CODE_LENGTH = 12;
@@ -68,10 +70,11 @@ export interface JoinFacts {
   /** Members with a block between them and `me`, either way. */
   blocked: ReadonlySet<string>;
   /**
-   * Members resting with `me` after a request declined or withdrawn
-   * (`request_cooldowns`, `REQUEST_COOLDOWN_MS`): a link is no way around a no.
+   * Until when members rest with `me`, by id: after a request declined or
+   * withdrawn (`request_cooldowns`) or a friendship ended (`unfriend_rests`,
+   * `UNFRIEND_REST_MS`). A link is no way around a no or a removal.
    */
-  cooling: ReadonlySet<string>;
+  restUntil: Readonly<Record<string, number>>;
   /** The pair's row between `me` and a member, if there is one. */
   existing: Readonly<Record<string, "pending" | "accepted">>;
   /** Accepted friends so far, by id — `me` and the members. */
@@ -96,7 +99,7 @@ export function joinRule(f: JoinFacts): JoinOutcome {
   const befriend: string[] = [];
   let mine = f.friendCounts[f.me] ?? 0;
   for (const member of f.members) {
-    if (member.banned || f.blocked.has(member.id) || f.cooling.has(member.id)) continue;
+    if (member.banned || f.blocked.has(member.id) || (f.restUntil[member.id] ?? 0) > f.now) continue;
     if (f.existing[member.id] === "accepted") continue;
     if (mine >= MAX_FRIENDS || (f.friendCounts[member.id] ?? 0) >= MAX_FRIENDS) continue;
     befriend.push(member.id);

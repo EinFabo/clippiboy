@@ -10,6 +10,7 @@ import {
   MAX_FRIENDS,
   MAX_GROUP_MEMBERS,
   normalizeGroupCode,
+  UNFRIEND_REST_MS,
   type JoinFacts,
 } from "./groups.ts";
 import {
@@ -39,7 +40,7 @@ function facts(over: Partial<JoinFacts> = {}): JoinFacts {
       { id: M2, banned: false },
     ],
     blocked: new Set(),
-    cooling: new Set(),
+    restUntil: {},
     existing: {},
     friendCounts: {},
     now,
@@ -76,10 +77,19 @@ test("a block either way leaves that pair out, the rest still join", () => {
   assert.deepEqual(outcome, { kind: "join", befriend: [OWNER, M2] });
 });
 
-test("a pair that just turned a request down is not made friends again by joining", () => {
-  // M1 declined (or withdrew) a request with me less than ten minutes ago.
-  const outcome = joinRule(facts({ cooling: new Set([M1]) }));
-  assert.deepEqual(outcome, { kind: "join", befriend: [OWNER, M2] });
+test("a pair resting after a no or an unfriend is not made friends again by joining", () => {
+  // M1 declined a request with me, or removed me, less than ten minutes ago.
+  const rest = { [M1]: now + UNFRIEND_REST_MS };
+  assert.deepEqual(joinRule(facts({ restUntil: rest })), { kind: "join", befriend: [OWNER, M2] });
+  assert.deepEqual(joinRule(facts({ restUntil: rest, now: now + UNFRIEND_REST_MS - 1 })), {
+    kind: "join",
+    befriend: [OWNER, M2],
+  });
+  // Once the ten minutes are over, the link makes them friends again.
+  assert.deepEqual(joinRule(facts({ restUntil: rest, now: now + UNFRIEND_REST_MS })), {
+    kind: "join",
+    befriend: [OWNER, M1, M2],
+  });
 });
 
 test("friends already stay as they are; a waiting request between them turns into a friendship", () => {

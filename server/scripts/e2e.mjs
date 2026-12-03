@@ -236,8 +236,8 @@ check("unfriending a stranger is fine", stray.status === 200, stray);
 check("unfriending a stranger tells nobody", (await waitFor(sa3.inbox, (m) => m.t === "friends", 2000)) === null);
 sa3.ws.close();
 
-// Group links: whoever joins becomes friends with everyone in it, a block or a
-// fresh no left out.
+// Group links: whoever joins becomes friends with everyone in it, a block, a
+// fresh no or a fresh removal left out.
 if (C) {
   // The steps above spent most of A's and B's friend limit (ten a minute).
   console.log("… a minute's rest for the friend limit");
@@ -262,8 +262,9 @@ if (C) {
   // C blocked B before: C and B stay apart, A takes both.
   check("C blocks B", (await api(C, "POST", `/blocks/${B.id}`)).status === 200);
   await waitFor(sc.inbox, (m) => m.t === "friends", 2000);
+  // A removed B just now (above): the link does not bring B straight back.
   const bJoins = await api(B, "POST", `/groups/${link.code.toLowerCase()}/join`);
-  check("B joins, friends with A", bJoins.status === 200 && bJoins.data.friends === 1, bJoins);
+  check("B joins, but not as A's friend minutes after A removed B", bJoins.status === 200 && bJoins.data.friends === 0, bJoins);
   check("B joins no second time", (await api(B, "POST", `/groups/${link.code}/join`)).status === 409);
   check("the owner joins no second time", (await api(A, "POST", `/groups/${link.code}/join`)).status === 409);
   const cJoins = await api(C, "POST", `/groups/${link.code}/join`);
@@ -271,7 +272,7 @@ if (C) {
   check("C is told its lists changed", !!(await waitFor(sc.inbox, (m) => m.t === "friends")));
   check("with a fresh presence snapshot", !!(await waitFor(sc.inbox, (m) => m.t === "snapshot")));
   const friendsOfA = (await api(A, "GET", "/friends")).data.friends.map((f) => f.id).sort();
-  check("A is friends with B and C", JSON.stringify(friendsOfA) === JSON.stringify([B.id, C.id].sort()), friendsOfA);
+  check("A is friends with C only", JSON.stringify(friendsOfA) === JSON.stringify([C.id]), friendsOfA);
   const friendsOfC = (await api(C, "GET", "/friends")).data.friends.map((f) => f.id);
   check("C is not friends with B", JSON.stringify(friendsOfC) === JSON.stringify([A.id]), friendsOfC);
   const listed = (await api(A, "GET", "/groups")).data.groups[0];
@@ -288,7 +289,7 @@ if (C) {
   check("a taken-back link is not found", (await fetch(`${BASE}/g/${link.code}`)).status === 404);
   const late = await api(B, "POST", `/groups/${link.code}/join`);
   check("nobody joins a taken-back link", late.status === 404, late);
-  check("its friendships stay", (await api(A, "GET", "/friends")).data.friends.length === 2);
+  check("its friendships stay", (await api(A, "GET", "/friends")).data.friends.length === 1);
   for (const old of (await api(A, "GET", "/groups")).data.groups) await api(A, "DELETE", `/groups/${old.code}`);
   await api(C, "DELETE", `/blocks/${B.id}`);
   await api(A, "DELETE", `/friends/${C.id}`);
@@ -300,11 +301,11 @@ if (C) {
   for (const old of (await api(A, "GET", "/groups")).data.groups) await api(A, "DELETE", `/groups/${old.code}`);
   await api(A, "DELETE", `/friends/${C.id}`);
   const asked = await api(C, "POST", "/friends/request", { query: "testalpha" });
-  check("C asks A", asked.status === 200 && asked.data.status === "sent", asked);
+  check("right after A removed C, C can still ask A directly", asked.status === 200 && asked.data.status === "sent", asked);
   await api(A, "DELETE", `/friends/${C.id}`);
   const fresh = (await api(A, "POST", "/groups")).data?.groups?.[0];
   const rested = await api(C, "POST", `/groups/${fresh?.code}/join`);
-  check("C joins A's new link, but they stay apart after A's no", rested.status === 200 && rested.data.friends === 0, rested);
+  check("C joins A's new link, but they stay apart after A's removal and no", rested.status === 200 && rested.data.friends === 0, rested);
   check("A is not friends with C", !(await api(A, "GET", "/friends")).data.friends.some((f) => f.id === C.id));
   await api(A, "DELETE", `/groups/${fresh?.code}`);
 } else {

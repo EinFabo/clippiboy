@@ -74,6 +74,7 @@ import {
   MAX_GROUP_MEMBERS,
   newGroupCode,
   normalizeGroupCode,
+  UNFRIEND_REST_MS,
 } from "./groups";
 import {
   fresh,
@@ -134,6 +135,8 @@ export default {
         env.DB.prepare("DELETE FROM sessions WHERE last_used < ?").bind(Date.now() - SESSION_IDLE_MS).run(),
         // A pair's rest after a withdrawn or declined request, once it is over.
         env.DB.prepare("DELETE FROM request_cooldowns WHERE ends_at <= ?").bind(Date.now()).run(),
+        // A pair's rest from group links after an ended friendship, once it is over.
+        env.DB.prepare("DELETE FROM unfriend_rests WHERE ends_at <= ?").bind(Date.now()).run(),
         // Group links past their seven days, and who joined them, as the privacy page says.
         env.DB.batch([
           env.DB.prepare(
@@ -942,6 +945,20 @@ function coolDownStatement(env: Env, a: string, b: string, now: number): D1Prepa
   ).bind(a, b, now + REQUEST_COOLDOWN_MS);
 }
 
+/**
+ * Before a pair's row is deleted, in the same batch: keeps the pair from
+ * being made friends again by a group link (`UNFRIEND_REST_MS`) when the row
+ * is a friendship — `restsFromLinks` in SQL. Only `joinGroup` reads it; a
+ * direct request is not held back.
+ */
+function unfriendRestStatement(env: Env, a: string, b: string, now: number): D1PreparedStatement {
+  return env.DB.prepare(
+    `INSERT INTO unfriend_rests (user_a, user_b, ends_at)
+     SELECT user_a, user_b, ?3 FROM friendships WHERE user_a = ?1 AND user_b = ?2 AND status = 'accepted'
+     ON CONFLICT (user_a, user_b) DO UPDATE SET ends_at = excluded.ends_at`,
+  ).bind(a, b, now + UNFRIEND_REST_MS);
+}
+
 async function isBlocked(env: Env, blocker: string, blocked: string): Promise<boolean> {
   const row = await env.DB.prepare("SELECT 1 FROM blocks WHERE blocker = ? AND blocked = ?")
     .bind(blocker, blocked)
@@ -1046,8 +1063,10 @@ async function acceptRequest(env: Env, me: string, other: string) {
  */
 async function removeFriend(env: Env, me: string, other: string) {
   const [a, b] = pair(me, other);
-  const [, removed] = await env.DB.batch<{ status: PairStatus }>([
-    coolDownStatement(env, a, b, Date.now()),
+  const now = Date.now();
+  const [, , removed] = await env.DB.batch<{ status: PairStatus }>([
+    coolDownStatement(env, a, b, now),
+    unfriendRestStatement(env, a, b, now),
     env.DB.prepare("DELETE FROM friendships WHERE user_a = ? AND user_b = ? RETURNING status").bind(a, b),
   ]);
   await notify(env, noticeFor(removed.results[0]?.status ?? null, null), me, other);
@@ -1153,7 +1172,7 @@ async function joinGroup(env: Env, me: string, code: string): Promise<{ friends:
     : { results: [] as { id: string; banned: number }[] };
   const ids = members.map((m) => m.id).filter((id) => id !== me);
   const blocked = new Set<string>();
-  const cooling = new Set<string>();
+  const restUntil: Record<string, number> = {};
   const existing: Record<string, "pending" | "accepted"> = {};
   const friendCounts: Record<string, number> = {};
   if (ids.length > 0) {
@@ -1163,11 +1182,14 @@ async function joinGroup(env: Env, me: string, code: string): Promise<{ friends:
         `SELECT CASE WHEN blocker = ?1 THEN blocked ELSE blocker END AS id FROM blocks
           WHERE (blocker = ?1 AND blocked IN (${list})) OR (blocked = ?1 AND blocker IN (${list}))`,
       ).bind(me, ...ids),
-      // Only rests still running; the cron sweeps the rest.
+      // The pair's rests after a no or an unfriend; the cron sweeps old ones.
       env.DB.prepare(
-        `SELECT CASE WHEN user_a = ?1 THEN user_b ELSE user_a END AS id FROM request_cooldowns
-          WHERE (user_a = ?1 OR user_b = ?1) AND ends_at > ?2`,
-      ).bind(me, now),
+        `SELECT CASE WHEN user_a = ?1 THEN user_b ELSE user_a END AS id, ends_at FROM request_cooldowns
+          WHERE user_a = ?1 OR user_b = ?1
+         UNION ALL
+         SELECT CASE WHEN user_a = ?1 THEN user_b ELSE user_a END AS id, ends_at FROM unfriend_rests
+          WHERE user_a = ?1 OR user_b = ?1`,
+      ).bind(me),
       env.DB.prepare(
         "SELECT CASE WHEN user_a = ?1 THEN user_b ELSE user_a END AS id, status FROM friendships WHERE user_a = ?1 OR user_b = ?1",
       ).bind(me),
@@ -1181,7 +1203,10 @@ async function joinGroup(env: Env, me: string, code: string): Promise<{ friends:
       ),
     ]);
     for (const row of blocks.results) blocked.add(row.id as string);
-    for (const row of rests.results) cooling.add(row.id as string);
+    for (const row of rests.results) {
+      const id = row.id as string;
+      restUntil[id] = Math.max(restUntil[id] ?? 0, row.ends_at as number);
+    }
     for (const row of rows.results) existing[row.id as string] = row.status as "pending" | "accepted";
     for (const count of counts) {
       const row = count.results[0];
@@ -1193,7 +1218,7 @@ async function joinGroup(env: Env, me: string, code: string): Promise<{ friends:
     group: group ? { owner: { id: group.owner, banned: group.owner_banned === 1 }, expiresAt: group.expires_at } : null,
     members: members.map((m) => ({ id: m.id, banned: m.banned === 1 })),
     blocked,
-    cooling,
+    restUntil,
     existing,
     friendCounts,
     now,

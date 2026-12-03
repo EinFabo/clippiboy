@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { coolsDown, MAX_PENDING_OUT, noticeFor, NOBODY, REQUEST_COOLDOWN_MS, requestRule, type RequestFacts } from "./friendrules.ts";
+import { coolsDown, MAX_PENDING_OUT, restsFromLinks, noticeFor, NOBODY, REQUEST_COOLDOWN_MS, requestRule, type RequestFacts } from "./friendrules.ts";
 
 const base: RequestFacts = {
   me: "me",
@@ -79,6 +79,12 @@ test("only a request withdrawn or declined rests the pair, not an ended friendsh
   assert.equal(coolsDown({ status: "pending" }), true);
   assert.equal(coolsDown({ status: "accepted" }), false);
   assert.equal(coolsDown(null), false);
+  // An ended friendship rests the pair for group links only: asking again
+  // directly still works at once (no request cooldown is written).
+  assert.equal(restsFromLinks({ status: "accepted" }), true);
+  assert.equal(restsFromLinks({ status: "pending" }), false);
+  assert.equal(restsFromLinks(null), false);
+  assert.deepEqual(requestRule({ ...base, cooldownUntil: null }), { kind: "send" });
 });
 
 test("a snapshot only when who is a friend changed, the lists alone for requests", () => {
