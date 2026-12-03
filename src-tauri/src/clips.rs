@@ -321,7 +321,6 @@ impl Library {
         tx.commit()
     }
 
-    /// Set or take away the heart.
     /// Marks clips as opened: they leave the Inbox. Returns how many were
     /// unseen until now.
     pub fn mark_seen(&self, ids: &[String]) -> rusqlite::Result<usize> {
@@ -388,6 +387,7 @@ impl Library {
             .optional()
     }
 
+    /// Set or take away the heart.
     pub fn set_favorite(&self, id: &str, favorite: bool) -> rusqlite::Result<()> {
         self.conn.execute(
             "UPDATE clips SET favorite = ?2 WHERE id = ?1",
