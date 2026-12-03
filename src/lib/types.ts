@@ -494,8 +494,10 @@ export interface FriendsConfig {
   muted: string[];
   acceptClips: AcceptClips;
   /** Clips from those `acceptClips` lets through come in without asking
-   *  (not over 2 GiB, and only with room for them). */
+   *  (not over 2 GiB, and only with room for them) — from friends in `acceptedFrom` only. */
   autoAccept: boolean;
+  /** Friends a clip was taken from by hand; anyone else's first clip asks. Only on this PC. */
+  acceptedFrom: string[];
   /** Friends in the same game go onto a new clip as tags ("with Luca"). */
   tagFriends: boolean;
   /** "Using ClippiBoy" in one's Discord status (`presence.rs`). */

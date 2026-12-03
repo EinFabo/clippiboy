@@ -211,6 +211,7 @@ export const mockConfig: AppConfig = {
     muted: [],
     acceptClips: "all",
     autoAccept: true,
+    acceptedFrom: [],
     tagFriends: true,
     discordStatus: true,
     shareCard: { clip: null, done: false },

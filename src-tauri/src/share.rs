@@ -517,17 +517,22 @@ pub async fn offer(
         queued,
     };
     let secret = uuid::Uuid::new_v4().simple().to_string();
-    {
+    let replaced = {
         // Checked and entered under one lock, so two quick clicks cannot both pass.
         let share = app.state::<Share>();
         let mut outgoing = share.outgoing.lock();
-        if let Some(waiting) = unanswered(outgoing.values().map(|o| &o.transfer), &friend_id) {
-            return Err(format!(
-                "Wait until {} has answered the last {}.",
-                waiting.friend_name,
-                waiting.noun()
-            ));
-        }
+        let replaced =
+            match before_send(outgoing.values().map(|o| &o.transfer), &friend_id, !queued) {
+                Before::Go => None,
+                Before::Wait(waiting) => {
+                    return Err(format!(
+                        "Wait until {} has answered the last {}.",
+                        waiting.friend_name,
+                        waiting.noun()
+                    ))
+                }
+                Before::Replace(waiting) => Some(waiting),
+            };
         outgoing.insert(
             id.clone(),
             Outgoing {
@@ -543,6 +548,15 @@ pub async fn offer(
                 all_out: false,
             },
         );
+        replaced
+    };
+    if let Some(waiting) = replaced {
+        log::info!("share: {waiting} from the outbox called off for a live send — it waits again");
+        crate::outbox::put_back(app, &waiting);
+        share_cancel(app.clone(), waiting.clone());
+        drop_cuts(&waiting);
+        // Its card goes at once rather than at the outbox's next look.
+        crate::outbox::nudge(app);
     }
     emit(app);
 
@@ -651,10 +665,57 @@ pub async fn offer(
     Ok(())
 }
 
-/// Yes to an offer: dial the sender and fetch the clip.
+/// Yes to an offer: dial the sender and fetch the clip. The user's own yes:
+/// that friend's clips may come in by themselves from now on
+/// ([`auto_accept`]).
 #[tauri::command]
 pub fn share_accept(app: AppHandle, id: String) -> Result<(), String> {
-    accept(app, id)
+    let from = app
+        .state::<Share>()
+        .incoming
+        .lock()
+        .get(&id)
+        .map(|entry| entry.transfer.friend_id.clone());
+    accept(app.clone(), id)?;
+    if let Some(from) = from {
+        remember_accepted(&app, &from);
+    }
+    Ok(())
+}
+
+/// Notes a friend whose clip the user took by hand; true when they were
+/// not noted yet.
+fn note_accepted_by_hand(friends: &mut FriendsConfig, from: &str) -> bool {
+    if friends.accepted_from.iter().any(|id| id == from) {
+        return false;
+    }
+    friends.accepted_from.push(from.to_owned());
+    true
+}
+
+/// [`note_accepted_by_hand`] in the settings, saved, and told to the windows
+/// — off the caller's thread: the config's writers take their time.
+fn remember_accepted(app: &AppHandle, from: &str) {
+    if app
+        .state::<AppState>()
+        .config_snapshot()
+        .friends
+        .accepted_from
+        .iter()
+        .any(|id| id == from)
+    {
+        return;
+    }
+    let (app, from) = (app.clone(), from.to_owned());
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let mut next = state.config_snapshot();
+        if !note_accepted_by_hand(&mut next.friends, &from) {
+            return;
+        }
+        let saved = state.replace_config(next);
+        let _ = app.emit("config-changed", saved);
+    });
 }
 
 /// Yes to an offer — the user's, or the app's own ([`auto_accept`]).
@@ -1377,7 +1438,7 @@ fn offered(app: &AppHandle, from: &str, offer: Offer, arrived: std::time::Instan
             emit(&app);
             return;
         }
-        if auto_accept(&config, &verdict, total, &room) {
+        if auto_accept(&config, &notice.from, &verdict, total, &room) {
             log::info!(
                 "share: took the offer {} from {} without asking",
                 notice.id,
@@ -1410,11 +1471,20 @@ fn offered(app: &AppHandle, from: &str, offer: Offer, arrived: std::time::Instan
 /// length, worth a look first.
 const AUTO_MAX_BYTES: u64 = 2 << 30;
 
-/// Whether an offer is taken without asking: "Accept clips automatically" is
-/// on, "Who can send me clips" let it through ([`verdict`] asks), it is at
-/// most [`AUTO_MAX_BYTES`] with its tracks, and it fits with them.
-fn auto_accept(friends: &FriendsConfig, verdict: &Verdict, total: u64, room: &Room) -> bool {
+/// Whether an offer from `from` is taken without asking: "Accept clips
+/// automatically" is on, the user took a clip from them by hand before
+/// ([`note_accepted_by_hand`]), "Who can send me clips" let it through
+/// ([`verdict`] asks), it is at most [`AUTO_MAX_BYTES`] with its tracks, and
+/// it fits with them.
+fn auto_accept(
+    friends: &FriendsConfig,
+    from: &str,
+    verdict: &Verdict,
+    total: u64,
+    room: &Room,
+) -> bool {
     friends.auto_accept
+        && friends.accepted_from.iter().any(|id| id == from)
         && *verdict == Verdict::Ask
         && total <= AUTO_MAX_BYTES
         && *room == Room::Fits
@@ -2774,6 +2844,34 @@ fn audible_stems(
 /// Their side ignores a second offer from us meanwhile (`verdict`, the
 /// backstop against a flood), so a second one would only end in "didn't
 /// answer" — and that clip would be lost without a word.
+/// What a new send to a friend does about one of ours they have not
+/// answered yet.
+#[derive(Debug)]
+enum Before<'a> {
+    /// Nothing unanswered: off it goes.
+    Go,
+    /// Wait until they answered this one.
+    Wait(&'a Transfer),
+    /// Call this offer from the outbox off and go: a live send does not wait
+    /// behind it. A 1.0.2 friend drops a queued offer after a minute while
+    /// this side holds it ten, and the outbox makes it again afterwards
+    /// (`outbox::put_back`).
+    Replace(String),
+}
+
+/// [`Before`] for a send to `friend`; `live`: a click on Send, not the outbox.
+fn before_send<'a>(
+    outgoing: impl IntoIterator<Item = &'a Transfer>,
+    friend: &str,
+    live: bool,
+) -> Before<'a> {
+    match unanswered(outgoing, friend) {
+        None => Before::Go,
+        Some(waiting) if live && waiting.queued => Before::Replace(waiting.id.clone()),
+        Some(waiting) => Before::Wait(waiting),
+    }
+}
+
 fn unanswered<'a>(
     outgoing: impl IntoIterator<Item = &'a Transfer>,
     friend: &str,
@@ -3395,48 +3493,139 @@ mod tests {
     }
 
     /// The yes without asking: only with the setting on, only for an offer
-    /// "Who can send me clips" lets through, at most 2 GiB, and with room
-    /// for it and its tracks.
+    /// "Who can send me clips" lets through, at most 2 GiB, with room for it
+    /// and its tracks — and only from a friend whose clip was taken by hand
+    /// once before.
     #[test]
     fn a_clip_is_taken_without_asking_only_when_everything_fits() {
-        let on = FriendsConfig::default();
+        let on = FriendsConfig {
+            accepted_from: vec!["f".into(), "fav".into(), "other".into()],
+            ..FriendsConfig::default()
+        };
         assert!(on.auto_accept, "on by default");
         let small = 300 << 20;
-        assert!(auto_accept(&on, &Verdict::Ask, small, &Room::Fits));
-        assert!(auto_accept(&on, &Verdict::Ask, AUTO_MAX_BYTES, &Room::Fits));
+        assert!(auto_accept(&on, "f", &Verdict::Ask, small, &Room::Fits));
+        assert!(auto_accept(
+            &on,
+            "f",
+            &Verdict::Ask,
+            AUTO_MAX_BYTES,
+            &Room::Fits
+        ));
         assert!(!auto_accept(
             &on,
+            "f",
             &Verdict::Ask,
             AUTO_MAX_BYTES + 1,
             &Room::Fits
         ));
-        assert!(!auto_accept(&on, &Verdict::Ask, small, &Room::None));
+        assert!(!auto_accept(&on, "f", &Verdict::Ask, small, &Room::None));
         assert!(
-            !auto_accept(&on, &Verdict::Ask, small, &Room::WithoutTracks),
+            !auto_accept(&on, "f", &Verdict::Ask, small, &Room::WithoutTracks),
             "losing the tracks is the user's call"
         );
         for verdict in [Verdict::Decline, Verdict::Ignore, Verdict::Hold] {
             assert!(
-                !auto_accept(&on, &verdict, small, &Room::Fits),
+                !auto_accept(&on, "f", &verdict, small, &Room::Fits),
                 "{verdict:?}"
             );
         }
         let off = FriendsConfig {
             auto_accept: false,
-            ..FriendsConfig::default()
+            ..on.clone()
         };
-        assert!(!auto_accept(&off, &Verdict::Ask, small, &Room::Fits));
+        assert!(!auto_accept(&off, "f", &Verdict::Ask, small, &Room::Fits));
         // Who may send decides first: Favorites keeps out everyone else.
         let favorites = FriendsConfig {
             accept_clips: AcceptClips::Favorites,
             favorites: vec!["fav".into()],
-            ..FriendsConfig::default()
+            ..on.clone()
         };
         let asked = |from: &str| verdict(&favorites, from, FRESH, true);
-        assert!(auto_accept(&favorites, &asked("fav"), small, &Room::Fits));
+        assert!(auto_accept(
+            &favorites,
+            "fav",
+            &asked("fav"),
+            small,
+            &Room::Fits
+        ));
         assert!(!auto_accept(
             &favorites,
+            "other",
             &asked("other"),
+            small,
+            &Room::Fits
+        ));
+    }
+
+    /// A live send to a friend never waits behind an offer from the outbox:
+    /// a 1.0.2 friend drops that one after a minute while this side would
+    /// hold it ten. Behind a live one it does wait, and the outbox behind
+    /// anything.
+    #[test]
+    fn a_live_send_replaces_a_waiting_offer_from_the_outbox() {
+        let asking = |id: &str, queued: bool| Transfer {
+            id: id.into(),
+            direction: Direction::Out,
+            friend_id: "f".into(),
+            friend_name: "Luca".into(),
+            name: "clip".into(),
+            size: 1,
+            moved: 0,
+            stage: Stage::Asking,
+            error: None,
+            clip_id: Some("c".into()),
+            game: None,
+            duration_ms: 0,
+            screenshot: false,
+            recording: false,
+            unconfirmed: false,
+            refusal: None,
+            expires_at: None,
+            queued,
+        };
+        let queued = [asking("q", true)];
+        assert!(matches!(before_send(&queued, "f", true), Before::Replace(id) if id == "q"));
+        assert!(matches!(before_send(&queued, "f", false), Before::Wait(t) if t.id == "q"));
+        assert!(matches!(before_send(&queued, "g", true), Before::Go));
+        let live = [asking("l", false)];
+        assert!(matches!(before_send(&live, "f", true), Before::Wait(t) if t.id == "l"));
+        let over = [Transfer {
+            stage: Stage::Done,
+            ..asking("d", true)
+        }];
+        assert!(matches!(before_send(&over, "f", true), Before::Go));
+    }
+
+    /// A friend's first clip always asks — one made through a group link
+    /// posted in a public Discord included. Once the user took one of theirs
+    /// by hand, the next come by themselves.
+    #[test]
+    fn a_friends_first_clip_asks() {
+        let mut friends = FriendsConfig::default();
+        assert!(friends.accepted_from.is_empty());
+        let small = 300 << 20;
+        assert!(!auto_accept(
+            &friends,
+            "new",
+            &Verdict::Ask,
+            small,
+            &Room::Fits
+        ));
+        assert!(note_accepted_by_hand(&mut friends, "new"));
+        assert!(!note_accepted_by_hand(&mut friends, "new"), "noted once");
+        assert_eq!(friends.accepted_from, ["new"]);
+        assert!(auto_accept(
+            &friends,
+            "new",
+            &Verdict::Ask,
+            small,
+            &Room::Fits
+        ));
+        assert!(!auto_accept(
+            &friends,
+            "other",
+            &Verdict::Ask,
             small,
             &Room::Fits
         ));
