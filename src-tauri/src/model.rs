@@ -422,8 +422,13 @@ pub struct FriendsConfig {
     /// Clips from those `accept_clips` lets through are taken without
     /// asking — in a match nobody answers in time. Not one over 2 GiB, nor
     /// one there is no room for: those still ask. A config from before 1.1
-    /// gets it on, like a new one.
+    /// gets it on, like a new one. Only for friends in [`Self::accepted_from`]:
+    /// a friend's first clip always asks.
     pub auto_accept: bool,
+    /// Friends one took a clip from by hand. Their clips may come in without
+    /// asking; anyone else's first one asks — a group link posted in a public
+    /// Discord makes friends nobody chose. Only on this PC.
+    pub accepted_from: Vec<String>,
     /// Friends playing the same game when a clip is saved go onto it as tags
     /// ("with Luca").
     pub tag_friends: bool,
@@ -468,6 +473,7 @@ impl Default for FriendsConfig {
             muted: Vec::new(),
             accept_clips: AcceptClips::All,
             auto_accept: true,
+            accepted_from: Vec::new(),
             tag_friends: true,
             name_on_links: true,
             friend_on_links: true,

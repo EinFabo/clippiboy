@@ -87,7 +87,7 @@ export function FriendsTab() {
           </Row>
           <Row label="Accept clips automatically">
             {/* The reason it may still ask is the hover, not a line under it. */}
-            <span title="Clips over 2 GB, or without room for them, still ask" className="flex">
+            <span title="A friend's first clip asks, and so do clips over 2 GB or without room for them" className="flex">
               <Toggle
                 checked={friends.autoAccept ?? true}
                 disabled={friends.acceptClips === "off"}

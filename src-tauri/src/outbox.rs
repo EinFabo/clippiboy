@@ -11,7 +11,10 @@
 //! The list lives in `%APPDATA%\ClippiBoy\outbox.json` and outlasts a restart.
 //! One clip at a time per friend; the next once the last one is over. A no
 //! drops the clip, as does no answer at all; a failure on the way counts as
-//! an attempt, and after [`ATTEMPTS`] of them the clip stays home.
+//! an attempt, and after [`ATTEMPTS`] of them the clip stays home. One that
+//! waited [`KEEP_MS`] stays home too, with a banner that says so. A live
+//! send to the friend calls the waiting offer off and goes first; the clip
+//! waits again ([`put_back`]).
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -88,6 +91,9 @@ pub struct Outbox {
     delivering: Mutex<HashMap<String, Delivery>>,
     /// Entry id → no try before then.
     cooling: Mutex<HashMap<String, Instant>>,
+    /// Transfers called off for a live send to the same friend
+    /// (`share::offer`): their entries wait again, as they were.
+    put_back: Mutex<HashSet<String>>,
     /// Looks at the list at once — a send just ended.
     nudge: tokio::sync::Notify,
 }
@@ -155,6 +161,22 @@ pub fn prune(
     gone
 }
 
+/// Whether a clip that leaves the list is worth a word: it waited its
+/// [`KEEP_MS`] — its friend never came online, or stayed invisible — while
+/// its clip is still there and its friend still one. A clip deleted or a
+/// friend removed is the user's own doing.
+pub fn told_on_expiry(entry: &Entry, now_ms: i64, clip_exists: bool, friend_known: bool) -> bool {
+    expired(entry, now_ms) && clip_exists && friend_known
+}
+
+/// What the banner says about such a clip: title and line under it.
+pub fn expiry_note(name: &str, what: &str) -> (String, String) {
+    (
+        format!("{name} didn't come online"),
+        format!("Your {what} waited 7 days · it stayed home"),
+    )
+}
+
 /// Notes whether a friend can take a clip right now: since when, kept while
 /// they stay so, forgotten the moment they do not.
 pub fn note_reachable(
@@ -215,10 +237,15 @@ pub enum After {
     Drop,
     /// Failed on the way: it waits for the next go, with this many attempts.
     Again(u32),
+    /// Called off for a live send to the same friend: it waits again as it
+    /// was, no attempt spent.
+    Back,
 }
 
-pub fn after(stage: Stage, attempts: u32) -> After {
+/// `put_back`: the send was called off for a live one ([`put_back`]).
+pub fn after(stage: Stage, attempts: u32, put_back: bool) -> After {
     match stage {
+        Stage::Cancelled if put_back => After::Back,
         Stage::Failed => {
             let attempts = attempts.saturating_add(1);
             if attempts >= ATTEMPTS {
@@ -349,6 +376,15 @@ pub fn clip_deleted(app: &AppHandle, clip_id: &str) {
     emit(app);
 }
 
+/// The send `transfer` of a waiting clip is called off for a live send to
+/// the same friend: the clip waits again, as it was, and goes once that one
+/// is over.
+pub fn put_back(app: &AppHandle, transfer: &str) {
+    if let Some(outbox) = app.try_state::<Outbox>() {
+        outbox.put_back.lock().insert(transfer.to_owned());
+    }
+}
+
 /// A send from the list ended: look at once rather than at the next tick, so
 /// a failure that will be tried again is off the screen before it is drawn.
 pub fn nudge(app: &AppHandle) {
@@ -431,12 +467,19 @@ fn tick(app: &AppHandle) {
             }
             gone
         };
+        let wall = now_ms();
         for entry in &gone {
             log::info!(
                 "outbox: the clip {} for {} no longer waits",
                 entry.clip_id,
                 entry.friend_id
             );
+            let known_friend = known
+                .as_ref()
+                .is_none_or(|known| known.contains(&entry.friend_id));
+            if told_on_expiry(entry, wall, !missing.contains(&entry.clip_id), known_friend) {
+                tell_expired(app, entry);
+            }
         }
         changed |= !gone.is_empty();
     }
@@ -486,18 +529,20 @@ fn settle(app: &AppHandle, outbox: &Outbox) -> bool {
             continue;
         }
         outbox.delivering.lock().remove(&entry_id);
+        let back = outbox.put_back.lock().remove(&delivery.transfer);
         changed = true;
         let next = {
             let mut entries = outbox.entries.lock();
             let Some(at) = entries.iter().position(|e| e.id == entry_id) else {
                 continue;
             };
-            let next = after(stage, entries[at].attempts);
+            let next = after(stage, entries[at].attempts, back);
             match next {
                 After::Drop => {
                     entries.remove(at);
                 }
                 After::Again(attempts) => entries[at].attempts = attempts,
+                After::Back => {}
             }
             save(&entries);
             next
@@ -509,6 +554,13 @@ fn settle(app: &AppHandle, outbox: &Outbox) -> bool {
                     delivery.transfer
                 );
                 // Not a failure on the screen: the clip is still waiting.
+                crate::share::forget(app, &delivery.transfer);
+            }
+            After::Back => {
+                log::info!(
+                    "outbox: {} called off for a live send — it waits for the next go",
+                    delivery.transfer
+                );
                 crate::share::forget(app, &delivery.transfer);
             }
             After::Drop if stage == Stage::Failed => {
@@ -570,6 +622,39 @@ fn deliver(app: &AppHandle, entry: Entry) {
 }
 
 // --- Bits -------------------------------------------------------------------------
+
+/// A banner like that of a send that did not get there ([`expiry_note`]).
+fn tell_expired(app: &AppHandle, entry: &Entry) {
+    let clip = {
+        let state = app.state::<crate::state::AppState>();
+        let guard = state.library.lock();
+        guard
+            .as_ref()
+            .and_then(|library| library.get(&entry.clip_id).ok().flatten())
+    };
+    let Some(clip) = clip else {
+        return;
+    };
+    let who =
+        crate::friends::friend_name(app, &entry.friend_id).unwrap_or_else(|| "Your friend".into());
+    let what = crate::share::noun(clip.screenshot, clip.recording);
+    let (title, detail) = expiry_note(&who, what);
+    crate::friends::clip_alert(
+        app,
+        crate::friends::ClipNotice {
+            event: crate::friends::ClipEvent::Missed,
+            id: entry.id.clone(),
+            avatar: crate::friends::friend_avatar(app, &entry.friend_id),
+            friend: entry.friend_id.clone(),
+            who,
+            toast: format!("{title} · {detail}"),
+            title,
+            detail: Some(detail),
+            thumb: None,
+            what,
+        },
+    );
+}
 
 fn sending(outbox: &Outbox) -> HashSet<String> {
     outbox.delivering.lock().keys().cloned().collect()
@@ -796,17 +881,55 @@ mod tests {
 
     #[test]
     fn a_failure_on_the_way_is_tried_three_times_in_all() {
-        assert_eq!(after(Stage::Failed, 0), After::Again(1));
-        assert_eq!(after(Stage::Failed, 1), After::Again(2));
-        assert_eq!(after(Stage::Failed, 2), After::Drop);
+        assert_eq!(after(Stage::Failed, 0, false), After::Again(1));
+        assert_eq!(after(Stage::Failed, 1, false), After::Again(2));
+        assert_eq!(after(Stage::Failed, 2, false), After::Drop);
         for stage in [
             Stage::Done,
             Stage::Declined,
             Stage::Expired,
             Stage::Cancelled,
         ] {
-            assert_eq!(after(stage, 0), After::Drop, "{stage:?}");
+            assert_eq!(after(stage, 0, false), After::Drop, "{stage:?}");
         }
+    }
+
+    /// A live send to the friend called the waiting offer off: the clip
+    /// goes back into the list as it was, no attempt spent, and goes again
+    /// once the live one is over.
+    #[test]
+    fn a_clip_called_off_for_a_live_send_waits_again() {
+        assert_eq!(after(Stage::Cancelled, 0, true), After::Back);
+        assert_eq!(after(Stage::Cancelled, 2, true), After::Back);
+        // Cancelled by hand, it goes.
+        assert_eq!(after(Stage::Cancelled, 0, false), After::Drop);
+    }
+
+    /// A clip that waited its seven days says so; one whose clip was deleted
+    /// or whose friend is no longer one goes quietly — that was the user's
+    /// own doing.
+    #[test]
+    fn a_clip_that_waited_too_long_is_told() {
+        let now = 10 * KEEP_MS;
+        let old = entry("a", "f", "c", now - KEEP_MS);
+        let young = entry("b", "f", "c", now - 1);
+        assert!(told_on_expiry(&old, now, true, true));
+        assert!(!told_on_expiry(&young, now, true, true));
+        assert!(
+            !told_on_expiry(&old, now, false, true),
+            "its clip was deleted"
+        );
+        assert!(
+            !told_on_expiry(&old, now, true, false),
+            "no longer a friend"
+        );
+        assert_eq!(
+            expiry_note("Luca", "clip"),
+            (
+                "Luca didn't come online".to_string(),
+                "Your clip waited 7 days · it stayed home".to_string()
+            )
+        );
     }
 
     #[test]
