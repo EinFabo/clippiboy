@@ -88,6 +88,17 @@ export function coolsDown(removed: { status: PairStatus } | null): boolean {
 }
 
 /**
+ * Does removing this row keep the pair from being made friends again by a
+ * group link for a while (`UNFRIEND_REST_MS`, `unfriend_rests`)? An ended
+ * friendship does — someone just removed must not come straight back through
+ * a link — but only for links: a direct request still goes, since it needs
+ * the other's yes anyway. A request removed rests the pair as `coolsDown` says.
+ */
+export function restsFromLinks(removed: { status: PairStatus } | null): boolean {
+  return removed?.status === "accepted";
+}
+
+/**
  * What a change to a pair's row tells both sides' apps, as `before` and
  * `after` the change (null: no row): their lists, or their lists and a fresh
  * snapshot of their friends' presence — the latter only when who is a friend
