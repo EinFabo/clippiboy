@@ -346,18 +346,33 @@ fn handle(app: &tauri::AppHandle, request: &Request, token: &str) -> (u16, Value
                 .and_then(|value| value.get("seconds")?.as_u64())
                 .filter(|&seconds| seconds > 0)
                 .map(|seconds| seconds.min(u32::MAX as u64) as u32);
-            match crate::save_clip_and_notify(app, seconds) {
-                Ok(clip) => (
-                    200,
-                    json!({
-                        "ok": true,
-                        "id": clip.id,
-                        "durationMs": clip.duration_ms,
-                        "game": clip.game,
-                    }),
-                ),
-                Err(error) => (409, json!({ "ok": false, "error": error })),
+            clip_answer(crate::save_clip_and_notify(app, seconds))
+        }
+        ("POST", "/v1/marker") => match crate::mark_moment_and_notify(app) {
+            Ok(number) => (200, json!({ "ok": true, "number": number })),
+            Err(error) => (409, json!({ "ok": false, "error": error })),
+        },
+        ("POST", "/v1/marker/clip") => {
+            // The clip the console would save around the newest marker. Its
+            // five seconds after may not be recorded yet when the key is held
+            // right after marking: wait for them here, on this connection's
+            // thread, as a recording's stop does.
+            let Some(cut) = app.state::<AppState>().newest_marker_cut() else {
+                return (
+                    409,
+                    json!({ "ok": false, "error": "No marker in the buffer" }),
+                );
+            };
+            if cut.wait_100ns > 0 {
+                std::thread::sleep(std::time::Duration::from_nanos(cut.wait_100ns as u64 * 100));
             }
+            clip_answer(crate::save_cut_and_notify(
+                app,
+                crate::state::Cut::Range {
+                    from_100ns: cut.from_100ns,
+                    to_100ns: cut.to_100ns,
+                },
+            ))
         }
         ("POST", "/v1/screenshot") => match crate::take_screenshot_and_notify(app) {
             Ok(clip) => (
@@ -432,6 +447,22 @@ fn handle(app: &tauri::AppHandle, request: &Request, token: &str) -> (u16, Value
     }
 }
 
+/// A saved clip as the keys hear of it, or why it was not saved.
+fn clip_answer(saved: Result<crate::model::Clip, String>) -> (u16, Value) {
+    match saved {
+        Ok(clip) => (
+            200,
+            json!({
+                "ok": true,
+                "id": clip.id,
+                "durationMs": clip.duration_ms,
+                "game": clip.game,
+            }),
+        ),
+        Err(error) => (409, json!({ "ok": false, "error": error })),
+    }
+}
+
 /// Everything the Stream Deck key draws itself from.
 ///
 /// Through `status_snapshot`, not `state.status` directly: the stored struct is
@@ -443,6 +474,7 @@ fn status(app: &tauri::AppHandle) -> Value {
     let state = app.state::<AppState>();
     let status = state.status_snapshot();
     let config = state.config_snapshot();
+    let (markers, last_marker_seconds) = state.marker_summary();
     json!({
         "ok": true,
         "version": app.package_info().version.to_string(),
@@ -458,6 +490,8 @@ fn status(app: &tauri::AppHandle) -> Value {
         "finalizing": state.is_finalizing(),
         "recording": status.recording,
         "recordingSeconds": status.recording_seconds,
+        "markers": markers,
+        "lastMarkerSeconds": last_marker_seconds,
     })
 }
 

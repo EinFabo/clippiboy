@@ -384,7 +384,10 @@ pub fn quit(app: &tauri::AppHandle) {
 
 /// "Mark moment": keep a marker in the buffer, and say so quietly — a small
 /// banner, no sound: the game goes on, the cut comes later in the console.
-pub fn mark_moment_and_notify(app: &tauri::AppHandle) {
+///
+/// The marker's number among those standing, or why none was set — the
+/// Stream Deck key shows either; the hotkey ignores it.
+pub fn mark_moment_and_notify(app: &tauri::AppHandle) -> Result<usize, String> {
     let state = app.state::<AppState>();
     match state.mark_moment() {
         Ok(number) => {
@@ -398,10 +401,12 @@ pub fn mark_moment_and_notify(app: &tauri::AppHandle) {
             };
             overlay::show(app, BannerKind::Info, "Moment marked", Some(detail));
             let _ = app.emit("markers-changed", ());
+            Ok(number)
         }
         Err(err) => {
             notify(app, "error", err.clone());
-            overlay::show(app, BannerKind::Error, "No marker set", Some(err));
+            overlay::show(app, BannerKind::Error, "No marker set", Some(err.clone()));
+            Err(err)
         }
     }
 }
@@ -1820,7 +1825,9 @@ pub fn run_hotkey(app: &tauri::AppHandle, action: inputpoll::Action, opener: con
         Action::Mark => {
             // Quick, but the banner waits on the main thread.
             let app = app.clone();
-            std::thread::spawn(move || mark_moment_and_notify(&app));
+            std::thread::spawn(move || {
+                let _ = mark_moment_and_notify(&app);
+            });
         }
         Action::ToggleBuffer => {
             // On a thread of its own, like every other hotkey. Run on the main
