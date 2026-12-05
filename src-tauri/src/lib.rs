@@ -2704,6 +2704,8 @@ pub fn run() {
         .manage(share::Share::default())
         .manage(outbox::Outbox::default())
         .manage(reactions::Reactions::default())
+        // The same for the friends list, which the page asks for on load too.
+        .manage(friends::Friends::default())
         .setup(move |app| {
             let handle = app.handle();
             // Only the start that got past single-instance gets here — also one

@@ -320,22 +320,67 @@ struct Candidate {
     /// `None` for anything without a vendor of its own — the software encoder.
     id: Option<EncoderId>,
     name: String,
+    /// The card it belongs to, where the listing says so — for the log.
+    luid: Option<i64>,
     activate: IMFActivate,
 }
 
-/// The 64-bit value `MFT_ENUM_ADAPTER_LUID` wants: the LUID as DXGI states it
-/// (`HighPart` signed in the upper half), reinterpreted bit for bit.
-fn luid_attribute(luid: i64) -> u64 {
-    luid as u64
+/// `MFT_ENUM_ADAPTER_LUID` as Media Foundation wants it: a blob holding the
+/// `LUID` struct, `LowPart` then `HighPart`. `luid` packs `HighPart` into the
+/// upper half, so its little-endian bytes are exactly that.
+///
+/// It used to go in as a `UINT64`. `MFTEnum2` reads the attribute as a blob, and
+/// the filter quietly did nothing: an RTX 3070's listing still offered Intel's
+/// Quick Sync encoders.
+fn luid_blob(luid: i64) -> [u8; 8] {
+    luid.to_le_bytes()
+}
+
+/// The LUID from a blob made like [`luid_blob`]'s; `None` if it is not one.
+fn luid_from_blob(blob: &[u8]) -> Option<i64> {
+    Some(i64::from_le_bytes(blob.try_into().ok()?))
+}
+
+/// The card an activation object belongs to, where it says.
+fn luid_of(activate: &IMFActivate) -> Option<i64> {
+    let mut blob = [0u8; 8];
+    let mut size = 0u32;
+    unsafe { activate.GetBlob(&MFT_ENUM_ADAPTER_LUID, &mut blob, Some(&mut size)) }.ok()?;
+    luid_from_blob(blob.get(..size as usize)?)
+}
+
+/// Whether a listing has a hardware encoder in it, not just the software one.
+fn lists_hardware(ids: &[Option<EncoderId>]) -> bool {
+    ids.iter().any(Option::is_some)
 }
 
 /// The registry's H.264 encoders, optionally only those of one adapter.
 ///
 /// `MFTEnumEx` lists every adapter's transform, and the first one of a make
-/// need not belong to the card the device lives on. `MFTEnum2` with the LUID
-/// asks for that card's own. If it fails or finds nothing, the plain listing is
-/// used, so an old driver loses nothing.
+/// need not belong to the card the device lives on — a Ryzen's graphics next
+/// to a Radeon card, say. `MFTEnum2` with the LUID asks for that card's own.
+/// If it fails or finds no hardware encoder there — the software one comes
+/// along either way — the plain listing is used, so a driver that does not
+/// say which card its encoder belongs to loses nothing.
 fn enumerate(adapter: Option<i64>) -> Result<Vec<Candidate>, String> {
+    if let Some(luid) = adapter {
+        match list(Some(luid)) {
+            Ok(found) if lists_hardware(&found.iter().map(|c| c.id).collect::<Vec<_>>()) => {
+                return Ok(found);
+            }
+            Ok(_) => log::info!(
+                "no hardware encoder listed for adapter luid {luid:x} — listing all adapters"
+            ),
+            Err(err) => log::info!(
+                "no encoder listed for adapter luid {luid:x} ({err}) — listing all adapters"
+            ),
+        }
+    }
+    list(None)
+}
+
+/// One listing: `MFTEnum2` for the card `adapter`, `MFTEnumEx` for all.
+fn list(adapter: Option<i64>) -> Result<Vec<Candidate>, String> {
     let input = MFT_REGISTER_TYPE_INFO {
         guidMajorType: MFMediaType_Video,
         guidSubtype: MFVideoFormat_NV12,
@@ -348,14 +393,12 @@ fn enumerate(adapter: Option<i64>) -> Result<Vec<Candidate>, String> {
 
     let mut array: *mut Option<IMFActivate> = std::ptr::null_mut();
     let mut count = 0u32;
-    if let Some(luid) = adapter {
-        let listed = unsafe {
+    let listed = match adapter {
+        Some(luid) => unsafe {
             let mut attributes: Option<IMFAttributes> = None;
             MFCreateAttributes(&mut attributes, 1).and_then(|()| {
-                let attributes = attributes
-                    .as_ref()
-                    .ok_or_else(windows::core::Error::empty)?;
-                attributes.SetUINT64(&MFT_ENUM_ADAPTER_LUID, luid_attribute(luid))?;
+                let attributes = attributes.as_ref().ok_or_else(windows::core::Error::empty)?;
+                attributes.SetBlob(&MFT_ENUM_ADAPTER_LUID, &luid_blob(luid))?;
                 MFTEnum2(
                     MFT_CATEGORY_VIDEO_ENCODER,
                     flags,
@@ -366,25 +409,8 @@ fn enumerate(adapter: Option<i64>) -> Result<Vec<Candidate>, String> {
                     &mut count,
                 )
             })
-        };
-        match listed {
-            Ok(()) if count > 0 => {}
-            other => {
-                release_array(array, count);
-                array = std::ptr::null_mut();
-                count = 0;
-                log::info!(
-                    "no encoder listed for adapter luid {luid:x} ({}) — listing all adapters",
-                    match other {
-                        Err(err) => err.to_string(),
-                        Ok(()) => "none there".into(),
-                    }
-                );
-            }
-        }
-    }
-    if array.is_null() {
-        unsafe {
+        },
+        None => unsafe {
             MFTEnumEx(
                 MFT_CATEGORY_VIDEO_ENCODER,
                 flags,
@@ -393,8 +419,11 @@ fn enumerate(adapter: Option<i64>) -> Result<Vec<Candidate>, String> {
                 &mut array,
                 &mut count,
             )
-            .map_err(|err| format!("find encoders: {err}"))?;
-        }
+        },
+    };
+    if let Err(err) = listed {
+        release_array(array, count);
+        return Err(format!("find encoders: {err}"));
     }
 
     let mut found = Vec::new();
@@ -403,7 +432,8 @@ fn enumerate(adapter: Option<i64>) -> Result<Vec<Candidate>, String> {
             if let Some(activate) = (*array.add(index)).clone() {
                 let id = vendor_of(&activate).as_deref().and_then(vendor_to_encoder);
                 let name = name_of(&activate);
-                found.push(Candidate { id, name, activate });
+                let luid = luid_of(&activate);
+                found.push(Candidate { id, name, luid, activate });
             }
         }
     }
@@ -504,8 +534,10 @@ fn configure_rate_control(codec: &ICodecAPI, settings: &EncoderSettings) -> Rate
     // Constant quality first. This is the whole point: a bitrate target spends
     // its budget whether the picture needs it or not, so a menu screen cost as
     // much as a firefight. Certified hardware encoders are required to support
-    // it, but a driver is still a driver.
+    // it, but a driver is still a driver. `CLIPPIBOY_CONSTANT_QUALITY=0` skips it,
+    // so a probe can tell whether a driver chokes on it.
     if tries_constant_quality(settings.rate)
+        && env_bool("CLIPPIBOY_CONSTANT_QUALITY", true)
         && set_rate_control(codec, eAVEncCommonRateControlMode_Quality)
     {
         if set_codec_property(
@@ -874,12 +906,16 @@ fn profile(
     lines.push(format!("  candidates       {}", candidates.len()));
     for (index, candidate) in candidates.iter().enumerate() {
         lines.push(format!(
-            "    [{index}]{} {} — {}",
+            "    [{index}]{} {} — {}{}",
             if index == pick { " *" } else { "  " },
             candidate.name,
             match candidate.id {
                 Some(id) => format!("{id:?}"),
                 None => "software".into(),
+            },
+            match candidate.luid {
+                Some(luid) => format!(", luid {luid:x}"),
+                None => String::new(),
             }
         ));
     }
@@ -887,9 +923,253 @@ fn profile(
     log::info!("{}", lines.join("\n"));
 }
 
+/// Which candidate to take: the `nth` of the make `requested` (the first when
+/// `nth` is absent or past the end), else the first hardware encoder, else the
+/// first at all.
+fn pick_candidate(ids: &[Option<EncoderId>], requested: EncoderId, nth: Option<usize>) -> usize {
+    let of_make = |wanted: EncoderId| ids.iter().enumerate().filter(move |(_, id)| **id == Some(wanted));
+    match requested {
+        EncoderId::X264 => None,
+        wanted => nth
+            .and_then(|nth| of_make(wanted).nth(nth))
+            .or_else(|| of_make(wanted).next())
+            .map(|(index, _)| index),
+    }
+    .or_else(|| ids.iter().position(Option::is_some))
+    .unwrap_or(0)
+}
+
+/// `CLIPPIBOY_ENCODER_LIST=all`: every card's encoders, the way 0.8.4 listed
+/// them without meaning to — for the probe, which tries each in turn.
+fn lists_every_card() -> bool {
+    std::env::var("CLIPPIBOY_ENCODER_LIST").is_ok_and(|raw| raw.trim().eq_ignore_ascii_case("all"))
+}
+
+/// How many encoders of `id`'s make Media Foundation lists over all cards.
+pub fn candidate_count(id: EncoderId) -> usize {
+    if startup().is_err() {
+        return 0;
+    }
+    list(None).map_or(0, |found| found.iter().filter(|c| c.id == Some(id)).count())
+}
+
+/// One listing a line per encoder: `adapter` asks `MFTEnum2` for that card's,
+/// `None` lists all. Unlike [`enumerate`] nothing falls back, so the probe
+/// shows what the filter really returns.
+pub fn describe_listing(adapter: Option<i64>) -> Vec<String> {
+    if let Err(err) = startup() {
+        return vec![err];
+    }
+    let found = match list(adapter) {
+        Ok(found) => found,
+        Err(err) => return vec![err],
+    };
+    if found.is_empty() {
+        return vec!["(none)".into()];
+    }
+    found
+        .iter()
+        .enumerate()
+        .map(|(index, candidate)| {
+            let mut line = format!(
+                "[{index}] {} — {}",
+                candidate.name,
+                candidate.id.map_or("software".into(), |id| format!("{id:?}"))
+            );
+            if let Some(luid) = candidate.luid {
+                line.push_str(&format!(", luid {luid:x}"));
+            }
+            if let Some(url) = hardware_url(&candidate.activate) {
+                line.push_str(&format!(", {url}"));
+            }
+            line
+        })
+        .collect()
+}
+
+/// The device path of a hardware encoder, which names the card it sits on.
+fn hardware_url(activate: &IMFActivate) -> Option<String> {
+    unsafe {
+        let mut len = 0u32;
+        let mut buf = [0u16; 512];
+        activate
+            .GetString(&MFT_ENUM_HARDWARE_URL_Attribute, &mut buf, Some(&mut len))
+            .ok()?;
+        Some(String::from_utf16_lossy(&buf[..len as usize]))
+    }
+}
+
+/// Whether a make's encoders are tried out before one is taken: only when
+/// there is more than one, and the probe has not asked for one by number.
+fn needs_trial(of_make: usize, forced: Option<usize>) -> bool {
+    forced.is_none() && of_make > 1
+}
+
+/// The first of `count` encoders `answers` says yes to, asked in order.
+fn first_answering(count: usize, mut answers: impl FnMut(usize) -> bool) -> Option<usize> {
+    (0..count).find(|&nth| answers(nth))
+}
+
+/// A make on a card — or on every card, `None`, when they are all listed.
+type TrialKey = (EncoderId, Option<i64>);
+
+fn recall(list: &[(TrialKey, usize)], key: TrialKey) -> Option<usize> {
+    list.iter().find(|(known, _)| *known == key).map(|(_, nth)| *nth)
+}
+
+fn remember(list: &mut Vec<(TrialKey, usize)>, key: TrialKey, nth: usize) {
+    list.retain(|(known, _)| *known != key);
+    list.push((key, nth));
+}
+
+/// The encoder that answered, as the n-th of its make, for as long as the app
+/// runs: the buffer restarts without trying them all again.
+static ANSWERING: parking_lot::Mutex<Vec<(TrialKey, usize)>> = parking_lot::Mutex::new(Vec::new());
+
+/// How long an encoder has to hand back the test frame. A working one takes a
+/// few dozen milliseconds, its start included.
+const TRIAL_WAIT: Duration = Duration::from_millis(1500);
+
+/// Which of a make's encoders to take, when there is more than one.
+///
+/// A Ryzen 7800X3D's graphics next to an RX 7800 XT: Media Foundation lists
+/// three AMD encoders, the same three for either card, and nothing says whose
+/// is whose. The first took one frame and never handed anything back — no
+/// error, no event — and ClippiBoy, which took the first, never recorded on
+/// that machine; the second and third worked. So each gets one frame, in order,
+/// and the first to hand back a picture is taken. `None` when none does: the
+/// first, as before.
+fn answering(gpu: &GpuDevice, settings: &EncoderSettings, adapter: Option<i64>, of_make: usize) -> Option<usize> {
+    let key = (settings.requested, adapter);
+    if let Some(nth) = recall(&ANSWERING.lock(), key) {
+        return Some(nth);
+    }
+    let Some(frame) = test_frame(gpu, settings) else {
+        log::warn!("encoder ({}): no texture for a test frame — taking the first", settings.label);
+        return None;
+    };
+    // A listing of its own: these activation objects are shut down after their
+    // trial, and the one the buffer gets is activated fresh.
+    let listed = enumerate(adapter).ok()?;
+    let ids: Vec<Option<EncoderId>> = listed.iter().map(|c| c.id).collect();
+    let found = first_answering(of_make, |nth| {
+        let pick = pick_candidate(&ids, settings.requested, Some(nth));
+        let answered = try_candidate(gpu, settings, &listed, pick, &frame);
+        log::info!(
+            "encoder ({}): {} #{nth} of {of_make} {}",
+            settings.label,
+            listed[pick].name,
+            if answered { "handed back a test frame" } else { "handed back nothing for a test frame" }
+        );
+        answered
+    });
+    match found {
+        Some(nth) => remember(&mut ANSWERING.lock(), key, nth),
+        None => log::warn!(
+            "encoder ({}): none of the {of_make} handed back a test frame — taking the first",
+            settings.label
+        ),
+    }
+    found
+}
+
+/// Start `listed[pick]`, give it the test frame, and shut it down again.
+fn try_candidate(
+    gpu: &GpuDevice,
+    settings: &EncoderSettings,
+    listed: &[Candidate],
+    pick: usize,
+    frame: &ID3D11Texture2D,
+) -> bool {
+    let candidate = &listed[pick];
+    let Some(chosen) = candidate.id else { return false };
+    let Ok(transform) = (unsafe { candidate.activate.ActivateObject::<IMFTransform>() }) else {
+        return false;
+    };
+    match set_up(gpu, settings, listed, pick, chosen, &transform, &candidate.activate, false) {
+        // Dropping it shuts it down.
+        Ok(built) => hands_back(&built, settings, frame),
+        Err(err) => {
+            log::info!("encoder ({}): {} #{pick} would not start: {err}", settings.label, candidate.name);
+            shut_down(&transform, &candidate.activate, settings.label);
+            false
+        }
+    }
+}
+
+/// Whether an encoder hands back a picture for one frame — in, drained, out —
+/// within [`TRIAL_WAIT`]. The drain matters: an encoder with a lookahead holds
+/// a lone frame back until more arrive.
+fn hands_back(transform: &Transform, settings: &EncoderSettings, frame: &ID3D11Texture2D) -> bool {
+    // Synchronous: nothing it could fail to announce.
+    let Some(events) = transform.events.as_ref() else { return true };
+    let duration = 10_000_000 / settings.fps.max(1) as i64;
+    let job = Job {
+        texture: SendPtr(frame.clone()),
+        pts_100ns: 0,
+    };
+    let Ok(sample) = transform.prepare(&job, duration) else { return false };
+    let deadline = Instant::now() + TRIAL_WAIT;
+    let mut fed = false;
+    while Instant::now() < deadline {
+        let event = match unsafe { events.GetEvent(MF_EVENT_FLAG_NO_WAIT) } {
+            Ok(event) => event,
+            Err(err) if err.code() == MF_E_NO_EVENTS_AVAILABLE => {
+                std::thread::sleep(Duration::from_millis(2));
+                continue;
+            }
+            Err(_) => return false,
+        };
+        let kind = unsafe { event.GetType() }.unwrap_or(0);
+        if kind == METransformNeedInput.0 as u32 && !fed {
+            if transform.submit_sample(&sample).is_err() {
+                return false;
+            }
+            fed = true;
+            let _ = unsafe { transform.transform.ProcessMessage(MFT_MESSAGE_COMMAND_DRAIN, 0) };
+        } else if kind == METransformHaveOutput.0 as u32 {
+            if let Ok(Taken::Packet(_)) = transform.take_output(duration) {
+                return true;
+            }
+        } else if kind == METransformDrainComplete.0 as u32 || kind == MEError.0 as u32 {
+            return false;
+        }
+    }
+    false
+}
+
+/// An NV12 texture like the converter's slots, for the test frame.
+fn test_frame(gpu: &GpuDevice, settings: &EncoderSettings) -> Option<ID3D11Texture2D> {
+    use windows::Win32::Graphics::Direct3D11::{
+        D3D11_BIND_RENDER_TARGET, D3D11_TEXTURE2D_DESC, D3D11_USAGE_DEFAULT,
+    };
+    use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_NV12, DXGI_SAMPLE_DESC};
+    let desc = D3D11_TEXTURE2D_DESC {
+        Width: settings.width,
+        Height: settings.height,
+        MipLevels: 1,
+        ArraySize: 1,
+        Format: DXGI_FORMAT_NV12,
+        SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+        Usage: D3D11_USAGE_DEFAULT,
+        BindFlags: D3D11_BIND_RENDER_TARGET.0 as u32,
+        CPUAccessFlags: 0,
+        MiscFlags: 0,
+    };
+    let mut texture = None;
+    unsafe { gpu.device.CreateTexture2D(&desc, None, Some(&mut texture)) }.ok()?;
+    texture
+}
+
 fn build(gpu: &GpuDevice, settings: &EncoderSettings) -> Result<Transform, String> {
     startup()?;
-    let candidates = enumerate(gpu.adapter.as_ref().map(|info| info.luid))?;
+    let adapter = if lists_every_card() {
+        log::info!("CLIPPIBOY_ENCODER_LIST=all — every card's encoders are listed");
+        None
+    } else {
+        gpu.adapter.as_ref().map(|info| info.luid)
+    };
+    let candidates = enumerate(adapter)?;
     if candidates.is_empty() {
         return Err("no H.264 encoder found".into());
     }
@@ -914,12 +1194,19 @@ fn build(gpu: &GpuDevice, settings: &EncoderSettings) -> Result<Transform, Strin
     // that has none at all. It then lands on the software transform below and
     // fails at the D3D manager, which is the truth: this pipeline cannot record
     // without a hardware encoder.
-    let pick = match settings.requested {
-        EncoderId::X264 => None,
-        wanted => candidates.iter().position(|c| c.id == Some(wanted)),
-    }
-    .or_else(|| candidates.iter().position(|c| c.id.is_some()))
-    .unwrap_or(0);
+    //
+    // `CLIPPIBOY_ENCODER_CANDIDATE=n` takes the n-th of the make instead of the
+    // first — for the probe, on a machine with more than one. Without it, a
+    // make with more than one is tried out first — see [`answering`].
+    let ids: Vec<Option<EncoderId>> = candidates.iter().map(|c| c.id).collect();
+    let forced = env_opt_u32("CLIPPIBOY_ENCODER_CANDIDATE").map(|nth| nth as usize);
+    let of_make = ids.iter().filter(|id| **id == Some(settings.requested)).count();
+    let nth = if needs_trial(of_make, forced) {
+        answering(gpu, settings, adapter, of_make)
+    } else {
+        forced
+    };
+    let pick = pick_candidate(&ids, settings.requested, nth);
     let chosen = candidates[pick].id.unwrap_or(EncoderId::X264);
 
     let activate = candidates[pick].activate.clone();
@@ -936,6 +1223,7 @@ fn build(gpu: &GpuDevice, settings: &EncoderSettings) -> Result<Transform, Strin
         chosen,
         &transform,
         &activate,
+        true,
     ) {
         Ok(built) => Ok(built),
         Err(err) => {
@@ -946,6 +1234,8 @@ fn build(gpu: &GpuDevice, settings: &EncoderSettings) -> Result<Transform, Strin
 }
 
 /// Everything after `ActivateObject`: types, rate control, streaming.
+/// `report`: write the encoder profile — not for one only being tried out.
+#[allow(clippy::too_many_arguments)]
 fn set_up(
     gpu: &GpuDevice,
     settings: &EncoderSettings,
@@ -954,6 +1244,7 @@ fn set_up(
     chosen: EncoderId,
     transform: &IMFTransform,
     activate: &IMFActivate,
+    report: bool,
 ) -> Result<Transform, String> {
     let transform = transform.clone();
 
@@ -1041,7 +1332,7 @@ fn set_up(
             .map_err(|err| format!("input type: {err}"))?;
     }
 
-    let report = codec
+    let codec_report = codec
         .as_ref()
         .map(|codec| configure_codec(codec, settings, chosen));
 
@@ -1055,18 +1346,20 @@ fn set_up(
         None
     };
 
-    profile(
-        gpu,
-        settings,
-        candidates,
-        pick,
-        chosen,
-        is_async,
-        provides_samples,
-        rate_control,
-        report.as_ref(),
-        bframes,
-    );
+    if report {
+        profile(
+            gpu,
+            settings,
+            candidates,
+            pick,
+            chosen,
+            is_async,
+            provides_samples,
+            rate_control,
+            codec_report.as_ref(),
+            bframes,
+        );
+    }
 
     // Asked for here and asked for again later. At this point the transform has
     // been configured but never told to stream, and most hardware H.264 MFTs do
@@ -1242,6 +1535,24 @@ fn opens_a_gop(data: &[u8]) -> bool {
 /// input that never came, until a restart.
 pub(crate) fn input_answered(prepared: bool) -> bool {
     prepared
+}
+
+/// What an event from an asynchronous encoder says about it failing, if it does.
+///
+/// An encoder that runs into trouble sends `MEError`, the reason as the event's
+/// status, and asks for no more input. That event used to be dropped unread
+/// with every other kind the loop does not handle, so an encoder that stopped
+/// this way — a Radeon that took one frame and went quiet — left nothing in
+/// the log but that it had taken no frame for 5 s.
+fn event_failure(kind: u32, status: windows::core::HRESULT) -> Option<String> {
+    if kind != MEError.0 as u32 {
+        return None;
+    }
+    Some(if status.is_ok() {
+        "the encoder reported an error".into()
+    } else {
+        format!("the encoder reported an error: {}", windows::core::Error::from(status))
+    })
 }
 
 /// The output attributes `set_up` chose, copied onto the type the encoder
@@ -1662,6 +1973,8 @@ fn run<F, H>(
             // match regardless, which is what keeps the average honest.
             let mut sent: VecDeque<Instant> = VecDeque::new();
             let mut finished = false;
+            // Event kinds the loop has no use for, each logged once.
+            let mut unhandled: Vec<u32> = Vec::new();
 
             while running.load(Ordering::Relaxed) && !finished {
                 // Did the encoder say anything at all this time round?
@@ -1728,6 +2041,23 @@ fn run<F, H>(
                         // sources and never arrives here.
                         finished = true;
                         break;
+                    } else {
+                        let status = unsafe { event.GetStatus() }
+                            .unwrap_or(windows::core::HRESULT(0));
+                        if let Some(why) = event_failure(kind, status) {
+                            // Nothing more comes after it: the buffer restarts
+                            // on the reason it gave, not 5 s later on a guess.
+                            stats.fail(why);
+                            finished = true;
+                            break;
+                        }
+                        if !unhandled.contains(&kind) {
+                            unhandled.push(kind);
+                            log::info!(
+                                "encoder ({}): event {kind} not handled (status {status})",
+                                settings.label
+                            );
+                        }
                     }
                 }
                 if finished {
@@ -1936,14 +2266,78 @@ mod tests {
     }
 
     #[test]
-    fn an_adapter_luid_goes_into_the_attribute_unchanged() {
+    fn an_adapter_luid_goes_in_as_the_luid_struct_lays_it_out() {
+        // `LowPart`, then `HighPart`, each little-endian: the eight bytes
+        // `SetBlob(&luid, sizeof(LUID))` hands over.
         let luid: i64 = (0x0000_0001_i64 << 32) | 0x0000_d3a7;
-        assert_eq!(luid_attribute(luid), 0x0000_0001_0000_d3a7);
-        assert_eq!(
-            luid_attribute(-1),
-            u64::MAX,
-            "the high part is signed in the LUID"
-        );
+        assert_eq!(luid_blob(luid), [0xa7, 0xd3, 0, 0, 1, 0, 0, 0]);
+        assert_eq!(luid_blob(-1), [0xff; 8], "the high part is signed in the LUID");
+    }
+
+    #[test]
+    fn a_luid_read_back_from_a_blob_is_the_same() {
+        let luid: i64 = (0x0000_0001_i64 << 32) | 0x0000_d3a7;
+        assert_eq!(luid_from_blob(&luid_blob(luid)), Some(luid));
+        assert_eq!(luid_from_blob(&[1, 2, 3]), None, "not a LUID");
+    }
+
+    #[test]
+    fn only_a_make_with_more_than_one_encoder_is_tried_out() {
+        assert!(needs_trial(3, None), "Marvin's three AMD encoders");
+        assert!(!needs_trial(1, None), "one encoder: nothing to choose between");
+        assert!(!needs_trial(0, None));
+        assert!(!needs_trial(3, Some(1)), "the probe asks for one by number");
+    }
+
+    #[test]
+    fn the_first_encoder_that_answers_is_taken() {
+        let mut asked = Vec::new();
+        let found = first_answering(3, |nth| {
+            asked.push(nth);
+            nth >= 1
+        });
+        assert_eq!(found, Some(1));
+        assert_eq!(asked, [0, 1], "no further than the one that answered");
+        assert_eq!(first_answering(3, |_| false), None, "none answers");
+    }
+
+    #[test]
+    fn an_answering_encoder_is_remembered_per_make_and_card() {
+        let mut list = Vec::new();
+        remember(&mut list, (EncoderId::Amf, Some(0x167f4)), 1);
+        assert_eq!(recall(&list, (EncoderId::Amf, Some(0x167f4))), Some(1));
+        assert_eq!(recall(&list, (EncoderId::Amf, Some(0x1899a))), None, "another card");
+        assert_eq!(recall(&list, (EncoderId::Qsv, Some(0x167f4))), None, "another make");
+        remember(&mut list, (EncoderId::Amf, Some(0x167f4)), 2);
+        assert_eq!(recall(&list, (EncoderId::Amf, Some(0x167f4))), Some(2), "replaced, not added");
+        assert_eq!(list.len(), 1);
+    }
+
+    #[test]
+    fn the_nth_encoder_of_a_make_can_be_asked_for() {
+        let ids = [Some(EncoderId::Nvenc), Some(EncoderId::Amf), Some(EncoderId::Amf), None];
+        assert_eq!(pick_candidate(&ids, EncoderId::Amf, None), 1, "the first of the make");
+        assert_eq!(pick_candidate(&ids, EncoderId::Amf, Some(1)), 2);
+        assert_eq!(pick_candidate(&ids, EncoderId::Amf, Some(5)), 1, "past the end: the first");
+        assert_eq!(pick_candidate(&ids, EncoderId::Qsv, None), 0, "none of it: first hardware");
+        assert_eq!(pick_candidate(&ids, EncoderId::X264, None), 0);
+        assert_eq!(pick_candidate(&[None], EncoderId::Amf, None), 0, "software alone");
+    }
+
+    #[test]
+    fn a_listing_with_only_the_software_encoder_is_no_listing_for_the_card() {
+        assert!(!lists_hardware(&[None]));
+        assert!(!lists_hardware(&[]));
+        assert!(lists_hardware(&[Some(EncoderId::Amf), None]));
+    }
+
+    #[test]
+    fn an_error_event_is_the_encoder_failing_with_its_code() {
+        use windows::Win32::Foundation::{E_FAIL, S_OK};
+        let why = event_failure(MEError.0 as u32, E_FAIL).expect("MEError is a failure");
+        assert!(why.contains("0x80004005"), "{why}");
+        assert_eq!(event_failure(METransformNeedInput.0 as u32, S_OK), None);
+        assert_eq!(event_failure(METransformHaveOutput.0 as u32, S_OK), None);
     }
 
     #[test]
