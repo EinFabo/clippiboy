@@ -43,7 +43,7 @@ once, without opening the console.
 
 - New action "Mark Moment" (`com.einfabo.clippiboy.marker`), keypad only, with a violet key picture and a white
   action-list icon like the other four.
-- Title along the bottom: `3 · 0:42` (count · since the last); empty while the buffer runs with no markers;
+- Title along the bottom: `3 · 42s` or `3 · 1:42` (count · since the last); empty while the buffer runs with no markers;
   `off` with the buffer off; `—` without ClippiBoy; `update` when the status has no `markers` field (1.0.x).
 - Press: key down starts a 500 ms timer. Released before → marker (checkmark). Still down at 500 ms → the clip
   route fires at once (no need to let go), the title shows `…` until the answer, then checkmark or alert.

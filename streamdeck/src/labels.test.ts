@@ -45,3 +45,5 @@ test("marker label off and missing", () => {
 	assert.equal(markerLabel(null), "—");
 	assert.equal(markerLabel({ ...marking, saving: true }), "…");
 });
+test("marker label shows dots while a hold is being saved", () =>
+	assert.equal(markerLabel({ ...marking, markers: 3, lastMarkerSeconds: 1 }, true), "…"));
