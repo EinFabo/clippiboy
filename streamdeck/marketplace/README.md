@@ -6,7 +6,7 @@ Everything the Maker Console asks for when the plugin is submitted.
 |---|---|---|
 | Plugin file | `../dist/com.einfabo.clippiboy.streamDeckPlugin` (`npm run pack`) | passes `streamdeck validate` |
 | Thumbnail | `out/thumbnail.png` | PNG 1920 × 960, static, English |
-| Gallery (4) | `out/gallery-1-lengths.png` … `out/gallery-4-actions.png` | PNG 1920 × 960, 3–10 items |
+| Gallery (5) | `out/gallery-1-lengths.png` … `out/gallery-5-markers.png` | PNG 1920 × 960, 3–10 items |
 | Marketplace icon | `out/app-icon-288.png` | PNG 288 × 288, static, no text or URL |
 | Description | `description.txt` | 250–1500 characters, English, requirement named in the first lines |
 
