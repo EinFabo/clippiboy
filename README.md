@@ -91,12 +91,13 @@ would look like the app had simply forgotten the running buffer.
 
 ## Stream Deck
 
-There is a plugin, and it hangs with the installer under
-[Releases](../../releases) from 0.4.0 on: download
+There is a plugin, on the [Elgato Marketplace](https://marketplace.elgato.com/product/clippiboy-5b218f26-a36f-4951-a0c7-a083fb13e74d): *Get* it there and the
+Stream Deck software installs it. Without the Marketplace it also hangs with the
+installer under [Releases](../../releases): download
 `com.einfabo.clippiboy.streamDeckPlugin`, double-click it, the Stream Deck
-software asks once — that is the whole installation, no account and no
-marketplace in between. Five keys come with it: save a clip, take a screenshot,
-switch the replay buffer, start and stop a recording, mark a moment.
+software asks once — that is the whole installation. Five keys come with it:
+save a clip, take a screenshot, switch the replay buffer, start and stop a
+recording, mark a moment.
 
 |  | Key shows |
 |---|---|
