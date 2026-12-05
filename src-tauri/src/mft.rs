@@ -90,6 +90,15 @@ fn env_opt_u32(name: &str) -> Option<u32> {
     }
 }
 
+fn env_bool(name: &str, default: bool) -> bool {
+    let Ok(raw) = std::env::var(name) else {
+        return default;
+    };
+    let value = matches!(raw.trim(), "1" | "true" | "yes" | "on");
+    log::info!("{name}={value} instead of the usual {default}");
+    value
+}
+
 /// What the encoder costs, measured rather than assumed.
 ///
 /// Until these existed the only signal was one warning line, printed after a
