@@ -291,7 +291,7 @@ function TrimHandle({
 }) {
   return (
     <button
-      aria-label={`${label} des Ausschnitts`}
+      aria-label={`${label} of the selection`}
       onPointerDown={onDrag}
       onClick={(event) => event.stopPropagation()}
       // Die Trefferfläche ist so hoch wie der Balken; sichtbar ist nur der Griff

@@ -76,7 +76,7 @@ export function StreamDeck() {
         >
           <Row
             label="Allow the Stream Deck"
-            hint="Save a clip, take a screenshot and switch the buffer from a key — with the buffer level on it"
+            hint="Save a clip, mark a moment, take a screenshot and switch the buffer from a key — with the buffer level on it"
           >
             <Toggle
               checked={control.enabled}
