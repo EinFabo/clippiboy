@@ -22,6 +22,7 @@ fn main() {
         duration_ms: clip.duration_ms,
         width: export::PORTRAIT.0,
         height: export::PORTRAIT.1,
+        source_kbps: None,
     };
     let recipe = export::recipe(&target);
     let job = commands::portrait_job(&clip, clip.duration_ms, (recipe.width, recipe.height));
@@ -32,6 +33,7 @@ fn main() {
         &recipe,
         clip.duration_ms,
         EncoderId::X264,
+        None,
     );
     println!("graph: {}", job.graph);
     let ffmpeg = format!(

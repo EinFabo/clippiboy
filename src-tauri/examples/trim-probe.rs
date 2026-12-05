@@ -69,6 +69,10 @@ fn main() {
         screenshot: false,
         recording: false,
         tags: Vec::new(),
+        markers: Vec::new(),
+        unseen: false,
+        received: None,
+        reactions: Vec::new(),
     };
 
     let mix = mix_for(&clip);
