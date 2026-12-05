@@ -214,7 +214,7 @@ export function ExportDialog({
         </p>
         {plan.tooLong && (
           <p className="mt-1 text-xs text-warn">
-            This clip is too long to fit {roundMb(targetMb)} MB — the copy
+            This clip is too long to fit in {roundMb(targetMb)} MB — the copy
             will be about {plan.expectedMb} MB. Trim it first, or pick a
             larger size.
           </p>
