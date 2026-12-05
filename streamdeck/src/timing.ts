@@ -13,6 +13,9 @@ export function timeoutFor(method: string, path: string): number {
 	switch (path) {
 		case "/v1/clip":
 			return 60_000;
+		case "/v1/marker/clip":
+			// ClippiBoy first waits up to five seconds for the end of the range.
+			return 65_000;
 		case "/v1/screenshot":
 			return 30_000;
 		case "/v1/buffer":

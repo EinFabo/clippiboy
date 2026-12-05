@@ -28,6 +28,7 @@ TARGETS = {
     "screenshot": ("actions/screenshot/icon", 20),
     "buffer": ("actions/buffer/icon", 20),
     "record": ("actions/record/icon", 20),
+    "marker": ("actions/marker/icon", 20),
     "category": ("plugin/category", 28),
 }
 

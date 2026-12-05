@@ -49,3 +49,27 @@ export function recordingLabel(status: Status | null): string {
 		? `${hours}:${String(minutes).padStart(2, "0")}:${seconds}`
 		: `${Math.floor(total / 60)}:${seconds}`;
 }
+
+/**
+ * How many markers stand in the buffer and how long ago the last was set —
+ * `3 · 42s` — or nothing while there are none. `update` when ClippiBoy is too
+ * old to know markers: the key would otherwise look empty and simply not work.
+ */
+export function markerLabel(status: Status | null): string {
+	if (status === null) {
+		return "—";
+	}
+	if (status.markers === undefined) {
+		return "update";
+	}
+	if (status.saving) {
+		return "…";
+	}
+	if (!status.bufferActive) {
+		return "off";
+	}
+	if (status.markers === 0) {
+		return "";
+	}
+	return `${status.markers} · ${durationLabel(status.lastMarkerSeconds ?? 0)}`;
+}

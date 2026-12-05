@@ -2,7 +2,7 @@
   "name": "clippiboy-streamdeck",
   "private": true,
   "license": "UNLICENSED",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Stream Deck plugin for ClippiBoy",
   "type": "module",
   "scripts": {

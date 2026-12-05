@@ -32,3 +32,5 @@ test("a press answer keeps the connection only when it comes from ClippiBoy", ()
 	assert.equal(keepsConnection("press", 404, null), false);
 	assert.equal(keepsConnection("press", 200, "<html>"), false);
 });
+test("a clip around a marker may first wait five seconds for its end", () =>
+	assert.equal(timeoutFor("POST", "/v1/marker/clip"), 65_000));

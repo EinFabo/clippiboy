@@ -20,7 +20,7 @@ writes, so the pictures show what a user gets.
 - **Category:** Gaming (Streaming as second choice, if the console allows two)
 - **Platforms:** Windows 10, Windows 11. Stream Deck 6.9 or newer. Keypad keys only (no dials or touch strip).
 - **Price:** Free
-- **Version:** 1.0.0.0
+- **Version:** 1.1.0.0
 
 ## Links
 
@@ -28,6 +28,12 @@ writes, so the pictures show what a user gets.
 - Support: https://github.com/EinFabo/clippiboy/issues
 - Privacy policy: https://clippiboy.com/privacy.html (deletion requests: privacy@clippiboy.com)
 - Source: https://github.com/EinFabo/clippiboy
+
+## Release notes — 1.1.0
+
+- New Mark Moment key: tap it to mark a moment in the replay buffer and cut it later in ClippiBoy; hold it to save the clip around the last mark right away
+- The key shows how many marks there are and how long ago the last one was
+- Needs ClippiBoy 1.1 or newer; with an older ClippiBoy the new key says "update", the other keys work as before
 
 ## Release notes — 1.0.0
 

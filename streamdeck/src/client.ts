@@ -23,6 +23,10 @@ export type Status = {
 	recordingSeconds?: number;
 	/** A stopped recording is still being written. Missing on older ClippiBoy versions. */
 	finalizing?: boolean;
+	/** Markers standing in the buffer. Missing on ClippiBoy versions from before 1.1. */
+	markers?: number;
+	/** Seconds since the newest marker, `null` without one. */
+	lastMarkerSeconds?: number | null;
 };
 
 /** Manually entered in the property inspector, for the rare case the handshake file cannot be found. */
