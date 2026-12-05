@@ -55,14 +55,16 @@ export function recordingLabel(status: Status | null): string {
  * `3 · 42s` — or nothing while there are none. `update` when ClippiBoy is too
  * old to know markers: the key would otherwise look empty and simply not work.
  */
-export function markerLabel(status: Status | null): string {
+export function markerLabel(status: Status | null, busy = false): string {
 	if (status === null) {
 		return "—";
 	}
 	if (status.markers === undefined) {
 		return "update";
 	}
-	if (status.saving) {
+	// `busy`: a hold is out and ClippiBoy may still be waiting for the end of
+	// the range, before `saving` turns on — the poll must not draw over it.
+	if (busy || status.saving) {
 		return "…";
 	}
 	if (!status.bufferActive) {
