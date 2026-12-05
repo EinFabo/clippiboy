@@ -2310,6 +2310,31 @@ impl AppState {
         })
     }
 
+    /// How many markers stand in the buffer and how long ago the newest was
+    /// set, for the Stream Deck key. Nothing while there is no buffer.
+    pub fn marker_summary(&self) -> (usize, Option<u64>) {
+        self.marker_timeline()
+            .map(|timeline| {
+                crate::markers::summary(
+                    &timeline.markers,
+                    timeline.oldest_100ns,
+                    timeline.now_100ns,
+                )
+            })
+            .unwrap_or((0, None))
+    }
+
+    /// The range around the newest marker in the buffer, as the console
+    /// would pick it. `None` without a buffer or a marker in it.
+    pub fn newest_marker_cut(&self) -> Option<crate::markers::NewestCut> {
+        let timeline = self.marker_timeline()?;
+        crate::markers::newest_cut(
+            &timeline.markers,
+            timeline.oldest_100ns,
+            timeline.newest_100ns,
+        )
+    }
+
     /// Start a recording by hand. Brings the pipeline up if the buffer is not
     /// running; it goes down again with the recording.
     ///

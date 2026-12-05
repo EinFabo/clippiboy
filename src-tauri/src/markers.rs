@@ -43,6 +43,46 @@ pub struct Timeline {
     pub markers: Vec<Marker>,
 }
 
+/// What the Stream Deck key shows: how many markers stand in the buffer, and
+/// whole seconds since the newest of them (`None` without one).
+pub fn summary(markers: &[Marker], oldest_100ns: i64, now_100ns: i64) -> (usize, Option<u64>) {
+    let standing = markers
+        .iter()
+        .filter(|marker| marker.at_100ns >= oldest_100ns);
+    let count = standing.clone().count();
+    let age = standing
+        .map(|marker| marker.at_100ns)
+        .max()
+        .map(|newest| ((now_100ns - newest).max(0) / SECOND_100NS) as u64);
+    (count, age)
+}
+
+/// The range around the newest marker, as the console would pick it, and how
+/// long to wait before its after-part is in the buffer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NewestCut {
+    pub from_100ns: i64,
+    pub to_100ns: i64,
+    pub wait_100ns: i64,
+}
+
+/// [`NewestCut`] for the newest marker still in the buffer (from
+/// `oldest_100ns` on), `newest_100ns` being the buffer's newest frame. `None`
+/// without such a marker.
+pub fn newest_cut(markers: &[Marker], oldest_100ns: i64, newest_100ns: i64) -> Option<NewestCut> {
+    let at = markers
+        .iter()
+        .map(|marker| marker.at_100ns)
+        .filter(|&at| at >= oldest_100ns)
+        .max()?;
+    let to = at + AFTER_100NS;
+    Some(NewestCut {
+        from_100ns: at - BEFORE_100NS,
+        to_100ns: to,
+        wait_100ns: (to - newest_100ns).clamp(0, AFTER_100NS),
+    })
+}
+
 /// From when on markers are still wanted: the buffer's oldest moment, or a
 /// running recording's start if that lies further back. `None`: nothing to
 /// keep them for.
@@ -184,6 +224,48 @@ mod tests {
             at_100ns: seconds * S,
             wall_ms: seconds * 1000,
         }
+    }
+
+    #[test]
+    fn summary_counts_and_ages_the_newest() {
+        assert_eq!(summary(&[at(10), at(40)], 0, 52 * S), (2, Some(12)));
+    }
+
+    #[test]
+    fn summary_skips_markers_before_the_buffer() {
+        assert_eq!(summary(&[at(5), at(40)], 20 * S, 50 * S), (1, Some(10)));
+        assert_eq!(summary(&[], 0, 50 * S), (0, None));
+    }
+
+    #[test]
+    fn newest_cut_takes_the_newest_marker() {
+        assert_eq!(
+            newest_cut(&[at(30), at(100)], 0, 200 * S),
+            Some(NewestCut {
+                from_100ns: 85 * S,
+                to_100ns: 105 * S,
+                wait_100ns: 0
+            })
+        );
+    }
+
+    #[test]
+    fn newest_cut_waits_for_the_after_part() {
+        assert_eq!(
+            newest_cut(&[at(100)], 0, 101 * S).map(|cut| cut.wait_100ns),
+            Some(4 * S)
+        );
+        // The buffer's newest frame behind the marker (clock skew): never more than the after-part.
+        assert_eq!(
+            newest_cut(&[at(100)], 0, 99 * S).map(|cut| cut.wait_100ns),
+            Some(5 * S)
+        );
+    }
+
+    #[test]
+    fn newest_cut_without_a_marker_in_the_buffer() {
+        assert_eq!(newest_cut(&[], 0, 100 * S), None);
+        assert_eq!(newest_cut(&[at(10)], 20 * S, 100 * S), None);
     }
 
     #[test]

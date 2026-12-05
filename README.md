@@ -95,8 +95,8 @@ There is a plugin, and it hangs with the installer under
 [Releases](../../releases) from 0.4.0 on: download
 `com.einfabo.clippiboy.streamDeckPlugin`, double-click it, the Stream Deck
 software asks once — that is the whole installation, no account and no
-marketplace in between. Four keys come with it: save a clip, take a screenshot,
-switch the replay buffer, start and stop a recording.
+marketplace in between. Five keys come with it: save a clip, take a screenshot,
+switch the replay buffer, start and stop a recording, mark a moment.
 
 |  | Key shows |
 |---|---|
@@ -104,6 +104,7 @@ switch the replay buffer, start and stop a recording.
 | **Screenshot** | nothing to report — a screenshot needs no buffer |
 | **Replay Buffer** | on or off, and it follows along when the buffer is switched by hotkey, from the tray or by the app itself |
 | **Recording** | red while a recording runs, with how long it has been going; the checkmark after stopping means the file is written |
+| **Mark Moment** | how many markers stand in the buffer and how long ago the last was; a tap sets one, holding the key saves the clip around the newest (ClippiBoy 1.1 or later) |
 
 That display is the whole point of the plugin. For **only** triggering, nothing
 here is needed: the Stream Deck software brings a *Hotkey* action of its own, and
