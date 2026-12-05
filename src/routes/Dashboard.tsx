@@ -88,7 +88,6 @@ export function Dashboard({ onNavigate }: { onNavigate: (r: Route) => void }) {
   const saving = recordingSaving || recordingProgress !== null;
   // Named as the pad last used goes, else the keyboard's.
   const saveKey = shownHotkey(config, "saveClip");
-  const recordKey = shownHotkey(config, "record");
   // "Just now" has to go by itself: a timer to the minute, and a slow tick so
   // the "5m ago" texts do not stand still. The buffer's start has its grace by
   // the same clock.
@@ -330,15 +329,6 @@ export function Dashboard({ onNavigate }: { onNavigate: (r: Route) => void }) {
         {recording && (
           <p className="mt-3 text-xs text-ink-muted tabular-nums">
             ~{formatSize(recordingBytes)}
-            {recordKey.value && (
-              <>
-                {" "}·{" "}
-                <kbd className="rounded-inner border border-line bg-elevated px-1.5 py-0.5">
-                  {hotkeyLabel(recordKey.value, recordKey.family)}
-                </kbd>{" "}
-                stops it
-              </>
-            )}
           </p>
         )}
       </div>
