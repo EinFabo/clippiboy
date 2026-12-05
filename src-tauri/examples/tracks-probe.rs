@@ -42,6 +42,10 @@ fn main() {
         screenshot: false,
         recording: false,
         tags: Vec::new(),
+        markers: Vec::new(),
+        unseen: false,
+        received: None,
+        reactions: Vec::new(),
     });
 
     // Start from a clean state, otherwise the run only checks the shortcut

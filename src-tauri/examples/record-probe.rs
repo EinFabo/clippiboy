@@ -771,6 +771,7 @@ fn one(name: &str, variant: &str, seconds: u64, full: bool, hole: bool) {
         quality: clippiboy_lib::model::default_quality(),
         encoder: encode::resolve(EncoderId::X264),
         keyframe_seconds: 2,
+        target_rect: None,
     };
 
     // The same sum the app itself budgets with, rather than a number invented
@@ -799,6 +800,7 @@ fn one(name: &str, variant: &str, seconds: u64, full: bool, hole: bool) {
             muted: false,
             solo: false,
             separate_track: true,
+            role: Default::default(),
         })
         .collect();
 
@@ -884,6 +886,7 @@ fn one(name: &str, variant: &str, seconds: u64, full: bool, hole: bool) {
             snapshot,
             clip_id: format!("probe-{name}"),
             output: output.clone(),
+            markers_ms: Vec::new(),
         }) {
             Ok(result) => {
                 println!(
@@ -1080,6 +1083,10 @@ fn check_save(path: &std::path::Path, duration_ms: u64, name: &str) {
         screenshot: false,
         recording: false,
         tags: Vec::new(),
+        markers: Vec::new(),
+        unseen: false,
+        received: None,
+        reactions: Vec::new(),
     };
 
     let tracks = match stems::tracks(
