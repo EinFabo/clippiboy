@@ -17,7 +17,8 @@ from PIL import Image
 HERE = Path(__file__).resolve().parent
 OUT = HERE / "out"
 SLIDES = {"thumb": "thumbnail.png", "lengths": "gallery-1-lengths.png", "states": "gallery-2-states.png",
-          "setup": "gallery-3-setup.png", "actions": "gallery-4-actions.png"}
+          "setup": "gallery-3-setup.png", "actions": "gallery-4-actions.png",
+          "markers": "gallery-5-markers.png"}
 
 
 def chromium() -> str:
