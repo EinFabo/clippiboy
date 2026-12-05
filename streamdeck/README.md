@@ -1,12 +1,13 @@
 # ClippiBoy for Stream Deck
 
-Four keys — save a clip, take a screenshot, switch the replay buffer, start and
-stop a recording — that show what ClippiBoy is doing rather than only poking at
-it.
+Five keys — save a clip, take a screenshot, switch the replay buffer, start and
+stop a recording, mark a moment — that show what ClippiBoy is doing rather than
+only poking at it.
 
-For users there is nothing to build: the finished
-`com.einfabo.clippiboy.streamDeckPlugin` hangs at every
-[release](../../releases) and a double-click installs it. This file is for
+For users there is nothing to build: the plugin is on the
+[Elgato Marketplace](https://marketplace.elgato.com/product/clippiboy-5b218f26-a36f-4951-a0c7-a083fb13e74d),
+and the finished `com.einfabo.clippiboy.streamDeckPlugin` hangs at every
+[release](../../releases), where a double-click installs it. This file is for
 working on the plugin.
 
 ## How it talks to ClippiBoy

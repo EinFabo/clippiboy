@@ -89,6 +89,15 @@ def draw_record(art: ImageDraw.ImageDraw, n: float, running: bool) -> None:
     )
 
 
+def draw_marker(art: ImageDraw.ImageDraw, n: float) -> None:
+    """A flag on a pole: something happened here."""
+    art.rounded_rectangle((0.26 * n, 0.12 * n, 0.34 * n, 0.90 * n), 0.04 * n, fill=PURPLE)
+    art.polygon(
+        [(0.34 * n, 0.14 * n), (0.80 * n, 0.30 * n), (0.34 * n, 0.48 * n)],
+        fill=LIGHT,
+    )
+
+
 # Which glyph goes in which file, and whether the bottom of the picture has to
 # stay clear. It does on the keys themselves: the buffer level is written across
 # the lower quarter, and a glyph drawn into it would show through the digits. The
@@ -104,6 +113,7 @@ KEYS = [
     ("actions/buffer/off", 72, lambda art, n: draw_buffer(art, n, False), True),
     ("actions/record/on", 72, lambda art, n: draw_record(art, n, True), True),
     ("actions/record/off", 72, lambda art, n: draw_record(art, n, False), True),
+    ("actions/marker/key", 72, draw_marker, True),
 ]
 
 
