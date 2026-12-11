@@ -1037,7 +1037,9 @@ static ANSWERING: parking_lot::Mutex<Vec<(TrialKey, usize)>> = parking_lot::Mute
 
 /// How long an encoder has to hand back the test frame. A working one takes a
 /// few dozen milliseconds, its start included.
-const TRIAL_WAIT: Duration = Duration::from_millis(1500);
+const TRIAL_WAIT: Duration = Duration::from_millis(2500);
+/// Frames fed to an encoder on trial before it is drained.
+const TRIAL_FRAMES: u32 = 8;
 
 /// Which of a make's encoders to take, when there is more than one.
 ///
@@ -1106,20 +1108,36 @@ fn try_candidate(
     }
 }
 
-/// Whether an encoder hands back a picture for one frame — in, drained, out —
-/// within [`TRIAL_WAIT`]. The drain matters: an encoder with a lookahead holds
-/// a lone frame back until more arrive.
+/// Whether an encoder hands back a picture within [`TRIAL_WAIT`]. It is fed
+/// the test frame on every request, up to [`TRIAL_FRAMES`], and drained after
+/// the last: an encoder with a lookahead holds a lone frame back until more
+/// arrive, and one that takes its time with the first frame is not counted out
+/// for it. A changed output type is the normal first answer of some drivers,
+/// not a failure. Every outcome is logged with what led to it.
 fn hands_back(transform: &Transform, settings: &EncoderSettings, frame: &ID3D11Texture2D) -> bool {
     // Synchronous: nothing it could fail to announce.
     let Some(events) = transform.events.as_ref() else { return true };
+    let label = settings.label;
     let duration = 10_000_000 / settings.fps.max(1) as i64;
-    let job = Job {
-        texture: SendPtr(frame.clone()),
-        pts_100ns: 0,
+    let started = Instant::now();
+    let deadline = started + TRIAL_WAIT;
+    let mut fed = 0u32;
+    let mut drained = false;
+    let mut seen: Vec<String> = Vec::new();
+    fn note(seen: &mut Vec<String>, what: String) {
+        if seen.len() < 24 {
+            seen.push(what);
+        }
+    }
+    let verdict = |answered: bool, why: &str, seen: &[String], fed: u32| {
+        log::info!(
+            "encoder ({label}): trial {} after {} ms, {fed} frame(s) fed — {why}; events: {}",
+            if answered { "answered" } else { "failed" },
+            started.elapsed().as_millis(),
+            if seen.is_empty() { "none".to_string() } else { seen.join(", ") }
+        );
+        answered
     };
-    let Ok(sample) = transform.prepare(&job, duration) else { return false };
-    let deadline = Instant::now() + TRIAL_WAIT;
-    let mut fed = false;
     while Instant::now() < deadline {
         let event = match unsafe { events.GetEvent(MF_EVENT_FLAG_NO_WAIT) } {
             Ok(event) => event,
@@ -1127,24 +1145,55 @@ fn hands_back(transform: &Transform, settings: &EncoderSettings, frame: &ID3D11T
                 std::thread::sleep(Duration::from_millis(2));
                 continue;
             }
-            Err(_) => return false,
+            Err(err) => return verdict(false, &format!("GetEvent: {err}"), &seen, fed),
         };
         let kind = unsafe { event.GetType() }.unwrap_or(0);
-        if kind == METransformNeedInput.0 as u32 && !fed {
-            if transform.submit_sample(&sample).is_err() {
-                return false;
+        let status = unsafe { event.GetStatus() }.unwrap_or(windows::core::HRESULT(0));
+        if kind == METransformNeedInput.0 as u32 {
+            note(&mut seen, "need-input".into());
+            if drained {
+                continue;
             }
-            fed = true;
-            let _ = unsafe { transform.transform.ProcessMessage(MFT_MESSAGE_COMMAND_DRAIN, 0) };
+            let job = Job {
+                texture: SendPtr(frame.clone()),
+                pts_100ns: fed as i64 * duration,
+            };
+            let sample = match transform.prepare(&job, duration) {
+                Ok(sample) => sample,
+                Err(err) => return verdict(false, &format!("prepare: {err}"), &seen, fed),
+            };
+            if let Err(err) = transform.submit_sample(&sample) {
+                return verdict(false, &format!("submit: {err}"), &seen, fed);
+            }
+            fed += 1;
+            if fed >= TRIAL_FRAMES {
+                drained = true;
+                let _ = unsafe { transform.transform.ProcessMessage(MFT_MESSAGE_COMMAND_DRAIN, 0) };
+            }
         } else if kind == METransformHaveOutput.0 as u32 {
-            if let Ok(Taken::Packet(_)) = transform.take_output(duration) {
-                return true;
+            match transform.take_output(duration) {
+                Ok(Taken::Packet(_)) => {
+                    note(&mut seen, "have-output: packet".into());
+                    return verdict(true, "a packet came out", &seen, fed);
+                }
+                Ok(Taken::StreamChanged) => note(&mut seen, "have-output: stream change".into()),
+                Ok(Taken::Nothing) => note(&mut seen, "have-output: nothing".into()),
+                Err(err) => {
+                    note(&mut seen, format!("have-output: {err}"));
+                    return verdict(false, &format!("take output: {err}"), &seen, fed);
+                }
             }
-        } else if kind == METransformDrainComplete.0 as u32 || kind == MEError.0 as u32 {
-            return false;
+        } else if kind == METransformDrainComplete.0 as u32 {
+            note(&mut seen, "drain-complete".into());
+            return verdict(false, "drained without a packet", &seen, fed);
+        } else if kind == MEError.0 as u32 {
+            note(&mut seen, format!("error {:#010x}", status.0 as u32));
+            return verdict(false, &format!("MEError {:#010x}", status.0 as u32), &seen, fed);
+        } else {
+            note(&mut seen, format!("event {kind} status {:#010x}", status.0 as u32));
         }
     }
-    false
+    verdict(false, "timed out", &seen, fed)
 }
 
 /// An NV12 texture like the converter's slots, for the test frame.
