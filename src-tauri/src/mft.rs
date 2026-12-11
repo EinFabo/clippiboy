@@ -128,6 +128,8 @@ pub struct EncoderStats {
     submit_timeouts: AtomicU32,
     /// The encoder this is, if its make had more than one — see [`pass_over`].
     pick: parking_lot::Mutex<Option<Pick>>,
+    /// Packets handed back, all of them — see [`run`].
+    packets_out: AtomicU64,
 }
 
 impl EncoderStats {
@@ -138,6 +140,12 @@ impl EncoderStats {
         if failure.is_none() {
             log::error!("encoder: {why}");
             *failure = Some(why);
+        }
+        drop(failure);
+        // Once per encoder: the restart builds a new one.
+        let pick = self.pick.lock().take();
+        if let Some(pick) = pick {
+            pass_over(pick, self.packets_out.load(Ordering::Relaxed));
         }
     }
 
@@ -1096,8 +1104,8 @@ fn save_picks(list: &[PickEntry]) {
 /// of them went quiet after one frame. So the real run decides. One that has
 /// handed back a packet is never passed over — whatever stops it later is no
 /// reason to think another would do better.
-fn pass_over(pick: Pick, encoded: u64) {
-    if encoded > 0 || pick.of_make < 2 {
+fn pass_over(pick: Pick, packets: u64) {
+    if packets > 0 || pick.of_make < 2 {
         return;
     }
     let next = next_pick(pick.nth, pick.of_make);
@@ -1170,8 +1178,23 @@ fn build(gpu: &GpuDevice, settings: &EncoderSettings) -> Result<Transform, Strin
     let chosen = candidates[pick].id.unwrap_or(EncoderId::X264);
 
     let activate = candidates[pick].activate.clone();
-    let transform: IMFTransform =
-        unsafe { activate.ActivateObject() }.map_err(|err| format!("start the encoder: {err}"))?;
+    // A remembered one that will not even start is forgotten: the next start
+    // takes the first again rather than fail for good.
+    let forget_remembered = || {
+        if let (None, Some(nth)) = (forced, remembered) {
+            log::warn!("encoder ({}): the remembered #{nth} would not start — forgotten", settings.label);
+            let mut list = picks().lock();
+            list.retain(|entry| entry.key != key);
+            save_picks(&list);
+        }
+    };
+    let transform: IMFTransform = match unsafe { activate.ActivateObject() } {
+        Ok(transform) => transform,
+        Err(err) => {
+            forget_remembered();
+            return Err(format!("start the encoder: {err}"));
+        }
+    };
 
     // From here on every way out has to give the hardware session back: a
     // half-built transform is shut down like a finished one.
@@ -1185,7 +1208,9 @@ fn build(gpu: &GpuDevice, settings: &EncoderSettings) -> Result<Transform, Strin
         &activate,
     ) {
         Ok(mut built) => {
-            built.pick = (forced.is_none() && of_make > 1).then(|| Pick {
+            // The game's encoder only: the cam's is a second session on the
+            // same hardware, and what stops it says nothing about the game's.
+            built.pick = (forced.is_none() && of_make > 1 && settings.label == "game").then(|| Pick {
                 key,
                 nth: nth.unwrap_or(0).min(of_make - 1),
                 of_make,
@@ -1195,6 +1220,9 @@ fn build(gpu: &GpuDevice, settings: &EncoderSettings) -> Result<Transform, Strin
         }
         Err(err) => {
             shut_down(&transform, &activate, settings.label);
+            // A remembered one that will not even start is forgotten: the
+            // next start takes the first again rather than fail for good.
+            forget_remembered();
             Err(err)
         }
     }
@@ -1864,10 +1892,6 @@ impl VideoEncoder {
                 if timeouts >= SUBMIT_TIMEOUTS_FAIL {
                     self.stats
                         .fail("the encoder has taken no frame for 5 s".into());
-                    // Once per encoder: the restart builds a new one.
-                    if let Some(pick) = self.stats.pick.lock().take() {
-                        pass_over(pick, self.stats.encoded.load(Ordering::Relaxed));
-                    }
                 }
                 false
             }
@@ -1905,6 +1929,15 @@ fn run<F, H>(
     H: FnMut(Vec<u8>) + Send + 'static,
 {
     let duration = 10_000_000 / settings.fps.max(1) as i64;
+    // Every packet, including those of frames no longer counted as in flight:
+    // `encoded` misses those, and one that answers slowly is still no dead one.
+    let mut on_packet = {
+        let stats = stats.clone();
+        move |packet: EncodedPacket| {
+            stats.packets_out.fetch_add(1, Ordering::Relaxed);
+            on_packet(packet)
+        }
+    };
 
     // Empty from setup means the encoder had not started yet and there is still
     // one to fetch. Non-empty means this encoder is one of the few that answers
