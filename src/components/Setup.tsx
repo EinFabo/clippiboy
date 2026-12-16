@@ -114,8 +114,14 @@ export function Setup() {
    * at sign-in, so the step says so, and Skip ends the setup all the same.
    */
   const [askSignIn, setAskSignIn] = useState(false);
+  // One screen leaves nothing to choose: it is the one recorded. With none
+  // listed yet (still loading, or none found) the step stays and says so.
+  const oneScreen = targets.filter((t) => t.kind === "monitor").length === 1;
   const steps: readonly StepName[] = STEPS.filter(
-    (s) => (s !== "heard" || askHeard) && (s !== "signin" || askSignIn),
+    (s) =>
+      (s !== "heard" || askHeard) &&
+      (s !== "signin" || askSignIn) &&
+      (s !== "screen" || !oneScreen),
   );
 
   // Fresh lists each time it opens: a screen or headset plugged in since start.
@@ -407,15 +413,7 @@ export function Setup() {
 
           {name === "ready" && (
             <Step title="Almost done" hint="How long a clip reaches back, and how ClippiBoy starts.">
-              <BufferExplainer
-                clip={Number(length)}
-                buffer={
-                  length === keptLength
-                    ? config.buffer.seconds
-                    : Math.max(config.buffer.seconds, Number(length))
-                }
-              />
-              <Card className="mt-4 divide-y divide-line">
+              <Card className="divide-y divide-line">
                 <Row
                   label="Clip length"
                   hint={
@@ -542,42 +540,6 @@ function isPreset(length: string): length is Length {
 /** "1:30", "3:00". */
 function clock(seconds: number): string {
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
-}
-
-/**
- * What the buffer is, in one sentence and one bar: the last minutes always
- * ready, and the clip the latest part of them.
- */
-function BufferExplainer({ clip, buffer }: { clip: number; buffer: number }) {
-  const share = Math.min(1, clip / buffer);
-  return (
-    <Card className="p-5">
-      <h3 className="text-sm font-semibold">How the buffer works</h3>
-      <p className="mt-1 text-xs text-ink-muted">
-        While the buffer runs, ClippiBoy keeps the last {clock(buffer)} of your screen and sound
-        in memory — nothing is written to disk. Press save and the last {clock(clip)} of it become
-        a clip, so the moment you just saw is never lost. Older footage simply rolls off.
-      </p>
-      <div className="mt-4">
-        <div className="mb-1.5 flex justify-between text-xs text-ink-faint tabular-nums">
-          <span>{clock(buffer)} ago</span>
-          <span>now</span>
-        </div>
-        <div className="flex h-7 overflow-hidden rounded-inner border border-line bg-elevated">
-          <div className="h-full" style={{ width: `${(1 - share) * 100}%` }} />
-          <div
-            className="grid h-full place-items-center bg-accent/30 text-xs font-medium text-ink transition-[width] duration-300"
-            style={{ width: `${share * 100}%` }}
-          >
-            your clip · {clock(clip)}
-          </div>
-        </div>
-        <p className="mt-2 text-xs text-ink-faint">
-          The buffer length itself can be changed later on the Video page.
-        </p>
-      </div>
-    </Card>
-  );
 }
 
 function Step({
