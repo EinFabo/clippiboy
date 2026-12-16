@@ -83,6 +83,7 @@ fn main() {
         "export_clip",
         "app_version",
         "check_update",
+        "player_released",
         "pending_update",
         "install_update",
         "ffmpeg_status",

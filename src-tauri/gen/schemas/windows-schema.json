@@ -747,6 +747,12 @@
           "markdownDescription": "Enables the pick_clip_dir command without any pre-configured scope."
         },
         {
+          "description": "Enables the player_released command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-player-released",
+          "markdownDescription": "Enables the player_released command without any pre-configured scope."
+        },
+        {
           "description": "Enables the preview_sound command without any pre-configured scope.",
           "type": "string",
           "const": "allow-preview-sound",
@@ -1477,6 +1483,12 @@
           "type": "string",
           "const": "deny-pick-clip-dir",
           "markdownDescription": "Denies the pick_clip_dir command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the player_released command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-player-released",
+          "markdownDescription": "Denies the player_released command without any pre-configured scope."
         },
         {
           "description": "Denies the preview_sound command without any pre-configured scope.",

@@ -90,6 +90,7 @@
     "allow-export-clip",
     "allow-app-version",
     "allow-check-update",
+    "allow-player-released",
     "allow-pending-update",
     "allow-install-update",
     "allow-ffmpeg-status",

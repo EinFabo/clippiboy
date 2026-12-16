@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-player-released"
+description = "Enables the player_released command without any pre-configured scope."
+commands.allow = ["player_released"]
+
+[[permission]]
+identifier = "deny-player-released"
+description = "Denies the player_released command without any pre-configured scope."
+commands.deny = ["player_released"]

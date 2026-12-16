@@ -741,6 +741,22 @@ pub fn cancel(clip_id: &str) -> bool {
     dropped
 }
 
+/// The player let go of the clip: a swap it held up is tried now instead of
+/// after [`SWAP_RETRY_EVERY`]. Without this, a cam clip opened right after
+/// saving got its cam only five minutes after the player closed. `false` when
+/// no swap was waiting for the clip.
+pub fn released(clip_id: &str) -> bool {
+    let (queue, changed) = &*QUEUE;
+    let mut q = queue.lock();
+    let now = Instant::now();
+    let nudged = q.clips.nudge(clip_id, now) | q.recordings.nudge(clip_id, now);
+    if nudged {
+        log::info!("cam for clip {clip_id}: the player let go \u{2014} trying the swap again now");
+        changed.notify_all();
+    }
+    nudged
+}
+
 /// Waits until the clip has no job queued or running, up to `limit`. Called
 /// before taking the clip's lock, never while holding it.
 ///

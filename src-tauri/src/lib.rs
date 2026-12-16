@@ -2955,6 +2955,7 @@ pub fn run() {
             commands::export_clip,
             commands::app_version,
             commands::check_update,
+            commands::player_released,
             commands::pending_update,
             commands::install_update,
             commands::ffmpeg_status,
