@@ -19,6 +19,7 @@ import type {
   Transfer,
   Trashed,
   Trouble,
+  UpdateInfo,
   VcamStatus,
   Waiting,
 } from "./types";
@@ -473,7 +474,8 @@ export const mockTracks: ClipTrack[] = [
  * `trouble` (a source and the picture lost while buffering), `buffer-down`
  * (the buffer stopped on its own during a game), `low-space` (the clip
  * drive below its line) and `cam-taken` (Discord holds the camera and
- * ClippiBoy Camera is not installed; `cam-taken,vcam-off` installed but off).
+ * ClippiBoy Camera is not installed; `cam-taken,vcam-off` installed but off)
+ * and `update` (a newer version with release notes).
  * Nothing extra without it.
  */
 export function mockStatus(search: string): {
@@ -485,6 +487,7 @@ export function mockStatus(search: string): {
   lowSpace?: LowSpace | null;
   camStatus?: CamStatus;
   vcamStatus?: VcamStatus;
+  update?: UpdateInfo;
 } {
   const wanted = new URLSearchParams(search).get("mock")?.split(",") ?? [];
   const out: ReturnType<typeof mockStatus> = {};
@@ -532,6 +535,15 @@ export function mockStatus(search: string): {
       ringBytes: 0,
     };
     out.vcamStatus = wanted.includes("vcam-off") ? { kind: "off" } : { kind: "notInstalled" };
+  }
+  if (wanted.includes("update")) {
+    out.update = {
+      version: "1.1.2",
+      currentVersion: "1.1.0",
+      notes:
+        "- Updates say what's new before you install them\n- A running recording shows about how long it can still go before the drive is full\n\nInstaller below under *Assets*.",
+      date: null,
+    };
   }
   return out;
 }

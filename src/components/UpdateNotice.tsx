@@ -4,6 +4,7 @@ import { Card } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
 import { useNoticeSlot } from "./NoticePager";
 import { UpdateProgressBar, updateProgressText } from "./UpdateProgress";
+import { whatsNew } from "@/lib/whatsNew";
 
 /**
  * A newer version is out — said on every page, not only in the settings.
@@ -22,10 +23,12 @@ export function UpdateNotice() {
   const installUpdate = useEngine((s) => s.installUpdate);
   const [error, setError] = useState<string | null>(null);
   const installing = progress !== null;
+  const [open, setOpen] = useState(false);
 
   const wants = !!update && dismissed !== update.version;
   const { shown, pager } = useNoticeSlot("update", wants);
   if (!update || !shown) return null;
+  const changes = whatsNew(update.notes);
 
   const install = async () => {
     setError(null);
@@ -51,6 +54,25 @@ export function UpdateNotice() {
               `You have ${update.currentVersion}. Updating quits ClippiBoy — a running buffer is stopped first.`)}
         </p>
         {progress && <UpdateProgressBar progress={progress} />}
+        {changes.length > 0 && !progress && (
+          <>
+            <button
+              type="button"
+              aria-expanded={open}
+              onClick={() => setOpen((o) => !o)}
+              className="mt-1.5 text-xs font-medium text-accent hover:underline"
+            >
+              What's new {open ? "‹" : "›"}
+            </button>
+            {open && (
+              <ul className="mt-1.5 list-disc space-y-0.5 pl-4 text-xs text-ink-muted">
+                {changes.map((line) => (
+                  <li key={line}>{line}</li>
+                ))}
+              </ul>
+            )}
+          </>
+        )}
       </div>
       <Button
         size="sm"
