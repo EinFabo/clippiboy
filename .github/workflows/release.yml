@@ -102,6 +102,31 @@ jobs:
         shell: pwsh
         run: ./build.ps1
 
+      # The tagged version's section of CHANGELOG.md becomes the release notes,
+      # and with them the `notes` of latest.json that the update notice shows.
+      # A missing section is only a warning: the release still goes out.
+      - name: Release notes from the changelog
+        id: notes
+        shell: pwsh
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          $version = $env:TAG -replace '^v', ''
+          $lines = Get-Content CHANGELOG.md
+          $start = [Array]::FindIndex($lines, [Predicate[string]] { param($l) $l -eq "## $version" })
+          $section = ''
+          if ($start -ge 0) {
+            $end = [Array]::FindIndex($lines, $start + 1, [Predicate[string]] { param($l) $l -match '^## ' })
+            if ($end -lt 0) { $end = $lines.Length }
+            if ($end -gt $start + 1) {
+              $section = ($lines[($start + 1)..($end - 1)] -join "`n").Trim()
+            }
+          } elseif ($env:TAG -like 'v*') {
+            Write-Output "::warning::CHANGELOG.md has no section '## $version'"
+          }
+          $delimiter = "NOTES_$([guid]::NewGuid().ToString('N'))"
+          "body<<$delimiter`n$section`n$delimiter" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
       - uses: tauri-apps/tauri-action@84b9d35b5fc46c1e45415bdb6144030364f7ebc5 # v0.6.2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -112,6 +137,8 @@ jobs:
           tagName: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || '' }}
           releaseName: ClippiBoy ${{ github.ref_name }}
           releaseBody: |
+            ${{ steps.notes.outputs.body }}
+
             Installer below under *Assets*. Existing installations announce it themselves.
 
             `com.einfabo.clippiboy.streamDeckPlugin` is the Stream Deck plugin — double-click installs it.
