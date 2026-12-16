@@ -2,6 +2,7 @@ import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { api, events, fileUrl, inTauri } from "@/lib/ipc";
 import { clipName, formatDuration, formatSize } from "@/lib/format";
+import { formatTimeLeft, recordingSecondsLeft } from "@/lib/recordingLeft";
 import type {
   AppConfig,
   AudioSource,
@@ -731,10 +732,18 @@ export function Console() {
   /** Die Sitzungszeile unter dem Spielnamen. Jedes Stück fällt für sich weg,
    *  wenn es nichts zu sagen hat: kein Spiel keine Spielzeit, kein Clip keine
    *  Zählung, kein lesbares Laufwerk kein freier Platz. */
+  const recordingLeft = status.recording
+    ? recordingSecondsLeft(status.freeBytes, status.recordingBytes, status.recordingSeconds)
+    : null;
   const session = [
     status.gameSeconds !== null ? sessionTime(status.gameSeconds) : null,
     today > 0 ? `${today} ${today === 1 ? "clip" : "clips"} today` : null,
-    status.freeBytes !== null ? `${formatSize(status.freeBytes)} free` : null,
+    // While recording, how long it can still go says more than the free room.
+    recordingLeft !== null
+      ? formatTimeLeft(recordingLeft)
+      : status.freeBytes !== null
+        ? `${formatSize(status.freeBytes)} free`
+        : null,
   ]
     .filter(Boolean)
     .join(" · ");

@@ -12,6 +12,7 @@ import { useFriends } from "@/lib/friends";
 import { useLinks } from "@/lib/links";
 import { writeShareCard } from "@/lib/shareCardWatch";
 import { clipName, formatAgo, formatDuration, formatSize } from "@/lib/format";
+import { formatTimeLeft, recordingSecondsLeft } from "@/lib/recordingLeft";
 import { fileUrl } from "@/lib/ipc";
 import type { Route } from "@/components/NavBar";
 import { SourceTrouble } from "@/components/SourceTrouble";
@@ -52,6 +53,7 @@ export function Dashboard({ onNavigate }: { onNavigate: (r: Route) => void }) {
     recording,
     recordingSeconds,
     recordingBytes,
+    freeBytes,
     recordingSaving,
     recordingProgress,
     toggleRecording,
@@ -76,6 +78,7 @@ export function Dashboard({ onNavigate }: { onNavigate: (r: Route) => void }) {
       recording: s.recording,
       recordingSeconds: s.recordingSeconds,
       recordingBytes: s.recordingBytes,
+      freeBytes: s.freeBytes,
       recordingSaving: s.recordingSaving,
       recordingProgress: s.recordingProgress,
       toggleRecording: s.toggleRecording,
@@ -86,6 +89,7 @@ export function Dashboard({ onNavigate }: { onNavigate: (r: Route) => void }) {
     })),
   );
   const saving = recordingSaving || recordingProgress !== null;
+  const left = recording ? recordingSecondsLeft(freeBytes, recordingBytes, recordingSeconds) : null;
   // Named as the pad last used goes, else the keyboard's.
   const saveKey = shownHotkey(config, "saveClip");
   // "Just now" has to go by itself: a timer to the minute, and a slow tick so
@@ -329,6 +333,7 @@ export function Dashboard({ onNavigate }: { onNavigate: (r: Route) => void }) {
         {recording && (
           <p className="mt-3 text-xs text-ink-muted tabular-nums">
             ~{formatSize(recordingBytes)}
+            {left !== null && ` · ${formatTimeLeft(left)}`}
           </p>
         )}
       </div>
