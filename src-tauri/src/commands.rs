@@ -3647,6 +3647,13 @@ pub fn app_version(app: tauri::AppHandle) -> String {
 }
 
 /// Look for an update. `None` means already up to date.
+/// The player closed or moved on from a clip: a cam swap it held up by
+/// keeping the file open goes ahead now (`composite::released`).
+#[tauri::command]
+pub fn player_released(id: String) {
+    crate::composite::released(&id);
+}
+
 /// The update found by the hourly check, if any — asked for when the window
 /// starts, because an event sent while it was hidden has nobody listening.
 #[tauri::command]

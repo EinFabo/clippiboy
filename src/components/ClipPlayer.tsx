@@ -247,6 +247,16 @@ export function ClipPlayer({
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => setPortraitDraft(savedPortrait), [clip?.id, savedPortraitKey]);
   useEffect(() => setPortraitOn(false), [clip?.id]);
+  // Leaving a clip (closing, or paging on) lets go of its file. A cam swap
+  // that found it held tries again only every five minutes — tell the core
+  // now, a moment later, once the video element has really closed the file.
+  useEffect(() => {
+    const left = clip?.id;
+    if (!left || !inTauri) return;
+    return () => {
+      window.setTimeout(() => void api.playerReleased(left).catch(() => {}), 1500);
+    };
+  }, [clip?.id]);
   // The areas TikTok and Shorts cover, drawn over the 9:16 preview only.
   const [safeZones, setSafeZones] = useState(false);
   const setClipPortrait = useEngine((s) => s.setClipPortrait);
