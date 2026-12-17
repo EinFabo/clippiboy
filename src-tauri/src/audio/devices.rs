@@ -432,3 +432,47 @@ pub fn list_devices() -> Vec<AudioDevice> {
 pub fn list_processes() -> Vec<AudioProcess> {
     Vec::new()
 }
+
+/// Does Windows keep desktop apps from the microphone? Privacy & security →
+/// Microphone: the switch for every app (`ConsentStore\microphone`, per user
+/// or for the whole machine) or the one for desktop apps (`NonPackaged`).
+/// Capture still opens then and delivers silence — a mic track of nothing,
+/// with no error anywhere.
+#[cfg(windows)]
+pub fn microphone_blocked() -> bool {
+    use windows::core::HSTRING;
+    use windows::Win32::System::Registry::{
+        RegGetValueW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ,
+    };
+    const STORE: &str = r"Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone";
+    let denied = |root: HKEY, key: &str| {
+        let key = HSTRING::from(key);
+        let name = HSTRING::from("Value");
+        let mut buf = [0u16; 16];
+        let mut size = (buf.len() * 2) as u32;
+        let found = unsafe {
+            RegGetValueW(
+                root,
+                &key,
+                &name,
+                RRF_RT_REG_SZ,
+                None,
+                Some(buf.as_mut_ptr() as *mut _),
+                Some(&mut size),
+            )
+        };
+        if found.is_err() {
+            return false;
+        }
+        let len = (size as usize / 2).saturating_sub(1).min(buf.len());
+        String::from_utf16_lossy(&buf[..len]).eq_ignore_ascii_case("Deny")
+    };
+    denied(HKEY_LOCAL_MACHINE, STORE)
+        || denied(HKEY_CURRENT_USER, STORE)
+        || denied(HKEY_CURRENT_USER, &format!(r"{STORE}\NonPackaged"))
+}
+
+#[cfg(not(windows))]
+pub fn microphone_blocked() -> bool {
+    false
+}

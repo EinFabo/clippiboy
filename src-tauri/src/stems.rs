@@ -798,6 +798,7 @@ mod tests {
 
     fn process(label: &str, exe: Option<&str>) -> AudioSource {
         AudioSource {
+            device_name: None,
             id: label.to_lowercase(),
             label: label.into(),
             kind: SourceKind::Process {

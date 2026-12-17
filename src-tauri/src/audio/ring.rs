@@ -34,7 +34,7 @@
 //! time, a good ten milliseconds late.
 
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicI64, AtomicU32, AtomicU64, Ordering};
 
 use parking_lot::Mutex;
 
@@ -81,6 +81,11 @@ pub struct SampleRing {
     /// Peak level of the left and the right channel as f32 bits, so the UI can
     /// read them without a lock. A mono ring feeds both.
     peak: [AtomicU32; 2],
+    /// Where the mixer's last window ended. A block that lands before this
+    /// came too late: its stretch was mixed as silence already.
+    horizon: AtomicI64,
+    /// Frames that came too late since the last [`Self::take_late_frames`].
+    late: AtomicU64,
 }
 
 impl SampleRing {
@@ -96,7 +101,15 @@ impl SampleRing {
             channels,
             capacity,
             peak: [AtomicU32::new(0), AtomicU32::new(0)],
+            horizon: AtomicI64::new(i64::MIN),
+            late: AtomicU64::new(0),
         }
+    }
+
+    /// How many frames landed in stretches the mixer had already read, since
+    /// the last call — dropouts in the clip, counted for the log.
+    pub fn take_late_frames(&self) -> u64 {
+        self.late.swap(0, Ordering::Relaxed)
     }
 
     fn frames_to_100ns(&self, frames: usize) -> i64 {
@@ -173,6 +186,18 @@ impl SampleRing {
             }
         }
 
+        // Where this block now sits, against what the mixer has read.
+        let frames = block.len() / self.channels;
+        let at = inner.start_100ns + self.frames_to_100ns(inner.samples.len() / self.channels);
+        let horizon = self.horizon.load(Ordering::Relaxed);
+        if horizon > at {
+            let late = (horizon - at).min(self.frames_to_100ns(frames));
+            self.late.fetch_add(
+                self.duration_to_frames(late).max(0) as u64,
+                Ordering::Relaxed,
+            );
+        }
+
         inner.samples.extend(block.iter().copied());
 
         if inner.samples.len() > self.capacity {
@@ -192,6 +217,8 @@ impl SampleRing {
     /// against each other with the old "take from the front".
     pub fn read_window(&self, from_100ns: i64, out: &mut [f32]) {
         out.fill(0.0);
+        let end = from_100ns + self.frames_to_100ns(out.len() / self.channels);
+        self.horizon.fetch_max(end, Ordering::Relaxed);
 
         let inner = self.inner.lock();
         if !inner.primed || inner.samples.is_empty() {
@@ -254,6 +281,25 @@ impl SampleRing {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A block that arrives after the mixer read its stretch is counted.
+    #[test]
+    fn a_block_behind_the_mixer_counts_as_late() {
+        let ring = SampleRing::new(48_000, 2);
+        let ms = |n: i64| n * 10_000;
+        // 10 ms at 0, then the mixer reads 0–20 ms.
+        ring.write(&vec![0.1; 480 * 2], 0);
+        let mut out = vec![0.0; 960 * 2];
+        ring.read_window(0, &mut out);
+        assert_eq!(ring.take_late_frames(), 0);
+        // The next 10 ms (10–20 ms) were read as silence already: all late.
+        ring.write(&vec![0.1; 480 * 2], ms(10));
+        assert_eq!(ring.take_late_frames(), 480);
+        assert_eq!(ring.take_late_frames(), 0, "taken");
+        // 20–30 ms is ahead of the mixer: in time.
+        ring.write(&vec![0.1; 480 * 2], ms(20));
+        assert_eq!(ring.take_late_frames(), 0);
+    }
 
     /// Deliberately not 48 kHz: a sample there lasts 208.33 QPC ticks and cannot
     /// be expressed exactly at 100 ns resolution. For the window logic that is

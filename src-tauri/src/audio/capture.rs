@@ -168,6 +168,11 @@ pub struct StreamHandle {
     /// Set as soon as the device has reported unusable timestamps and this stream
     /// has fallen back to the system clock.
     pub fallback_clock: Arc<AtomicBool>,
+    /// Set while a stream that ran once is lost and cannot be opened again —
+    /// the device is still listed, but another program holds it or its
+    /// driver hangs. Until this existed only the log knew: the thread kept
+    /// trying, the track stayed silent, and nothing on screen said so.
+    pub failing: Arc<parking_lot::Mutex<Option<String>>>,
     thread: Option<std::thread::JoinHandle<()>>,
 }
 
@@ -269,11 +274,46 @@ pub(crate) fn wait_in_slices(
     }
 }
 
+/// Held by an audio thread for as long as it runs: the "Audio" class of the
+/// multimedia scheduler on Windows (see `win::AudioPriority`), nothing
+/// elsewhere. The mixer takes one as well as every capture thread.
+pub struct AudioThreadPriority {
+    #[cfg(windows)]
+    _held: Option<win::AudioPriority>,
+}
+
+pub fn audio_thread_priority() -> AudioThreadPriority {
+    AudioThreadPriority {
+        #[cfg(windows)]
+        _held: win::AudioPriority::raise(),
+    }
+}
+
+/// A WASAPI failure in words a player can act on, for the codes that come up
+/// in practice; `None` for anything else, which is then shown as it is.
+pub fn explain_failure(code: i32) -> Option<&'static str> {
+    // The HRESULTs as unsigned, as Windows documents them.
+    match code as u32 {
+        // AUDCLNT_E_DEVICE_INVALIDATED, E_NOTFOUND
+        0x8889_0004 | 0x8007_0490 => Some("the device was unplugged or switched off"),
+        // AUDCLNT_E_DEVICE_IN_USE, AUDCLNT_E_EXCLUSIVE_MODE_NOT_ALLOWED
+        0x8889_000A | 0x8889_000E => Some("another program is using this device on its own"),
+        // E_ACCESSDENIED
+        0x8007_0005 => Some("Windows blocks access to it (Privacy & security settings)"),
+        // AUDCLNT_E_SERVICE_NOT_RUNNING
+        0x8889_0010 => Some("the Windows audio service is not running"),
+        // AUDCLNT_E_ENDPOINT_CREATE_FAILED, AUDCLNT_E_CPUUSAGE_EXCEEDED
+        0x8889_000F | 0x8889_0017 => Some("Windows could not open the device"),
+        _ => None,
+    }
+}
+
 /// Starts capturing one source. An error means the device is gone, the process
 /// has ended or there is no permission — the caller reports that to the UI.
 pub fn start(kind: &SourceKind, ring: Arc<SampleRing>) -> Result<StreamHandle, String> {
     let stop = Arc::new(AtomicBool::new(false));
     let fallback_clock = Arc::new(AtomicBool::new(false));
+    let failing = Arc::new(parking_lot::Mutex::new(None));
 
     #[cfg(windows)]
     {
@@ -281,6 +321,7 @@ pub fn start(kind: &SourceKind, ring: Arc<SampleRing>) -> Result<StreamHandle, S
         let stop_flag = stop.clone();
         let ring_for_thread = ring.clone();
         let fallback_for_thread = fallback_clock.clone();
+        let failing_for_thread = failing.clone();
         let (ready_tx, ready_rx) = std::sync::mpsc::channel::<Result<(), String>>();
 
         let thread = std::thread::Builder::new()
@@ -292,6 +333,7 @@ pub fn start(kind: &SourceKind, ring: Arc<SampleRing>) -> Result<StreamHandle, S
                     ring_for_thread,
                     ready_tx,
                     fallback_for_thread,
+                    failing_for_thread,
                 );
             })
             .map_err(|e| e.to_string())?;
@@ -303,13 +345,14 @@ pub fn start(kind: &SourceKind, ring: Arc<SampleRing>) -> Result<StreamHandle, S
             stop,
             ring,
             fallback_clock,
+            failing,
             thread: Some(thread),
         })
     }
 
     #[cfg(not(windows))]
     {
-        let _ = (kind, &ring, &stop, &fallback_clock);
+        let _ = (kind, &ring, &stop, &fallback_clock, &failing);
         Err("audio capture is only available on Windows".into())
     }
 }
@@ -421,6 +464,47 @@ mod win {
     const FORMAT_FLOAT: u16 = 0x0003;
     /// WAVE_FORMAT_EXTENSIBLE
     const FORMAT_EXTENSIBLE: u16 = 0xFFFE;
+
+    /// The failure as [`explain_failure`] puts it, else Windows' own text.
+    fn describe(err: &windows::core::Error) -> String {
+        match explain_failure(err.code().0) {
+            Some(said) => said.to_string(),
+            None => err.to_string(),
+        }
+    }
+
+    /// The audio threads in the "Audio" class of the multimedia scheduler,
+    /// as OBS and every other capture tool runs them. At normal priority a
+    /// game at full load could hold a reader back past the mixer's 80 ms,
+    /// and its block then landed in a window already mixed as silence.
+    /// Undone when the thread ends; a refusal leaves it at normal priority.
+    pub(crate) struct AudioPriority(HANDLE);
+
+    impl AudioPriority {
+        pub(crate) fn raise() -> Option<Self> {
+            let mut index = 0u32;
+            match unsafe {
+                windows::Win32::System::Threading::AvSetMmThreadCharacteristicsW(
+                    windows::core::w!("Audio"),
+                    &mut index,
+                )
+            } {
+                Ok(handle) => Some(Self(handle)),
+                Err(err) => {
+                    log::debug!("audio thread stays at normal priority: {err}");
+                    None
+                }
+            }
+        }
+    }
+
+    impl Drop for AudioPriority {
+        fn drop(&mut self) {
+            let _ = unsafe {
+                windows::Win32::System::Threading::AvRevertMmThreadCharacteristics(self.0)
+            };
+        }
+    }
 
     /// An event handle that closes itself, so no early return can leak it.
     ///
@@ -763,22 +847,25 @@ mod win {
         ring: Arc<SampleRing>,
         ready: Sender<Result<(), String>>,
         fallback_clock: Arc<AtomicBool>,
+        failing: Arc<parking_lot::Mutex<Option<String>>>,
     ) {
         unsafe {
             let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
         }
+        let _priority = audio_thread_priority();
 
         let mut ready = Some(ready);
         let mut wait = FIRST_RETRY;
 
         while !stop.load(Ordering::Relaxed) {
             let first = ready.is_some();
-            match attempt(kind, &stop, &ring, &fallback_clock, ready.take()) {
+            match attempt(kind, &stop, &ring, &fallback_clock, &failing, ready.take()) {
                 Attempt::Stopped => return,
                 Attempt::Unavailable(err) => {
                     if first {
                         return;
                     }
+                    *failing.lock() = Some(err.clone());
                     log::warn!(
                         "audio source {kind:?} cannot be opened again ({err}) — next try in {wait:?}"
                     );
@@ -804,6 +891,7 @@ mod win {
         stop: &Arc<AtomicBool>,
         ring: &Arc<SampleRing>,
         fallback_clock: &Arc<AtomicBool>,
+        failing: &parking_lot::Mutex<Option<String>>,
         ready: Option<Sender<Result<(), String>>>,
     ) -> Attempt {
         let started = match kind {
@@ -825,10 +913,11 @@ mod win {
         let (client, format) = match started {
             Ok(pair) => pair,
             Err(err) => {
+                let said = describe(&err);
                 if let Some(ready) = ready {
-                    let _ = ready.send(Err(format!("audio source not available: {err}")));
+                    let _ = ready.send(Err(format!("audio source not available: {said}")));
                 }
-                return Attempt::Unavailable(err.to_string());
+                return Attempt::Unavailable(said);
             }
         };
 
@@ -866,11 +955,14 @@ mod win {
         };
 
         if let Err(err) = unsafe { client.Start() } {
+            let said = describe(&err);
             if let Some(ready) = ready {
-                let _ = ready.send(Err(format!("Start: {err}")));
+                let _ = ready.send(Err(format!("audio source not available: {said}")));
             }
-            return Attempt::Unavailable(err.to_string());
+            return Attempt::Unavailable(said);
         }
+        // Open again: whatever kept it from coming back is over.
+        *failing.lock() = None;
         if let Some(ready) = ready {
             if ready.send(Ok(())).is_err() {
                 // `start` has given up (timed out): close the device again.
@@ -1101,6 +1193,27 @@ mod tests {
         let started = std::time::Instant::now();
         assert!(!rest(std::time::Duration::from_millis(120), &stop));
         assert!(started.elapsed() >= std::time::Duration::from_millis(120));
+    }
+
+    #[test]
+    fn the_common_failures_are_said_in_words() {
+        let code = |hex: u32| hex as i32;
+        assert_eq!(
+            explain_failure(code(0x8889_0004)),
+            Some("the device was unplugged or switched off")
+        );
+        assert_eq!(
+            explain_failure(code(0x8889_000A)),
+            Some("another program is using this device on its own")
+        );
+        assert!(explain_failure(code(0x8007_0005))
+            .unwrap()
+            .contains("Privacy"));
+        assert_eq!(
+            explain_failure(code(0x8000_4005)),
+            None,
+            "anything else as it is"
+        );
     }
 
     #[test]

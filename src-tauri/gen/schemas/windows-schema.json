@@ -735,6 +735,12 @@
           "markdownDescription": "Enables the open_clip command without any pre-configured scope."
         },
         {
+          "description": "Enables the open_microphone_privacy command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-open-microphone-privacy",
+          "markdownDescription": "Enables the open_microphone_privacy command without any pre-configured scope."
+        },
+        {
           "description": "Enables the pending_update command without any pre-configured scope.",
           "type": "string",
           "const": "allow-pending-update",
@@ -1471,6 +1477,12 @@
           "type": "string",
           "const": "deny-open-clip",
           "markdownDescription": "Denies the open_clip command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the open_microphone_privacy command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-open-microphone-privacy",
+          "markdownDescription": "Denies the open_microphone_privacy command without any pre-configured scope."
         },
         {
           "description": "Denies the pending_update command without any pre-configured scope.",

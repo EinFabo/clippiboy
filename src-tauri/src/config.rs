@@ -1003,6 +1003,7 @@ mod tests {
 
     fn source(id: &str, kind: SourceKind, enabled: bool) -> AudioSource {
         AudioSource {
+            device_name: None,
             id: id.into(),
             label: id.into(),
             kind,
