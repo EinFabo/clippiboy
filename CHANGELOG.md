@@ -11,6 +11,10 @@ Keep each line short: one change, said from the user's side.
 - A running recording shows about how long it can still go before the drive is full
 - A shorter setup: with one monitor it no longer asks which screen, and Finish fits without scrolling
 - A cam that could not go in while the clip was open in the player goes in right after you close it
+- Audio follows the Windows default: new setups record whatever Windows plays on, and any source can switch to it
+- A headset plugged into another USB port is found again instead of showing "Unplugged"
+- The microphone is only open while the buffer or a recording runs, so Bluetooth headsets keep their full sound
+- Clear notes when Windows blocks the microphone, when sound plays on a device ClippiBoy does not record, or when a source stops
 
 ## 1.1.0
 
