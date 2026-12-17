@@ -84,6 +84,11 @@ test("a device shows its name, a missing one is unplugged", () => {
   });
   assert.equal(
     sourceStatus(src("m", { type: "inputDevice", deviceId: "" }), ctx()).text,
+    "Windows default · Elgato Wave XLR",
+    "following Windows, it says which device that is now",
+  );
+  assert.equal(
+    sourceStatus(src("m", { type: "inputDevice", deviceId: "" }), ctx({ devices: [] })).text,
     "Windows default",
   );
   // Before the first device list nothing can be called unplugged.

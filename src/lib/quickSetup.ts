@@ -1,3 +1,4 @@
+import { deviceAdded } from "./appPicker.ts";
 import { discordKind, hasDiscordSource, runningDiscord } from "./discordSource.ts";
 import type { AudioDevice, AudioProcess, AudioSource, SourceKind } from "./types.ts";
 
@@ -33,13 +34,11 @@ export interface QuickOffer {
 }
 
 export function quickOffer({ devices, sources, processes, appCapture }: QuickFacts): QuickOffer {
-  const has = (type: "outputDevice" | "inputDevice", id: string) =>
-    sources.some((s) => s.kind.type === type && "deviceId" in s.kind && s.kind.deviceId === id);
   const output = devices.find((d) => d.kind === "output" && d.isDefault);
   const input = devices.find((d) => d.kind === "input" && d.isDefault);
   const offer: QuickOffer = {};
-  if (output) offer.output = { device: output, added: has("outputDevice", output.id) };
-  if (input) offer.input = { device: input, added: has("inputDevice", input.id) };
+  if (output) offer.output = { device: output, added: deviceAdded(sources, "outputDevice", output) };
+  if (input) offer.input = { device: input, added: deviceAdded(sources, "inputDevice", input) };
   // Discord has its own track only through per-app capture.
   if (appCapture !== false) {
     const process = runningDiscord(processes);
@@ -49,18 +48,24 @@ export function quickOffer({ devices, sources, processes, appCapture }: QuickFac
   return offer;
 }
 
+/** What Quick setup calls the sources that follow the Windows default. */
+export const FOLLOW_OUTPUT_LABEL = "PC audio";
+export const FOLLOW_INPUT_LABEL = "Microphone";
+
 /**
- * The sources the switches add: the ones on and not in the list yet, named
- * after the device as picking it by hand would, Discord as "Discord".
+ * The sources the switches add: the ones on and not in the list yet, Discord
+ * as "Discord". Output and microphone follow the Windows default rather than
+ * the device that is default now: pinned, a switch to Bluetooth headphones or
+ * other speakers left ClippiBoy recording the old device — silent clips.
  */
 export function quickAdds(facts: QuickFacts, picks: QuickPicks): Array<{ label: string; kind: SourceKind }> {
   const offer = quickOffer(facts);
   const adds: Array<{ label: string; kind: SourceKind }> = [];
   if (picks.output && offer.output && !offer.output.added) {
-    adds.push({ label: offer.output.device.name, kind: { type: "outputDevice", deviceId: offer.output.device.id } });
+    adds.push({ label: FOLLOW_OUTPUT_LABEL, kind: { type: "outputDevice", deviceId: "" } });
   }
   if (picks.input && offer.input && !offer.input.added) {
-    adds.push({ label: offer.input.device.name, kind: { type: "inputDevice", deviceId: offer.input.device.id } });
+    adds.push({ label: FOLLOW_INPUT_LABEL, kind: { type: "inputDevice", deviceId: "" } });
   }
   if (picks.discord && offer.discord?.process && !offer.discord.added) {
     adds.push({ label: "Discord", kind: discordKind(offer.discord.process) });

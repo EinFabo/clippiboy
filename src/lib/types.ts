@@ -63,6 +63,9 @@ export interface AudioSource {
   separateTrack: boolean;
   /** What it carries, for what goes public (Settings → Sharing). */
   role: SourceRole;
+  /** A device source's device name, to find it again under another id
+   *  (another USB port). Kept up to date by the core. */
+  deviceName?: string;
 }
 
 /** Voice chat and music can be left out of share links, Copy for Discord and the channel post. */

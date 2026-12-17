@@ -33,8 +33,15 @@ import { useReorder } from "@/lib/useReorder";
 import { gainText, leftoversMode, sourceStatus } from "@/lib/audioRows";
 import { placeMenu } from "@/lib/menuPlace";
 import { discordKind } from "@/lib/discordSource";
-import { QUICK_PICKS, quickAdds, quickOffer, type QuickPicks } from "@/lib/quickSetup";
-import type { AudioProcess, AudioSource, SourceKind } from "@/lib/types";
+import {
+  FOLLOW_INPUT_LABEL,
+  FOLLOW_OUTPUT_LABEL,
+  QUICK_PICKS,
+  quickAdds,
+  quickOffer,
+  type QuickPicks,
+} from "@/lib/quickSetup";
+import type { AudioDevice, AudioProcess, AudioSource, SourceKind } from "@/lib/types";
 import { announce } from "@/lib/announce";
 import { appRows, deviceAdded } from "@/lib/appPicker";
 import { api, inTauri } from "@/lib/ipc";
@@ -111,7 +118,18 @@ function newSource(label: string, kind: SourceKind): AudioSource {
     solo: false,
     separateTrack: wantsOwnTrack(kind) || voice,
     role: voice ? "voice" : "none",
+    // A device is added under its own name: kept to find it again should it
+    // come back under another id (another USB port).
+    ...("deviceId" in kind && kind.deviceId !== "" ? { deviceName: label } : {}),
   };
+}
+
+/** The "Windows default" row on top of a device list in Pick a source. */
+function followsDefault(sources: AudioSource[], type: "outputDevice" | "inputDevice", now?: AudioDevice) {
+  return (
+    sources.some((s) => s.kind.type === type && "deviceId" in s.kind && s.kind.deviceId === "") ||
+    (!!now && deviceAdded(sources, type, now))
+  );
 }
 
 /**
@@ -333,6 +351,21 @@ export function AudioMixer() {
           icon: <IconPencil className="h-4 w-4" />,
           onSelect: () => setRenaming(source.id),
         },
+        // A device source pinned to one device can follow the Windows default
+        // instead — the way out when Windows moved on to other speakers.
+        ...(("deviceId" in source.kind && source.kind.deviceId !== ""
+          ? [
+              {
+                kind: "item" as const,
+                label: "Follow Windows default",
+                onSelect: () =>
+                  void upsertSource({
+                    ...source,
+                    kind: { ...source.kind, deviceId: "" } as SourceKind,
+                  }),
+              },
+            ]
+          : [])),
         {
           kind: "item",
           label: "Voice chat",
@@ -810,6 +843,8 @@ function AddSourceList({
   );
   const outputs = devices.filter((d) => d.kind === "output");
   const inputs = devices.filter((d) => d.kind === "input");
+  const defaultOutput = outputs.find((d) => d.isDefault);
+  const defaultInput = inputs.find((d) => d.isDefault);
 
   // The list is measured at its natural size, so a tab change re-places it.
   useLayoutEffect(() => {
@@ -1001,6 +1036,15 @@ function AddSourceList({
         ) : (
           <>
             {heading("Outputs (loopback)")}
+            {outputs.length > 0 &&
+              entry(
+                "follow-output",
+                FOLLOW_OUTPUT_LABEL,
+                `Windows default${defaultOutput ? ` · ${defaultOutput.name}` : ""}`,
+                { type: "outputDevice", deviceId: "" },
+                <IconSpeaker className="h-4 w-4" />,
+                followsDefault(sources, "outputDevice", defaultOutput),
+              )}
             {outputs.length === 0
               ? empty
               : outputs.map((d) =>
@@ -1014,6 +1058,15 @@ function AddSourceList({
                   ),
                 )}
             {heading("Inputs")}
+            {inputs.length > 0 &&
+              entry(
+                "follow-input",
+                FOLLOW_INPUT_LABEL,
+                `Windows default${defaultInput ? ` · ${defaultInput.name}` : ""}`,
+                { type: "inputDevice", deviceId: "" },
+                <IconMic className="h-4 w-4" />,
+                followsDefault(sources, "inputDevice", defaultInput),
+              )}
             {inputs.length === 0
               ? empty
               : inputs.map((d) =>
