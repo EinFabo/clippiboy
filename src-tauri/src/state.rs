@@ -1308,6 +1308,17 @@ impl AppState {
         self.buffer_wanted.load(std::sync::atomic::Ordering::SeqCst)
     }
 
+    /// Do the buffer or a recording want the sound sources? Read on the 50 ms
+    /// tick, so never waiting: a lock held by a starting recording counts as
+    /// one — that is what it is about to be.
+    pub fn audio_needed(&self) -> bool {
+        self.buffer_wanted()
+            || self
+                .recorder
+                .try_lock()
+                .is_none_or(|recorder| recorder.is_some())
+    }
+
     /// Is a recording started by hand running right now?
     pub fn is_recording(&self) -> bool {
         self.recorder.lock().is_some()
@@ -2891,6 +2902,7 @@ mod tests {
 
     fn mic(id: &str) -> AudioSource {
         AudioSource {
+            device_name: None,
             id: id.into(),
             label: "Mic".into(),
             kind: crate::model::SourceKind::InputDevice {

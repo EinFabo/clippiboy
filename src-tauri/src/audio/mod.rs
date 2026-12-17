@@ -1143,9 +1143,15 @@ pub fn configuration_warnings(
             // label naming one particular channel — so the label promised the
             // GoXLR's System output and the source recorded whatever Windows
             // had made default. Nothing failed, nothing was said.
+            // Only a label that names *another* device of this kind promises
+            // something else: "PC audio" or "Microphone", as Quick setup names
+            // the sources that follow Windows on purpose, promise nothing.
             let default_name = here.clone().find(|d| d.is_default).map(|d| d.name.as_str());
+            let names_another = here
+                .clone()
+                .any(|d| !d.is_default && !d.name.is_empty() && source.label.contains(&d.name));
             match default_name {
-                Some(name) if !source.label.contains(name) => {
+                Some(name) if names_another && !source.label.contains(name) => {
                     out.insert(
                         source.id.clone(),
                         format!(
@@ -1166,9 +1172,143 @@ pub fn configuration_warnings(
                 "this device is not connected — the track stays silent until it is back"
                     .to_string(),
             );
+            continue;
+        }
+
+        // The one source of its kind, pinned to a device Windows has moved
+        // away from: Bluetooth headphones switched on, the speakers picked in
+        // the taskbar, a dock. Sound now plays where nothing records it, and
+        // the pinned device, still there, records silence. With several
+        // sources of a kind (a GoXLR's channels) the pinning is on purpose.
+        let alone = sources
+            .iter()
+            .filter(|other| other.enabled)
+            .filter(|other| {
+                matches!(
+                    (&other.kind, &kind),
+                    (SourceKind::OutputDevice { .. }, DeviceKind::Output)
+                        | (SourceKind::InputDevice { .. }, DeviceKind::Input)
+                )
+            })
+            .count()
+            == 1;
+        let default = here.clone().find(|d| d.is_default);
+        if let Some(default) = default.filter(|d| alone && d.id != device_id) {
+            let what = match kind {
+                DeviceKind::Output => "Windows plays sound on",
+                DeviceKind::Input => "Windows uses the microphone",
+            };
+            out.insert(
+                source.id.clone(),
+                format!(
+                    "{what} '{}' now, not on this device — switch the source to \
+                     \"Windows default\" to follow it",
+                    default.name
+                ),
+            );
         }
     }
     out
+}
+
+/// The note on every switched-on microphone source while Windows keeps
+/// desktop apps from the microphone (`devices::microphone_blocked`).
+pub fn microphone_notes(sources: &[AudioSource], blocked: bool) -> HashMap<String, String> {
+    if !blocked {
+        return HashMap::new();
+    }
+    sources
+        .iter()
+        .filter(|s| s.enabled && matches!(s.kind, SourceKind::InputDevice { .. }))
+        .map(|s| (s.id.clone(), MICROPHONE_BLOCKED.to_string()))
+        .collect()
+}
+
+/// What [`microphone_notes`] says; the UI offers the privacy page beside it.
+pub const MICROPHONE_BLOCKED: &str = "Windows blocks the microphone for desktop apps — this track \
+     stays silent. Turn on \"Let desktop apps access your microphone\" in Privacy & security";
+
+/// A device name without what Windows adds when the same device comes up as
+/// a second instance ("2- Headset (…)"), for comparing.
+fn plain_device_name(name: &str) -> String {
+    let name = name.trim();
+    let rest = name
+        .split_once("- ")
+        .filter(|(number, _)| !number.is_empty() && number.chars().all(|c| c.is_ascii_digit()))
+        .map_or(name, |(_, rest)| rest);
+    rest.trim().to_lowercase()
+}
+
+/// Device sources whose device is gone but came back under another id — a
+/// USB headset in another port is a new endpoint to Windows, and the source
+/// read "Unplugged" until it was picked again by hand. Found by the name
+/// stored with the source (`device_name`, else the label it was added with),
+/// and only where exactly one device of that kind bears it and no other
+/// source records that one already. (source id, the new device id).
+pub fn device_rebinds(
+    sources: &[AudioSource],
+    devices: &[crate::model::AudioDevice],
+) -> Vec<(String, String)> {
+    use crate::model::DeviceKind;
+    let mut out = Vec::new();
+    for source in sources {
+        let (device_id, kind) = match &source.kind {
+            SourceKind::OutputDevice { device_id } => (device_id, DeviceKind::Output),
+            SourceKind::InputDevice { device_id } => (device_id, DeviceKind::Input),
+            _ => continue,
+        };
+        let here: Vec<_> = devices.iter().filter(|d| d.kind == kind).collect();
+        // Following Windows, still there, or nothing listed (a failed
+        // enumeration): nothing to find.
+        if device_id.is_empty() || here.is_empty() || here.iter().any(|d| &d.id == device_id) {
+            continue;
+        }
+        let wanted = plain_device_name(source.device_name.as_deref().unwrap_or(&source.label));
+        if wanted.is_empty() {
+            continue;
+        }
+        let mut matching = here.iter().filter(|d| plain_device_name(&d.name) == wanted);
+        let (Some(found), None) = (matching.next(), matching.next()) else {
+            continue;
+        };
+        let taken = sources.iter().any(|other| match &other.kind {
+            SourceKind::OutputDevice { device_id } | SourceKind::InputDevice { device_id } => {
+                device_id == &found.id
+            }
+            _ => false,
+        });
+        if !taken {
+            out.push((source.id.clone(), found.id.clone()));
+        }
+    }
+    out
+}
+
+/// Device sources whose stored `device_name` is missing or out of date
+/// while their device is there: (source id, the name now).
+pub fn device_names(
+    sources: &[AudioSource],
+    devices: &[crate::model::AudioDevice],
+) -> Vec<(String, String)> {
+    use crate::model::DeviceKind;
+    sources
+        .iter()
+        .filter_map(|source| {
+            let (device_id, kind) = match &source.kind {
+                SourceKind::OutputDevice { device_id } => (device_id, DeviceKind::Output),
+                SourceKind::InputDevice { device_id } => (device_id, DeviceKind::Input),
+                _ => return None,
+            };
+            if device_id.is_empty() {
+                return None;
+            }
+            let device = devices
+                .iter()
+                .find(|d| d.kind == kind && &d.id == device_id)?;
+            (!device.name.is_empty() && source.device_name.as_deref() != Some(&device.name))
+                .then(|| (source.id.clone(), device.name.clone()))
+        })
+        .collect()
 }
 
 /// The switched-on sources whose own device is not connected: a microphone
@@ -1233,6 +1373,7 @@ mod tests {
 
     fn source(id: &str, solo: bool, muted: bool, separate: bool) -> AudioSource {
         AudioSource {
+            device_name: None,
             id: id.into(),
             label: id.into(),
             kind: SourceKind::InputDevice {
@@ -1441,7 +1582,10 @@ mod tests {
             "System (TC-HELICON GoXLR Mini)",
             output(""),
         )];
-        let devices = vec![device("dev-1", "Speakers (Realtek)", true)];
+        let devices = vec![
+            device("dev-1", "Speakers (Realtek)", true),
+            device("dev-2", "System (TC-HELICON GoXLR Mini)", false),
+        ];
         let notes = configuration_warnings(&sources, &devices, false, true);
         assert!(notes.contains_key("sys"), "the mismatch has to be said");
         assert!(notes["sys"].contains("Speakers (Realtek)"));
@@ -1453,6 +1597,111 @@ mod tests {
         let sources = vec![labelled("sys", "Speakers (Realtek)", output(""))];
         let devices = vec![device("dev-1", "Speakers (Realtek)", true)];
         assert!(configuration_warnings(&sources, &devices, false, true).is_empty());
+    }
+
+    /// Quick setup's own followers name no device: nothing to warn about.
+    #[test]
+    fn a_follower_named_plainly_stays_quiet() {
+        let sources = vec![labelled("pc", "PC audio", output(""))];
+        let devices = vec![
+            device("dev-1", "Speakers (Realtek)", true),
+            device("dev-2", "Headphones (Arctis)", false),
+        ];
+        assert!(configuration_warnings(&sources, &devices, false, true).is_empty());
+    }
+
+    /// The one output source, pinned, while Windows plays elsewhere.
+    #[test]
+    fn a_lone_source_on_a_device_windows_left_is_flagged() {
+        let sources = vec![labelled("pc", "Speakers (Realtek)", output("dev-1"))];
+        let devices = vec![
+            device("dev-1", "Speakers (Realtek)", false),
+            device("dev-2", "Headphones (Arctis)", true),
+        ];
+        let notes = configuration_warnings(&sources, &devices, false, true);
+        assert!(notes["pc"].contains("Headphones (Arctis)"), "{notes:?}");
+        // Still the default: quiet.
+        let devices = vec![device("dev-1", "Speakers (Realtek)", true)];
+        assert!(configuration_warnings(&sources, &devices, false, true).is_empty());
+        // Several outputs (a GoXLR's channels): pinned on purpose.
+        let sources = vec![
+            labelled("game", "Game (GoXLR)", output("dev-1")),
+            labelled("music", "Music (GoXLR)", output("dev-3")),
+        ];
+        let devices = vec![
+            device("dev-1", "Game (GoXLR)", false),
+            device("dev-3", "Music (GoXLR)", false),
+            device("dev-2", "System (GoXLR)", true),
+        ];
+        assert!(configuration_warnings(&sources, &devices, false, true).is_empty());
+    }
+
+    /// A headset in another USB port comes back under a new id and the same
+    /// name, or with Windows' "2- " in front.
+    #[test]
+    fn a_device_back_under_another_id_is_found_by_its_name() {
+        let mut headset = labelled("hs", "My headset", output("old-id"));
+        headset.device_name = Some("Headphones (HyperX Cloud)".into());
+        let devices = vec![
+            device("dev-1", "Speakers (Realtek)", true),
+            device("new-id", "2- Headphones (HyperX Cloud)", false),
+        ];
+        assert_eq!(
+            device_rebinds(&[headset.clone()], &devices),
+            vec![("hs".to_string(), "new-id".to_string())]
+        );
+        // Without a stored name, the label it was added with.
+        let plain = labelled("hs", "Headphones (HyperX Cloud)", output("old-id"));
+        assert_eq!(device_rebinds(&[plain], &devices).len(), 1);
+        // Two of the same name: no guessing.
+        let twins = vec![
+            device("a", "Headphones (HyperX Cloud)", false),
+            device("b", "Headphones (HyperX Cloud)", false),
+        ];
+        assert!(device_rebinds(&[headset.clone()], &twins).is_empty());
+        // Already recorded by another source: left alone.
+        let other = labelled("x", "Other", output("new-id"));
+        assert!(device_rebinds(&[headset.clone(), other], &devices).is_empty());
+        // Still there, following Windows, or nothing listed: nothing to do.
+        let there = labelled("s", "Speakers (Realtek)", output("dev-1"));
+        assert!(device_rebinds(&[there], &devices).is_empty());
+        assert!(device_rebinds(&[labelled("f", "PC audio", output(""))], &devices).is_empty());
+        assert!(device_rebinds(&[headset], &[]).is_empty());
+    }
+
+    #[test]
+    fn a_blocked_microphone_is_said_on_every_mic_source() {
+        let mic = |id: &str| {
+            labelled(
+                id,
+                "Mic",
+                SourceKind::InputDevice {
+                    device_id: "".into(),
+                },
+            )
+        };
+        let mut off = mic("off");
+        off.enabled = false;
+        let sources = vec![mic("a"), off, labelled("pc", "PC audio", output(""))];
+        let notes = microphone_notes(&sources, true);
+        assert_eq!(notes.keys().collect::<Vec<_>>(), vec!["a"]);
+        assert!(microphone_notes(&sources, false).is_empty());
+    }
+
+    #[test]
+    fn the_device_name_is_kept_up_to_date() {
+        let mut known = labelled("a", "A", output("dev-1"));
+        known.device_name = Some("Speakers (Realtek)".into());
+        let unknown = labelled("b", "B", output("dev-2"));
+        let gone = labelled("c", "C", output("dev-9"));
+        let devices = vec![
+            device("dev-1", "Speakers (Realtek)", true),
+            device("dev-2", "Headphones", false),
+        ];
+        assert_eq!(
+            device_names(&[known, unknown, gone], &devices),
+            vec![("b".to_string(), "Headphones".to_string())]
+        );
     }
 
     #[test]

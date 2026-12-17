@@ -43,6 +43,12 @@ pub struct AudioEngine {
     /// Present only while application sources make the leftovers; tells the
     /// engine at once when an application opens an audio session.
     watcher: Mutex<Option<crate::audio::watch::Watcher>>,
+    /// Does anything need the sources right now — the buffer, a recording, or
+    /// a window showing their levels? Off, no stream runs: an open microphone
+    /// around the clock showed as "in use" in Windows the whole day, and held
+    /// a Bluetooth headset in its hands-free profile, game sound in mono,
+    /// for as long as ClippiBoy sat in the tray.
+    live: std::sync::atomic::AtomicBool,
 }
 
 fn fingerprint(kind: &SourceKind) -> String {
@@ -199,6 +205,38 @@ impl AudioEngine {
         self.refresh(sources, game_pid, true);
     }
 
+    /// Say whether the sources are needed (see `live`). A change brings the
+    /// streams up or down at once; `true` when it was one.
+    pub fn set_live(self: &Arc<Self>, live: bool) -> bool {
+        if self.live.swap(live, Ordering::SeqCst) == live {
+            return false;
+        }
+        log::info!(
+            "audio sources {}",
+            if live {
+                "opened"
+            } else {
+                "closed — nothing needs them"
+            }
+        );
+        // A refresh already running read the old answer: wait it out rather
+        // than leave the change to the next tick two seconds on.
+        let engine = self.clone();
+        std::thread::spawn(move || {
+            for _ in 0..20 {
+                let request = engine.last_request.lock().clone();
+                let Some((sources, game_pid)) = request else {
+                    return;
+                };
+                if engine.refresh(sources, game_pid, true) {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+        });
+        true
+    }
+
     /// `false` when dropped because another refresh is running.
     fn refresh(
         self: &Arc<Self>,
@@ -215,6 +253,12 @@ impl AudioEngine {
         }
         let engine = self.clone();
         std::thread::spawn(move || {
+            // Nothing needs them: every stream goes, and with it the watcher.
+            let sources = if engine.live.load(Ordering::SeqCst) {
+                sources
+            } else {
+                Vec::new()
+            };
             // A "Windows default" source is pinned to the device that is the
             // default right now, so its stream key changes with the default and
             // the two-second tick restarts it on the new device.
@@ -330,8 +374,34 @@ impl AudioEngine {
         }
     }
 
+    /// Sources that cannot record: the ones that failed to start, and the
+    /// ones that ran, were lost and do not come back (`StreamHandle::failing`)
+    /// — the device is still listed, so nothing else would say so.
     pub fn errors(&self) -> HashMap<String, String> {
-        self.errors.lock().clone()
+        let mut out = self.errors.lock().clone();
+        for run in self.running.lock().values() {
+            let failing = run
+                .handle
+                .as_ref()
+                .and_then(|handle| handle.failing.lock().clone());
+            if let Some(err) = failing {
+                out.entry(run.source_id.clone())
+                    .or_insert_with(|| format!("stopped and cannot be opened again: {err}"));
+            }
+        }
+        out
+    }
+
+    /// How much audio came too late for the mixer since the last call, in
+    /// milliseconds, over all streams — each is a dropout in the clip.
+    pub fn take_late_ms(&self) -> u64 {
+        let frames: u64 = self
+            .running
+            .lock()
+            .values()
+            .map(|run| run.ring.take_late_frames())
+            .sum();
+        frames * 1000 / SAMPLE_RATE as u64
     }
 
     /// Which source is tapping which process, the other way round from
@@ -591,6 +661,7 @@ mod tests {
 
     fn mixer_source(id: &str, gain_db: f32, separate_track: bool) -> AudioSource {
         AudioSource {
+            device_name: None,
             id: id.into(),
             label: id.into(),
             kind: SourceKind::InputDevice {

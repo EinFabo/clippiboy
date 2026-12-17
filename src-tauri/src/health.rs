@@ -439,6 +439,7 @@ mod tests {
             solo: false,
             separate_track: false,
             role: SourceRole::default(),
+            device_name: None,
         };
         let sources = vec![
             source("mic", true, false),

@@ -750,7 +750,7 @@ impl Shared {
             "pipeline: {:.1} fps measured (of {} configured), frames={} dropped={} \
              repeated={} new={} (last new frame {}) clock-overruns={} | encoder {} µs/frame \
              this second, worst {} µs, in-flight={} submit-waits={} ({} ms lost) | ring {:.1}s \
-             {:.1} MB",
+             {:.1} MB | audio late {} ms",
             health.fps,
             self.fps,
             health.frames,
@@ -769,6 +769,7 @@ impl Shared {
             health.submit_wait_ms,
             health.ring_seconds,
             health.ring_bytes as f64 / 1_048_576.0,
+            self.audio.take_late_ms(),
         )
     }
 
@@ -1137,6 +1138,9 @@ impl MixClock {
 
 /// The mixer: produces gapless consecutive audio windows on the QPC axis.
 fn mix_loop(shared: Arc<Shared>, stop: Arc<AtomicBool>) {
+    // A mixer held back at full load mixes late, and what arrives meanwhile
+    // has to wait in the rings: the same priority as the capture threads.
+    let _priority = crate::audio::capture::audio_thread_priority();
     let mut sources = shared.sources.lock().clone();
     let mut generation = shared.sources_generation.load(Ordering::Relaxed);
 
@@ -1997,6 +2001,7 @@ mod tests {
 
     fn source(id: &str, label: &str, separate: bool) -> AudioSource {
         AudioSource {
+            device_name: None,
             id: id.into(),
             label: label.into(),
             kind: crate::model::SourceKind::InputDevice {

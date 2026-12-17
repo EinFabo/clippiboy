@@ -2009,6 +2009,121 @@ fn refresh_free_bytes(state: &AppState) {
         .store(free, std::sync::atomic::Ordering::Relaxed);
 }
 
+/// See the call on the two-second tick. One at a time: a check still hanging
+/// in a driver is not joined by a second one every two seconds.
+fn check_sources_async(handle: &tauri::AppHandle, game_held: bool) {
+    static CHECKING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if CHECKING.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        return;
+    }
+    let handle = handle.clone();
+    std::thread::spawn(move || {
+        let _checking = state::FlagGuard::raise(&CHECKING);
+        check_sources(&handle, game_held);
+    });
+}
+
+fn check_sources(handle: &tauri::AppHandle, game_held: bool) {
+    let state = handle.state::<AppState>();
+    {
+        let sources = state.config_snapshot().sources;
+        let devices = audio::devices::list_devices();
+        // A device back under another id is taken up again, and every device
+        // source keeps the name to find it by. Read again right before the
+        // write, as below, so an edit made meanwhile is never overwritten.
+        let rebinds = audio::device_rebinds(&sources, &devices);
+        let names = audio::device_names(&sources, &devices);
+        for (id, change) in rebinds
+            .into_iter()
+            .map(|(id, device)| (id, Ok::<String, String>(device)))
+            .chain(names.into_iter().map(|(id, name)| (id, Err(name))))
+        {
+            let now = state.config_snapshot().sources;
+            let Some(mut source) = now.into_iter().find(|s| s.id == id) else {
+                continue;
+            };
+            match change {
+                Ok(device) => {
+                    log::info!(
+                        "audio source '{}': its device is back under another id — following it",
+                        source.label
+                    );
+                    match &mut source.kind {
+                        model::SourceKind::OutputDevice { device_id }
+                        | model::SourceKind::InputDevice { device_id } => *device_id = device,
+                        _ => continue,
+                    }
+                }
+                Err(name) => source.device_name = Some(name),
+            }
+            if let Ok(config) = state.update_source(source, None) {
+                commands::tell_main(handle, &config);
+            }
+        }
+        let mut notes =
+            audio::configuration_warnings(&sources, &devices, game_held, state.is_buffering());
+        *state.audio_gone.lock() = audio::disconnected(&sources, &devices);
+        // The ones for the mixer's rows alone (`audio::Note`).
+        let mut mixer_notes = std::collections::HashMap::new();
+        // One process snapshot, and only where an application source
+        // asks for it.
+        if sources.iter().any(|s| {
+            s.enabled
+                && matches!(
+                    s.kind,
+                    model::SourceKind::Game | model::SourceKind::Process { .. }
+                )
+        }) {
+            let tree = audio::devices::process_tree();
+            let own = std::process::id();
+            for (id, note) in audio::missing_app_notes(
+                &sources,
+                state.game_pid(),
+                &tree,
+                own,
+                state.is_buffering(),
+            ) {
+                if note.mixer_only {
+                    mixer_notes.insert(id, note.text);
+                } else {
+                    notes.insert(id, note.text);
+                }
+            }
+            // A source an older version stored under a web view's
+            // name follows its host application from now on — read
+            // again right before the write, so an edit made since
+            // the snapshot is never overwritten with a stale copy.
+            for (id, pid, exe, label) in
+                audio::helper_migrations(&sources, &tree, own, audio::app_capture_ok())
+            {
+                let Some(before) = sources.iter().find(|s| s.id == id) else {
+                    continue;
+                };
+                let now = state.config_snapshot().sources;
+                let Some(source) = audio::migrated_source(
+                    before,
+                    now.iter().find(|s| s.id == id),
+                    pid,
+                    exe,
+                    label,
+                ) else {
+                    continue;
+                };
+                if let Ok(config) = state.update_source(source, None) {
+                    commands::tell_main(handle, &config);
+                }
+            }
+        }
+        notes.extend(audio::app_capture_notes(&sources, audio::app_capture_ok()));
+        notes.extend(audio::microphone_notes(
+            &sources,
+            audio::devices::microphone_blocked(),
+        ));
+        *state.source_notes.lock() = notes;
+        *state.mixer_notes.lock() = mixer_notes;
+    }
+}
+
 /// Below this much free room a recording does not start at all.
 pub const RECORDING_MIN_START_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 /// What has to stay free beyond the recording itself: stopping writes the
@@ -2224,6 +2339,11 @@ fn spawn_ui_updates(app: &tauri::AppHandle) {
                 watched = window_awake(&handle, "main");
                 console_watched = window_awake(&handle, console::LABEL);
             }
+            // The sources run only while something needs them: the buffer, a
+            // recording, or a window that shows their levels.
+            state
+                .audio
+                .set_live(state.audio_needed() || watched || console_watched);
             let logging = std::env::var("CLIPPIBOY_LOG_LEVELS").is_ok();
             if watched || console_watched || logging {
                 let levels = state.audio.levels(&sources);
@@ -2279,74 +2399,12 @@ fn spawn_ui_updates(app: &tauri::AppHandle) {
                     .audio
                     .refresh_async(state.config_snapshot().sources, state.game_pid());
                 // What is wrong with the sources as configured — a device that
-                // is gone, or one whose label promises a channel it does not
-                // actually record. Worked out here rather than on the emit,
-                // because it has to enumerate the endpoints.
-                {
-                    let sources = state.config_snapshot().sources;
-                    let devices = audio::devices::list_devices();
-                    let mut notes = audio::configuration_warnings(
-                        &sources,
-                        &devices,
-                        tick_game.held.is_some(),
-                        state.is_buffering(),
-                    );
-                    *state.audio_gone.lock() = audio::disconnected(&sources, &devices);
-                    // The ones for the mixer's rows alone (`audio::Note`).
-                    let mut mixer_notes = std::collections::HashMap::new();
-                    // One process snapshot, and only where an application source
-                    // asks for it.
-                    if sources.iter().any(|s| {
-                        s.enabled
-                            && matches!(
-                                s.kind,
-                                model::SourceKind::Game | model::SourceKind::Process { .. }
-                            )
-                    }) {
-                        let tree = audio::devices::process_tree();
-                        let own = std::process::id();
-                        for (id, note) in audio::missing_app_notes(
-                            &sources,
-                            state.game_pid(),
-                            &tree,
-                            own,
-                            state.is_buffering(),
-                        ) {
-                            if note.mixer_only {
-                                mixer_notes.insert(id, note.text);
-                            } else {
-                                notes.insert(id, note.text);
-                            }
-                        }
-                        // A source an older version stored under a web view's
-                        // name follows its host application from now on — read
-                        // again right before the write, so an edit made since
-                        // the snapshot is never overwritten with a stale copy.
-                        for (id, pid, exe, label) in
-                            audio::helper_migrations(&sources, &tree, own, audio::app_capture_ok())
-                        {
-                            let Some(before) = sources.iter().find(|s| s.id == id) else {
-                                continue;
-                            };
-                            let now = state.config_snapshot().sources;
-                            let Some(source) = audio::migrated_source(
-                                before,
-                                now.iter().find(|s| s.id == id),
-                                pid,
-                                exe,
-                                label,
-                            ) else {
-                                continue;
-                            };
-                            if let Ok(config) = state.update_source(source, None) {
-                                commands::tell_main(&handle, &config);
-                            }
-                        }
-                    }
-                    notes.extend(audio::app_capture_notes(&sources, audio::app_capture_ok()));
-                    *state.source_notes.lock() = notes;
-                    *state.mixer_notes.lock() = mixer_notes;
-                }
+                // is gone, one moved to another port, one Windows no longer
+                // plays on. On a thread of its own: it enumerates the endpoints
+                // and the processes, and a hanging audio driver (a mixer
+                // daemon restarting) held game detection, the automatic buffer
+                // and every warning on this thread for as long as it hung.
+                check_sources_async(&handle, tick_game.held.is_some());
                 apply_auto_buffer(&handle, tick_game.playing, tick_game.held.is_some());
                 // The windows first: the buffer's restart announces itself with
                 // a banner, and that should already stand on the right screen.
@@ -2883,6 +2941,7 @@ pub fn run() {
             commands::cam_preview_frame,
             commands::set_facecam_enabled,
             commands::open_camera_privacy,
+            commands::open_microphone_privacy,
             commands::retry_camera,
             commands::set_virtual_camera,
             commands::remove_virtual_camera,

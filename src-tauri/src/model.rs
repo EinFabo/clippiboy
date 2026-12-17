@@ -100,6 +100,12 @@ pub struct AudioSource {
     /// copy, so setting a role turns the track on.
     #[serde(default)]
     pub role: SourceRole,
+    /// The device's name as Windows gave it, for a device source: to find
+    /// it again when it comes back under another id — a USB headset in
+    /// another port is a new endpoint to Windows. Kept up to date while the
+    /// device is there (`audio::device_names`); `None` before that.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device_name: Option<String>,
 }
 
 fn default_true() -> bool {

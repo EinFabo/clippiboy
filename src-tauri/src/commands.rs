@@ -971,6 +971,15 @@ pub fn open_camera_privacy(app: tauri::AppHandle) -> Result<()> {
         .map_err(|err| err.to_string())
 }
 
+/// Windows' microphone privacy page, for a microphone it blocks.
+#[tauri::command]
+pub fn open_microphone_privacy(app: tauri::AppHandle) -> Result<()> {
+    use tauri_plugin_opener::OpenerExt;
+    app.opener()
+        .open_url("ms-settings:privacy-microphone", None::<&str>)
+        .map_err(|err| err.to_string())
+}
+
 /// "Retry" while another app holds the camera.
 #[tauri::command]
 pub fn retry_camera(state: State<'_, AppState>) {
