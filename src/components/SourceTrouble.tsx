@@ -3,6 +3,11 @@ import { useEngine } from "@/store";
 import { Card } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
 import { cn } from "@/lib/cn";
+import { api, inTauri } from "@/lib/ipc";
+
+/** How the core's note for a microphone Windows blocks begins
+ *  (`audio::MICROPHONE_BLOCKED`): the card then offers the privacy page. */
+const MIC_BLOCKED = "Windows blocks the microphone";
 
 /**
  * What is currently wrong with the audio sources — shown where recording
@@ -38,6 +43,7 @@ export function SourceTrouble({
   if (broken.length === 0 && odd.length === 0) return null;
 
   const severe = broken.length > 0;
+  const micBlocked = odd.some((s) => sourceWarnings[s.id]?.startsWith(MIC_BLOCKED));
   return (
     <Card
       className={cn(
@@ -60,9 +66,15 @@ export function SourceTrouble({
           </p>
         ))}
       </div>
-      <Button size="sm" className="shrink-0" onClick={onOpenMixer}>
-        Open mixer
-      </Button>
+      {micBlocked ? (
+        <Button size="sm" className="shrink-0" onClick={() => inTauri && void api.openMicrophonePrivacy()}>
+          Open privacy settings
+        </Button>
+      ) : (
+        <Button size="sm" className="shrink-0" onClick={onOpenMixer}>
+          Open mixer
+        </Button>
+      )}
     </Card>
   );
 }

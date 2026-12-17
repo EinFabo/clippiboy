@@ -29,11 +29,16 @@ const facts = (over: Partial<QuickFacts> = {}): QuickFacts => ({
   ...over,
 });
 
-test("a fresh install gets the default output and microphone, named after them", () => {
+test("a fresh install follows the Windows default output and microphone", () => {
   assert.deepEqual(quickAdds(facts(), QUICK_PICKS), [
-    { label: "Name spk", kind: { type: "outputDevice", deviceId: "spk" } },
-    { label: "Name mic", kind: { type: "inputDevice", deviceId: "mic" } },
+    { label: "PC audio", kind: { type: "outputDevice", deviceId: "" } },
+    { label: "Microphone", kind: { type: "inputDevice", deviceId: "" } },
   ]);
+});
+
+test("a source that follows the default counts as the default device added", () => {
+  const sources = [src({ type: "outputDevice", deviceId: "" })];
+  assert.equal(quickOffer(facts({ sources })).output?.added, true);
 });
 
 test("a switch turned off is left out", () => {

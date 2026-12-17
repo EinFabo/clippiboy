@@ -121,9 +121,15 @@ export function sourceStatus(source: AudioSource, ctx: StatusContext): SourceSta
         status = { text: "Unplugged", tone: "warn" };
         break;
       }
+      // Following Windows: which device that is right now.
+      const followed = ctx.devices.find(
+        (d) => d.isDefault && d.kind === (kind.type === "outputDevice" ? "output" : "input"),
+      );
       const name =
         kind.deviceId === ""
-          ? "Windows default"
+          ? followed
+            ? `Windows default · ${followed.name}`
+            : "Windows default"
           : (ctx.devices.find((d) => d.id === kind.deviceId)?.name ?? kind.deviceId);
       status = {
         text:
