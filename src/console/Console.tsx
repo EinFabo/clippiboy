@@ -87,6 +87,8 @@ const RESTING: EngineStatus = {
   recording: false,
   recordingSeconds: 0,
   recordingBytes: 0,
+  recordingDiskBytes: 0,
+  recordingRoomNeeded: null,
   screenFallback: null,
   cam: null,
   vcam: null,
@@ -733,7 +735,12 @@ export function Console() {
    *  wenn es nichts zu sagen hat: kein Spiel keine Spielzeit, kein Clip keine
    *  Zählung, kein lesbares Laufwerk kein freier Platz. */
   const recordingLeft = status.recording
-    ? recordingSecondsLeft(status.freeBytes, status.recordingBytes, status.recordingSeconds)
+    ? recordingSecondsLeft(
+        status.freeBytes,
+        status.recordingDiskBytes,
+        status.recordingRoomNeeded ?? null,
+        status.recordingSeconds,
+      )
     : null;
   const session = [
     status.gameSeconds !== null ? sessionTime(status.gameSeconds) : null,

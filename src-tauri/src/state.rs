@@ -1031,6 +1031,8 @@ impl AppState {
             recording: false,
             recording_seconds: 0.0,
             recording_bytes: 0,
+            recording_disk_bytes: 0,
+            recording_room_needed: None,
             screen_fallback: None,
             cam: None,
             vcam: None,
@@ -1319,6 +1321,12 @@ impl AppState {
                 .is_none_or(|recorder| recorder.is_some())
     }
 
+    /// Is the capture being started, stopped or restarted right now? Never
+    /// waits.
+    pub fn audio_in_transition(&self) -> bool {
+        self.lifecycle.is_locked()
+    }
+
     /// Is a recording started by hand running right now?
     pub fn is_recording(&self) -> bool {
         self.recorder.lock().is_some()
@@ -1555,6 +1563,15 @@ impl AppState {
         // The cheap check first: `available` starts two processes.
         if crate::tools::is_ready() && !crate::muxer::available() {
             return Err("ffmpeg was not found. Without ffmpeg no clips can be written.".into());
+        }
+
+        // Not left to the 50 ms tick: it would open them only once this is
+        // done, and a recording began with a second of silence on every track.
+        // A recording waits for them; a device that does not answer holds it
+        // up for a second at most.
+        self.audio.set_live(true);
+        if !for_buffer {
+            self.audio.wait_open(std::time::Duration::from_secs(1));
         }
 
         let mut config = self.config_snapshot();
@@ -1892,8 +1909,10 @@ impl AppState {
                 .status(crate::vcam::feeds(cam.enabled, cam.virtual_camera)),
         );
         status.streamer = crate::streamer::active();
+        status.recording_room_needed = self.recording_room_needed();
         if let Some(recorder) = self.recorder.lock().as_ref() {
             status.recording = true;
+            status.recording_disk_bytes = recorder.bytes_on_disk();
             let fps = self
                 .shared
                 .lock()

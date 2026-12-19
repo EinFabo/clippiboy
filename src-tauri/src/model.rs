@@ -1645,9 +1645,16 @@ pub struct EngineStatus {
     /// How long it runs so far, by its frames.
     #[serde(default)]
     pub recording_seconds: f32,
-    /// What it has written to disk so far.
+    /// Roughly how big the finished file would be.
     #[serde(default)]
     pub recording_bytes: u64,
+    /// What its working files take on the drive so far: uncompressed sound
+    /// for every source, so far more than the finished file.
+    #[serde(default)]
+    pub recording_disk_bytes: u64,
+    /// Room saving it needs on top (`AppState::recording_room_needed`).
+    #[serde(default)]
+    pub recording_room_needed: Option<u64>,
     /// The chosen screen is not connected, and the capture runs on this one
     /// instead — its name. `None` while it runs where it was told to.
     #[serde(default)]
@@ -1688,6 +1695,12 @@ pub struct CamStatus {
     /// The longest a frame waited for the worker in the last stretch.
     #[serde(default)]
     pub worker_lag_ms: u32,
+    /// Camera pictures let go because the worker was behind.
+    #[serde(default)]
+    pub dropped: u64,
+    /// Pictures the encoder had no room for: the one before is held.
+    #[serde(default)]
+    pub skipped: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

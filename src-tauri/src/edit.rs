@@ -2062,8 +2062,8 @@ pub(crate) mod tests {
             true,
             30_000,
             Trim {
-                start_ms: 4_000,
-                end_ms: 12_000,
+                start_ms: 14_000,
+                end_ms: 22_000,
             },
             CamPart::Shown { differs: false },
         );
@@ -2090,7 +2090,7 @@ pub(crate) mod tests {
         assert!(inputs[3].ends_with("cam.mp4"));
         assert!(inputs[4].ends_with("x_mask.png"));
         let cam_at = args.iter().position(|a| a.ends_with("cam.mp4")).unwrap();
-        assert_eq!(args[cam_at - 2], "4.452000");
+        assert_eq!(args[cam_at - 2], "6.452000");
         let graphs: Vec<&String> = args
             .iter()
             .enumerate()
@@ -2099,7 +2099,7 @@ pub(crate) mod tests {
             .collect();
         assert_eq!(graphs.len(), 1);
         assert!(graphs[0].contains("[aout]") && graphs[0].contains("[v]"));
-        assert!(graphs[0].contains("[3:v]setpts=PTS+0.021333/TB"));
+        assert!(graphs[0].contains("[3:v]setpts=PTS+-7.978667/TB"));
         assert!(graphs[0].contains("[4:v]format=gray"));
         assert!(args.windows(2).any(|w| w == ["-map", "[v]"]));
         assert!(!args.windows(2).any(|w| w == ["-map", "0:v:0"]));

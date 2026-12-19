@@ -14,6 +14,11 @@ Keep each line short: one change, said from the user's side.
 - Audio follows the Windows default: new setups record whatever Windows plays on, and any source can switch to it
 - A headset plugged into another USB port is found again instead of showing "Unplugged"
 - The microphone is only open while the buffer or a recording runs, so Bluetooth headsets keep their full sound
+- With a camera on, a game that takes the whole graphics card no longer fills up the memory
+- A clip no longer loses its camera because a few camera pictures went missing in a heavy game
+- The camera stays in sync with the sound when the PC is too busy to keep every picture
+- In the tray or behind a game, the ClippiBoy window no longer keeps the graphics card busy
+- The time left of a recording counts the sound tracks too
 - Clear notes when Windows blocks the microphone, when sound plays on a device ClippiBoy does not record, or when a source stops
 
 ## 1.1.0

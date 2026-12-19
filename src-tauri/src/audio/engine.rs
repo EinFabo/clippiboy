@@ -49,6 +49,8 @@ pub struct AudioEngine {
     /// a Bluetooth headset in its hands-free profile, game sound in mono,
     /// for as long as ClippiBoy sat in the tray.
     live: std::sync::atomic::AtomicBool,
+    /// Has a refresh brought the streams up since they were last wanted?
+    opened: std::sync::atomic::AtomicBool,
 }
 
 fn fingerprint(kind: &SourceKind) -> String {
@@ -211,6 +213,7 @@ impl AudioEngine {
         if self.live.swap(live, Ordering::SeqCst) == live {
             return false;
         }
+        self.opened.store(false, Ordering::SeqCst);
         log::info!(
             "audio sources {}",
             if live {
@@ -237,6 +240,23 @@ impl AudioEngine {
         true
     }
 
+    pub fn is_live(&self) -> bool {
+        self.live.load(Ordering::SeqCst)
+    }
+
+    /// Wait until the sources that were wanted are up — or failed, which
+    /// [`Self::errors`] then says. `false` when `limit` passed first.
+    pub fn wait_open(&self, limit: std::time::Duration) -> bool {
+        let until = std::time::Instant::now() + limit;
+        while !self.opened.load(Ordering::SeqCst) {
+            if std::time::Instant::now() >= until {
+                return false;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        true
+    }
+
     /// `false` when dropped because another refresh is running.
     fn refresh(
         self: &Arc<Self>,
@@ -254,11 +274,8 @@ impl AudioEngine {
         let engine = self.clone();
         std::thread::spawn(move || {
             // Nothing needs them: every stream goes, and with it the watcher.
-            let sources = if engine.live.load(Ordering::SeqCst) {
-                sources
-            } else {
-                Vec::new()
-            };
+            let live = engine.live.load(Ordering::SeqCst);
+            let sources = if live { sources } else { Vec::new() };
             // A "Windows default" source is pinned to the device that is the
             // default right now, so its stream key changes with the default and
             // the two-second tick restarts it on the new device.
@@ -283,6 +300,9 @@ impl AudioEngine {
             keys.sort();
             if force || *engine.wanted.lock() != keys {
                 engine.apply(&streams);
+            }
+            if live && engine.live.load(Ordering::SeqCst) {
+                engine.opened.store(true, Ordering::SeqCst);
             }
             engine.applying.store(false, Ordering::SeqCst);
         });

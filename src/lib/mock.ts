@@ -533,6 +533,8 @@ export function mockStatus(search: string): {
       encoder: null,
       ringSeconds: 0,
       ringBytes: 0,
+      dropped: 0,
+      skipped: 0,
     };
     out.vcamStatus = wanted.includes("vcam-off") ? { kind: "off" } : { kind: "notInstalled" };
   }

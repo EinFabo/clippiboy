@@ -4,23 +4,24 @@
  *
  * The core stops once the free room would no longer hold the finished file
  * plus 512 MB: stopping writes the file a second time next to the working
- * folder. The working files themselves fill the same drive, so with every
- * second the room shrinks by one second of recording and what saving needs
- * grows by one — the gap closes at twice the rate.
+ * folder. The working files fill the same drive — with uncompressed sound for
+ * every source, several times the finished file — so the gap closes by what
+ * they take and by what saving needs, each second.
  *
  * `null` while the rate is not settled yet (the first half minute, or nothing
  * written) or the free room is unknown.
  */
 export function recordingSecondsLeft(
   freeBytes: number | null,
-  recordingBytes: number,
+  diskBytes: number,
+  roomNeeded: number | null,
   recordingSeconds: number,
 ): number | null {
   if (freeBytes === null || freeBytes <= 0) return null;
-  if (recordingSeconds < SETTLE_SECONDS || recordingBytes <= 0) return null;
-  const rate = recordingBytes / recordingSeconds;
-  const gap = freeBytes - recordingBytes - SPARE_BYTES;
-  return Math.max(0, gap / (2 * rate));
+  if (recordingSeconds < SETTLE_SECONDS || diskBytes <= 0 || roomNeeded === null) return null;
+  const rate = (diskBytes + roomNeeded) / recordingSeconds;
+  const gap = freeBytes - roomNeeded - SPARE_BYTES;
+  return Math.max(0, gap / rate);
 }
 
 /** The first seconds write the header and a keyframe burst: no rate yet. */

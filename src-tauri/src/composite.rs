@@ -73,6 +73,18 @@ pub struct CamTiming {
     pub end_s: f64,
 }
 
+/// The seek goes this much ahead of the clip's start. ffmpeg drops whatever
+/// lies before a seek, also the picture that is still showing at that point:
+/// with pictures left out around it the cam was missing until the next one.
+/// As long as the longest hole a clip's cam may have.
+pub const PRE_ROLL_US: i64 = crate::camtrack::CAM_HOLE_US;
+
+/// The mask's pictures, from the pre-roll on: a cam picture before the first
+/// of them would go out unmasked.
+pub fn mask_chain() -> String {
+    format!("format=gray,setpts=PTS-{:.6}/TB", PRE_ROLL_US as f64 / 1e6)
+}
+
 /// `d` is where the cam starts against the game (its offset plus the delay),
 /// `e` how far into the cam the clip's `start` lies. The clean clip's video
 /// starts at `video_start_us`, not 0 (SAVE-7), and the cam follows it.
@@ -87,7 +99,11 @@ pub fn cam_timing(
     let e = start_ms as i64 * 1000 - d;
     let start_s = video_start_us as f64 / 1e6;
     let (seek_s, shift_s) = if e > 0 {
-        (Some(e as f64 / 1e6), start_s)
+        let pre_roll = e.min(PRE_ROLL_US);
+        (
+            Some((e - pre_roll) as f64 / 1e6),
+            start_s - pre_roll as f64 / 1e6,
+        )
     } else {
         (None, start_s - e as f64 / 1e6)
     };
@@ -212,7 +228,10 @@ pub fn cam_filter(chain: &CamChain) -> String {
     let mut graph = cam;
     let mut overlaid = "cam";
     if let Some(mask) = chain.mask_input {
-        graph += &format!(";[{mask}:v]format=gray[mask];[cam][mask]alphamerge[camm]");
+        graph += &format!(
+            ";[{mask}:v]{}[mask];[cam][mask]alphamerge[camm]",
+            mask_chain()
+        );
         overlaid = "camm";
     }
     let enable = gap_enable(chain.gaps_ms, chain.video_start_us);
@@ -1856,8 +1875,9 @@ mod tests {
     #[test]
     fn the_cam_gets_a_seek_exactly_when_it_starts_before_the_clip() {
         let t = cam_timing(-412_000, 0, 21_333, 0, 30_000);
-        assert!(close(t.seek_s.unwrap(), 0.412));
-        assert!(close(t.shift_s, 0.021333));
+        // All of the 412 ms are pre-roll.
+        assert!(close(t.seek_s.unwrap(), 0.0));
+        assert!(close(t.shift_s, 0.021333 - 0.412));
         let t = cam_timing(1_500_000, 0, 21_333, 0, 30_000);
         assert_eq!(t.seek_s, None);
         assert!(close(t.shift_s, 1.521333));
@@ -1872,16 +1892,18 @@ mod tests {
     #[test]
     fn the_delay_moves_the_cam() {
         assert!(close(
-            cam_timing(-412_000, -40, 21_333, 0, 30_000).seek_s.unwrap(),
-            0.452
+            cam_timing(-412_000, -40, 21_333, 0, 30_000).shift_s,
+            0.021333 - 0.452
         ));
     }
 
     #[test]
     fn a_trimmed_clip_starts_the_cam_at_its_place_in_the_original() {
         assert!(close(
-            cam_timing(-412_000, 0, 21_333, 4000, 8000).seek_s.unwrap(),
-            4.412
+            cam_timing(-412_000, 0, 21_333, 14_000, 8000)
+                .seek_s
+                .unwrap(),
+            14.412 - 8.0
         ));
     }
 
@@ -1949,7 +1971,7 @@ mod tests {
     fn the_cam_is_bound_to_the_clip_length() {
         let args = args_for(CamLayout::default(), None, &[], false);
         assert!(graph(&args).contains("trim=end=30.021333"));
-        assert!(graph(&args).contains("setpts=PTS+0.021333/TB"));
+        assert!(graph(&args).contains("setpts=PTS+-0.390667/TB"));
         assert!(!graph(&args).contains("STARTPTS"));
         let t = args.iter().position(|a| a == "-t").unwrap();
         assert_eq!(args[t + 1], "30.000");

@@ -2,7 +2,7 @@
 //! encoder, ring — prints its health line every second, stops it, and writes
 //! what the ring held to an H.264 file for ffprobe.
 //!
-//!     cargo run --example cam-track -- [camera name] [seconds] [out.h264]
+//!     cargo run --example cam-track -- [camera name or dshow:name] [seconds] [out.h264]
 
 use std::io::Write;
 use std::time::Duration;
@@ -21,7 +21,7 @@ fn main() {
     let plan = |run: bool| CamPlan {
         run,
         stop_after: Duration::ZERO,
-        device_id: None,
+        device_id: name.clone().filter(|n| n.starts_with("dshow:")),
         device_name: name.clone(),
         resolution: CamResolution::P720,
         capture: (1280, 720),

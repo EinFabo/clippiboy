@@ -96,6 +96,8 @@ export interface EngineState {
   recording: boolean;
   recordingSeconds: number;
   recordingBytes: number;
+  recordingDiskBytes: number;
+  recordingRoomNeeded: number | null;
   /** Free room on the clip drive; `null` when unknown. */
   freeBytes: number | null;
   /** Stopping writes the file out — seconds for a long one. */
@@ -324,6 +326,8 @@ export const useEngine = create<EngineState>((set, get) => ({
   recording: false,
   recordingSeconds: 0,
   recordingBytes: 0,
+  recordingDiskBytes: 0,
+  recordingRoomNeeded: null,
   freeBytes: null,
   recordingSaving: false,
   recordingProgress: null,
@@ -506,6 +510,8 @@ export const useEngine = create<EngineState>((set, get) => ({
           recording: s.recording,
           recordingSeconds: s.recordingSeconds,
           recordingBytes: s.recordingBytes,
+          recordingDiskBytes: s.recordingDiskBytes,
+          recordingRoomNeeded: s.recordingRoomNeeded ?? null,
           freeBytes: s.freeBytes ?? null,
           bufferedSeconds: s.bufferedSeconds,
           screenFallback: s.screenFallback,

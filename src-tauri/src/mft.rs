@@ -1527,6 +1527,21 @@ impl VideoEncoder {
         }
     }
 
+    /// Is there room for one more frame, now or within `wait`?
+    ///
+    /// For the one thread that submits: the room it was told of is still there
+    /// when it comes with the frame, so its `submit` does not block.
+    pub fn room_within(&self, wait: Duration) -> bool {
+        let since = Instant::now();
+        while self.jobs.is_full() {
+            if since.elapsed() >= wait {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        true
+    }
+
     /// Submit one frame.
     ///
     /// Waits briefly if the encoder has fallen behind — see [`SUBMIT_WAIT`].

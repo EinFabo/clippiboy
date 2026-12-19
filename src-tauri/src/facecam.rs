@@ -9,11 +9,14 @@ use crate::buffer::EncodedPacket;
 use crate::camera::ClockKind;
 use crate::camtrack::CamRing;
 use crate::model::{CamLayout, EncoderId};
+use crate::muxer::VideoInput;
 
 /// What is cut on either side of the clip, for the delay slider (±300 ms).
 const MARGIN_100NS: i64 = 3_000_000;
-/// A step between two cam packets longer than one and a half frames is a hole.
-const HOLE_US: i64 = 50_000;
+/// A step between two cam packets longer than this is a hole no cut spans.
+/// Shorter ones — pictures an overloaded encoder had no room for — stay in it:
+/// the packets carry their times into the file, and the picture before is held.
+const HOLE_US: i64 = crate::camtrack::CAM_HOLE_US;
 
 /// The game's window of a clip on the one clock: its first frame and length.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -43,8 +46,8 @@ pub struct CamCut {
 
 /// The cam for `window`: from the cam keyframe at or before the window's start
 /// to its end. `None` when no cam frame lies in the clip, or a gap covers all
-/// of it. A cut never spans a hole in the timestamps (a new encoder that took
-/// a moment to start): it then begins on the first keyframe after the last one.
+/// of it. A cut never spans a hole in the timestamps (an encoder that took
+/// nothing for seconds): it then begins on the first keyframe after the last one.
 pub fn cam_cut(ring: &CamRing, window: &CamWindow) -> Option<CamCut> {
     let (from, to) = cut_window(window);
     let origin = ring.origin_100ns;
@@ -152,15 +155,25 @@ pub struct FacecamFacts {
     pub swap_failing_since_ms: Option<i64>,
 }
 
-/// ffmpeg's arguments for `cam.mp4`: the elementary stream at exactly 30
-/// fps — the grid made it constant — copied into an MP4.
-pub fn cam_mp4_arguments(h264: &std::path::Path, output: &std::path::Path) -> Vec<String> {
+/// ffmpeg's arguments for `cam.mp4`: the cam's stream copied into an MP4, each
+/// picture at its own time. A raw stream has none; it is spread at its rate.
+///
+/// The threshold: ffmpeg closes up a hole of more than 10 s in a TS, and the
+/// cam after it would run ahead by as much.
+pub fn cam_mp4_arguments(cam: &VideoInput, output: &std::path::Path) -> Vec<String> {
+    let (input, path) = match cam {
+        VideoInput::Timestamped(path) => (
+            vec!["-dts_delta_threshold", "1000000", "-f", "mpegts", "-i"],
+            path,
+        ),
+        VideoInput::Raw { path, rate } => (vec!["-f", "h264", "-r", rate, "-i"], path),
+    };
     ["-y", "-hide_banner", "-loglevel", "error"]
         .into_iter()
         .chain(crate::child::PROGRESS)
-        .chain(["-f", "h264", "-r", "30", "-i"])
+        .chain(input)
         .map(String::from)
-        .chain([h264.to_string_lossy().into_owned()])
+        .chain([path.to_string_lossy().into_owned()])
         .chain(
             ["-c:v", "copy", "-an", "-movflags", "+faststart"]
                 .into_iter()
@@ -168,6 +181,48 @@ pub fn cam_mp4_arguments(h264: &std::path::Path, output: &std::path::Path) -> Ve
         )
         .chain([output.to_string_lossy().into_owned()])
         .collect()
+}
+
+/// Writes a cut's packets beside `stem`: as a TS with their times, or — should
+/// an encoder reorder its pictures after all — raw, spread over their span.
+fn write_cam_stream(stem: &std::path::Path, out: &CamCutOut) -> std::io::Result<VideoInput> {
+    use std::io::Write as _;
+    let packets = &out.cut.packets;
+    let pts: Vec<i64> = packets.iter().map(|p| p.pts_us).collect();
+    let step = crate::muxer::largest_step_us(&pts);
+    if crate::muxer::keeps_timestamps(&pts, step, HOLE_US) {
+        let path = stem.with_extension("ts");
+        let file = std::io::BufWriter::new(std::fs::File::create(&path)?);
+        let mut ts = crate::ts::TsWriter::new(file);
+        for (at, packet) in packets.iter().enumerate() {
+            let time = packet.pts_us - pts[0];
+            if at == 0 {
+                let first = [&out.header[..], &packet.data[..]].concat();
+                ts.write_frame(time, packet.keyframe, &first)?;
+            } else {
+                ts.write_frame(time, packet.keyframe, &packet.data)?;
+            }
+        }
+        ts.finish()?;
+        return Ok(VideoInput::Timestamped(path));
+    }
+    let path = stem.with_extension("h264");
+    let mut file = std::io::BufWriter::new(std::fs::File::create(&path)?);
+    file.write_all(&out.header)?;
+    for packet in packets {
+        file.write_all(&packet.data)?;
+    }
+    file.flush()?;
+    let span = pts
+        .iter()
+        .min()
+        .zip(pts.iter().max())
+        .and_then(|(first, last)| crate::muxer::span_of(*first, *last, out.fps));
+    let timing = crate::muxer::timing(pts.len() as u64, span, Some(step), out.fps);
+    Ok(VideoInput::Raw {
+        path,
+        rate: timing.rate,
+    })
 }
 
 /// The cam cut for one clip, with what the facts need to say about it.
@@ -192,17 +247,12 @@ pub fn write_phase_one(
     game_gop: u32,
 ) -> Result<FacecamFacts, String> {
     let dir = crate::edit::dir(clip_id);
-    let h264 = dir.join("cam.part.h264");
     let part = dir.join("cam.part.mp4");
     let result = (|| {
         std::fs::create_dir_all(&dir).map_err(|err| format!("cam store: {err}"))?;
-        let mut stream = out.header.clone();
-        for packet in &out.cut.packets {
-            stream.extend_from_slice(&packet.data);
-        }
-        std::fs::write(&h264, &stream).map_err(|err| format!("cam stream: {err}"))?;
+        let stream = write_cam_stream(&part, out).map_err(|err| format!("cam stream: {err}"))?;
         let run = crate::child::output(
-            crate::muxer::command("ffmpeg").args(cam_mp4_arguments(&h264, &part)),
+            crate::muxer::command("ffmpeg").args(cam_mp4_arguments(&stream, &part)),
             crate::child::MOVING,
         )
         .map_err(|err| format!("ffmpeg: {err}"))?;
@@ -235,7 +285,9 @@ pub fn write_phase_one(
         write_facts(clip_id, &facts).map_err(|err| format!("facecam.json: {err}"))?;
         Ok(facts)
     })();
-    let _ = std::fs::remove_file(&h264);
+    for kind in ["ts", "h264"] {
+        let _ = std::fs::remove_file(part.with_extension(kind));
+    }
     if result.is_err() {
         let _ = std::fs::remove_file(&part);
         let _ = std::fs::remove_file(cam_path(clip_id));
@@ -466,12 +518,58 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_cut_never_spans_a_hole_in_the_pts() {
+    fn a_picture_left_out_does_not_cost_the_cam_before_it() {
         let ring = ring(0, 0, 30 * 30, Some(150));
         let cut = cam_cut(&ring, &window(4 * S, 4.0)).unwrap();
-        assert_eq!(cut.packets[0].pts_us, 6_000_000);
-        assert_eq!(cut.offset_us, 2_000_000);
-        assert_eq!(cut.gaps_ms, vec![(0, 2000)]);
+        assert_eq!(cut.packets[0].pts_us, 3_000_000);
+        assert!(cut.gaps_ms.is_empty());
+        assert!(cut.packets.iter().all(|p| p.pts_us != 5_000_000));
+    }
+
+    /// The clip of 2026-12-19 that lost its first 67 s: pictures missing near
+    /// its end, here for longer than any stall seen so far.
+    #[test]
+    fn a_stall_of_seconds_does_not_cost_the_cam_before_it() {
+        let mut ring = ring(0, 0, 70 * 30, None);
+        for k in (75 * 30)..(100 * 30) {
+            ring.push(
+                ring.session,
+                EncodedPacket {
+                    track: 0,
+                    pts_us: pts_of(k, 30) / 10,
+                    duration_us: 33_333,
+                    keyframe: k % 30 == 0,
+                    data: vec![0u8; 10].into(),
+                },
+            );
+        }
+        let cut = cam_cut(&ring, &window(4 * S, 90.0)).unwrap();
+        assert_eq!(cut.packets[0].pts_us, 3_000_000);
+        assert_eq!(cut.offset_us, -1_000_000);
+        assert!(cut.gaps_ms.is_empty());
+    }
+
+    #[test]
+    fn a_cut_never_spans_a_hole_in_the_pts() {
+        // Into a ring that does not cut such a jump itself.
+        let mut ring = ring(0, 0, 100, None);
+        ring.ring.set_jump_limit_us(i64::MAX);
+        for k in 370..900 {
+            ring.push(
+                ring.session,
+                EncodedPacket {
+                    track: 0,
+                    pts_us: pts_of(k, 30) / 10,
+                    duration_us: 33_333,
+                    keyframe: k % 30 == 0,
+                    data: vec![0u8; 10].into(),
+                },
+            );
+        }
+        let cut = cam_cut(&ring, &window(4 * S, 12.0)).unwrap();
+        assert_eq!(cut.packets[0].pts_us, 13_000_000);
+        assert_eq!(cut.offset_us, 9_000_000);
+        assert_eq!(cut.gaps_ms, vec![(0, 9000)]);
     }
 
     #[test]
@@ -481,16 +579,81 @@ pub(crate) mod tests {
         assert_eq!(cut.packets[0].pts_us, 3_000_000);
     }
 
-    /// The grid's stream is exact constant frame rate, so a raw elementary
-    /// stream read at 30 fps is right; copied, never re-encoded or cut.
+    fn cut_out(pts_us: &[i64]) -> CamCutOut {
+        let packets: Vec<EncodedPacket> = pts_us
+            .iter()
+            .enumerate()
+            .map(|(at, pts)| EncodedPacket {
+                track: 0,
+                pts_us: *pts,
+                duration_us: 33_333,
+                keyframe: at == 0,
+                data: vec![0, 0, 0, 1, 0x41, at as u8].into(),
+            })
+            .collect();
+        CamCutOut {
+            cut: CamCut {
+                frames: packets.len() as u32,
+                packets,
+                offset_us: 0,
+                gaps_ms: Vec::new(),
+            },
+            header: vec![0, 0, 0, 1, 0x67],
+            width: 1280,
+            height: 720,
+            fps: 30,
+            clock: ClockKind::Arrival,
+            camera: String::new(),
+            encoder: None,
+        }
+    }
+
+    /// Spread at 30 fps, every picture left out moved the cam after it a
+    /// thirtieth of a second ahead of the sound.
     #[test]
-    fn the_cam_file_is_copied_at_exactly_thirty_frames() {
+    fn a_picture_left_out_leaves_the_others_at_their_time() {
+        let stem = std::env::temp_dir().join("clippiboy-test-cam-stream.mp4");
+        let out = cut_out(&[7_000_000, 7_033_333, 7_500_000, 7_533_333]);
+        let VideoInput::Timestamped(path) = write_cam_stream(&stem, &out).unwrap() else {
+            panic!("in order, so with their times");
+        };
+        let pts = crate::ts::read_pts(&std::fs::read(&path).unwrap());
+        let _ = std::fs::remove_file(&path);
+        let after: Vec<u64> = pts.iter().map(|p| p - pts[0]).collect();
+        assert_eq!(after, [0, 3_000, 45_000, 48_000]);
+    }
+
+    #[test]
+    fn a_cam_with_b_frames_stays_raw_over_its_span() {
+        let stem = std::env::temp_dir().join("clippiboy-test-cam-raw.mp4");
+        let out = cut_out(&[0, 100_000, 33_333, 66_667]);
+        let VideoInput::Raw { path, rate } = write_cam_stream(&stem, &out).unwrap() else {
+            panic!("no DTS in the TS");
+        };
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(rate, "4000000/133333");
+    }
+
+    /// Copied, never re-encoded or cut.
+    #[test]
+    fn the_cam_file_is_copied_with_its_times() {
         let args = cam_mp4_arguments(
-            std::path::Path::new("cam.part.h264"),
+            &VideoInput::Timestamped("cam.part.ts".into()),
             std::path::Path::new("cam.part.mp4"),
         );
         let input = args.iter().position(|a| a == "-i").unwrap();
-        assert_eq!(&args[input - 4..input], ["-f", "h264", "-r", "30"]);
+        assert_eq!(
+            &args[input - 4..input],
+            ["-dts_delta_threshold", "1000000", "-f", "mpegts"]
+        );
+        let raw = cam_mp4_arguments(
+            &VideoInput::Raw {
+                path: "cam.0.h264".into(),
+                rate: "30".into(),
+            },
+            std::path::Path::new("cam.part.mp4"),
+        );
+        assert!(raw.windows(4).any(|w| w == ["-f", "h264", "-r", "30"]));
         assert!(
             args.windows(3).any(|w| w == crate::child::PROGRESS),
             "a stuck copy is ended: {args:?}"

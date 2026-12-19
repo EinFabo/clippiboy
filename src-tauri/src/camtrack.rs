@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use parking_lot::{Condvar, Mutex};
 
 use crate::buffer::{EncodedPacket, ReplayBuffer};
-use crate::camera::{Frame, Rect};
+use crate::camera::{Event, Frame, Rect};
 
 /// What decides whether the webcam runs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -165,7 +165,7 @@ pub fn health_text(status: &crate::model::CamStatus) -> String {
         .map(|e| format!("{e:?}"))
         .unwrap_or_else(|| "none".into());
     format!(
-        "cam: {:.1} fps in, {:.1} out, dup={} filler={} gaps={} clock={clock} encoder={encoder} ring {:.1} s {:.1} MB lag {} ms",
+        "cam: {:.1} fps in, {:.1} out, dup={} filler={} gaps={} clock={clock} encoder={encoder} ring {:.1} s {:.1} MB lag {} ms dropped={} skipped={}",
         status.fps_in,
         status.fps_out,
         status.duplicates,
@@ -174,7 +174,68 @@ pub fn health_text(status: &crate::model::CamStatus) -> String {
         status.ring_seconds,
         status.ring_bytes as f64 / 1_048_576.0,
         status.worker_lag_ms,
+        status.dropped,
+        status.skipped,
     )
+}
+
+/// How many raw pictures may wait for the worker. At 1080p one is 3 MB and
+/// thirty come every second: with no limit an encoder that fell behind cost
+/// 93 MB a second, 8 GB within two minutes.
+const PICTURES_WAITING: usize = 3;
+
+/// What the camera's thread hands the worker. Pictures beyond
+/// [`PICTURES_WAITING`] push the oldest one out — only the newest is worth
+/// anything — while a lost camera or a new format always gets through, in order.
+pub struct Inbox {
+    waiting: Mutex<VecDeque<(u64, Event)>>,
+    wake: crossbeam_channel::Sender<()>,
+    dropped: std::sync::atomic::AtomicU64,
+}
+
+impl Inbox {
+    /// The inbox, and what says that something is in it.
+    pub fn new() -> (Arc<Self>, crossbeam_channel::Receiver<()>) {
+        let (wake, woken) = crossbeam_channel::bounded(1);
+        let inbox = Self {
+            waiting: Mutex::new(VecDeque::new()),
+            wake,
+            dropped: std::sync::atomic::AtomicU64::new(0),
+        };
+        (Arc::new(inbox), woken)
+    }
+
+    /// Never blocks on the worker. `generation` is the open it comes from.
+    pub fn push(&self, generation: u64, event: Event) {
+        // Out of the lock before it is freed: three megabytes.
+        let pushed_out = {
+            let mut waiting = self.waiting.lock();
+            let is_picture = |e: &(u64, Event)| matches!(e.1, Event::Frame(_));
+            let full = matches!(event, Event::Frame(_))
+                && waiting.iter().filter(|e| is_picture(e)).count() >= PICTURES_WAITING;
+            let oldest = full
+                .then(|| waiting.iter().position(is_picture))
+                .flatten()
+                .and_then(|at| waiting.remove(at));
+            waiting.push_back((generation, event));
+            oldest
+        };
+        if pushed_out.is_some() {
+            self.dropped
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+        // Full means the worker has a wake-up coming already.
+        let _ = self.wake.try_send(());
+    }
+
+    /// Everything waiting, oldest first.
+    pub fn take(&self) -> VecDeque<(u64, Event)> {
+        std::mem::take(&mut *self.waiting.lock())
+    }
+
+    pub fn dropped(&self) -> u64 {
+        self.dropped.load(std::sync::atomic::Ordering::Relaxed)
+    }
 }
 
 /// What the cam's threads and the rest of the app share.
@@ -372,13 +433,18 @@ pub struct CamRing {
     tap: Option<Arc<dyn PacketTap>>,
 }
 
-/// A jump in the cam's packet times past this is a new clock, not a stall.
-const CAM_JUMP_US: i64 = 2_000_000;
+/// The longest hole the cam keeps: pictures left out while a game had the whole
+/// graphics card, with the last one before them held. A longer step drops what
+/// lies before it. Stalls of 1.98 s were seen in a game (2026-12-19), and at
+/// 2 s one slightly longer would have cost a clip its whole cam before it. A
+/// sleep or a new camera clock ends the session before this comes into play
+/// ([`crate::camera::grid`]).
+pub const CAM_HOLE_US: i64 = 8_000_000;
 
 impl CamRing {
     pub fn new(seconds: u32, bytes: u64) -> Self {
         let mut ring = ReplayBuffer::new(seconds, bytes);
-        ring.set_jump_limit_us(CAM_JUMP_US);
+        ring.set_jump_limit_us(CAM_HOLE_US);
         Self {
             ring,
             origin_100ns: 0,
@@ -745,6 +811,61 @@ mod tests {
         assert_eq!(again.stop_after, NO_NEWS);
     }
 
+    fn picture(qpc: i64) -> Event {
+        Event::Frame(Frame {
+            probe: crate::camera::ProbeFrame {
+                qpc_100ns: qpc,
+                clock: crate::camera::ClockKind::Arrival,
+                sample_time_100ns: None,
+                device_ts_100ns: None,
+                device_ref_ts_100ns: None,
+                arrival_100ns: qpc,
+                subtype: *b"NV12",
+                width: 2,
+                height: 2,
+                bytes: 6,
+            },
+            nv12: vec![0u8; 6].into(),
+        })
+    }
+
+    /// The 8 GB of 2026-12-19: a worker held up for minutes while the camera
+    /// went on.
+    #[test]
+    fn a_worker_that_is_behind_keeps_only_the_newest_pictures() {
+        let (inbox, woken) = Inbox::new();
+        for k in 0..1_000 {
+            inbox.push(1, picture(k));
+        }
+        assert!(woken.try_recv().is_ok() && woken.try_recv().is_err());
+        let stamps: Vec<i64> = inbox
+            .take()
+            .into_iter()
+            .filter_map(|(_, e)| match e {
+                Event::Frame(f) => Some(f.probe.qpc_100ns),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(stamps, [997, 998, 999]);
+        assert_eq!(inbox.dropped(), 997);
+        inbox.push(1, picture(0));
+        assert!(woken.try_recv().is_ok(), "woken again after a take");
+    }
+
+    #[test]
+    fn a_lost_camera_gets_through_a_full_inbox_in_its_place() {
+        let (inbox, _woken) = Inbox::new();
+        inbox.push(1, picture(0));
+        inbox.push(1, Event::Lost(crate::camera::Error::Gone));
+        for k in 1..=5 {
+            inbox.push(2, picture(k));
+        }
+        let got = inbox.take();
+        assert_eq!(got.len(), 4);
+        assert!(matches!(got[0], (1, Event::Lost(_))));
+        assert!(got.iter().skip(1).all(|(g, _)| *g == 2));
+    }
+
     #[test]
     fn the_health_line_says_what_the_cam_does() {
         let status = crate::model::CamStatus {
@@ -760,12 +881,14 @@ mod tests {
             ring_seconds: 133.2,
             ring_bytes: 50_436_506,
             worker_lag_ms: 87,
+            dropped: 4,
+            skipped: 2,
         };
         // `lag`: the longest a frame waited for the worker in that stretch —
         // what a stalled worker adds to the virtual camera and the clip.
         assert_eq!(
             health_text(&status),
-            "cam: 29.8 fps in, 30.0 out, dup=412 filler=0 gaps=0 clock=device encoder=Nvenc ring 133.2 s 48.1 MB lag 87 ms"
+            "cam: 29.8 fps in, 30.0 out, dup=412 filler=0 gaps=0 clock=device encoder=Nvenc ring 133.2 s 48.1 MB lag 87 ms dropped=4 skipped=2"
         );
     }
 
