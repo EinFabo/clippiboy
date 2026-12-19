@@ -582,6 +582,12 @@ impl Recorder {
         self.video_bytes.load(Ordering::Relaxed) + seconds * AAC_BYTES_PER_SECOND
     }
 
+    /// What lies in the working folder: the video, and PCM for every track.
+    pub fn bytes_on_disk(&self) -> u64 {
+        let frames: u64 = self.audio.lock().tracks.iter().map(|t| t.frames).sum();
+        self.video_bytes.load(Ordering::Relaxed) + frames * FRAME_BYTES
+    }
+
     /// Scratch space the stop needs for cutting a track — see [`cut_scratch_bytes`].
     pub fn cut_scratch_bytes(&self) -> u64 {
         let meta = self.meta.lock().clone();

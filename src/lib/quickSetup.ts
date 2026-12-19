@@ -53,6 +53,41 @@ export const FOLLOW_OUTPUT_LABEL = "PC audio";
 export const FOLLOW_INPUT_LABEL = "Microphone";
 
 /**
+ * `source`, pinned to a device, following the Windows default from now on.
+ * Still called after the device, it gets the follower's plain name: the old one
+ * promises a device it no longer records, and the core warns about that.
+ * `null` where it cannot: another source records the default already.
+ */
+export function followingDefault(
+  source: AudioSource,
+  sources: AudioSource[],
+  devices: Array<Pick<AudioDevice, "id" | "kind" | "name" | "isDefault">>,
+): AudioSource | null {
+  const { kind } = source;
+  if (kind.type !== "outputDevice" && kind.type !== "inputDevice") return null;
+  if (kind.deviceId === "") return null;
+  const here = devices.filter((d) => d.kind === (kind.type === "outputDevice" ? "output" : "input"));
+  const now = here.find((d) => d.isDefault)?.id;
+  const taken = sources.some(
+    (s) =>
+      s.id !== source.id &&
+      s.kind.type === kind.type &&
+      "deviceId" in s.kind &&
+      (s.kind.deviceId === "" || s.kind.deviceId === now),
+  );
+  if (taken) return null;
+  const names = [source.deviceName, here.find((d) => d.id === kind.deviceId)?.name];
+  const follower = kind.type === "outputDevice" ? FOLLOW_OUTPUT_LABEL : FOLLOW_INPUT_LABEL;
+  return {
+    ...source,
+    label: names.includes(source.label) ? follower : source.label,
+    kind: { ...kind, deviceId: "" },
+    // Named, not left out: a write sends the fields that changed.
+    deviceName: undefined,
+  };
+}
+
+/**
  * The sources the switches add: the ones on and not in the list yet, Discord
  * as "Discord". Output and microphone follow the Windows default rather than
  * the device that is default now: pinned, a switch to Bluetooth headphones or

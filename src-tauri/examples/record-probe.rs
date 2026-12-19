@@ -790,6 +790,7 @@ fn one(name: &str, variant: &str, seconds: u64, full: bool, hole: bool) {
         .iter()
         .enumerate()
         .map(|(index, label)| AudioSource {
+            device_name: None,
             id: format!("probe-{index}"),
             label: (*label).into(),
             kind: SourceKind::InputDevice {

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { NO_PICKS, QUICK_PICKS, quickAdds, quickOffer, setupPicks, skipAddsSources, type QuickFacts } from "./quickSetup.ts";
+import { followingDefault, NO_PICKS, QUICK_PICKS, quickAdds, quickOffer, setupPicks, skipAddsSources, type QuickFacts } from "./quickSetup.ts";
 import type { AudioDevice, AudioSource, SourceKind } from "./types.ts";
 
 const dev = (id: string, kind: "output" | "input", isDefault = true): AudioDevice => ({
@@ -95,4 +95,28 @@ test("the setup's switches start on for an empty list and off over sources set u
     quickAdds(facts({ sources, processes: [discord] }), { ...setupPicks(sources), discord: true }).map((a) => a.label),
     ["Discord"],
   );
+});
+
+test("a pinned source following Windows loses the device's name, not its own", () => {
+  const devices = [dev("spk", "output", false), dev("phones", "output")];
+  const pinned = {
+    ...src({ type: "outputDevice", deviceId: "spk" }),
+    label: "Name spk",
+    deviceName: "Name spk",
+  };
+  const follower = followingDefault(pinned, [pinned], devices)!;
+  assert.equal(follower.label, "PC audio");
+  assert.ok("deviceName" in follower && follower.deviceName === undefined, "the write has to carry it");
+  assert.deepEqual(follower.kind, { type: "outputDevice", deviceId: "" });
+  assert.equal(followingDefault({ ...pinned, label: "Game sound" }, [pinned], devices)!.label, "Game sound");
+});
+
+test("no second source on the device that is the default", () => {
+  const devices = [dev("spk", "output", false), dev("phones", "output")];
+  const pinned = src({ type: "outputDevice", deviceId: "spk" });
+  const other = (deviceId: string) => ({ ...src({ type: "outputDevice", deviceId }), id: "o" });
+  assert.equal(followingDefault(pinned, [pinned, other("phones")], devices), null);
+  assert.equal(followingDefault(pinned, [pinned, other("")], devices), null);
+  assert.notEqual(followingDefault(pinned, [pinned, other("third")], devices), null);
+  assert.equal(followingDefault(src({ type: "outputDevice", deviceId: "" }), [], devices), null);
 });

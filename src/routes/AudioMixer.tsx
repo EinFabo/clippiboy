@@ -36,6 +36,7 @@ import { discordKind } from "@/lib/discordSource";
 import {
   FOLLOW_INPUT_LABEL,
   FOLLOW_OUTPUT_LABEL,
+  followingDefault,
   QUICK_PICKS,
   quickAdds,
   quickOffer,
@@ -337,6 +338,7 @@ export function AudioMixer() {
   /** The "⋯" menu of one row. */
   const openMenu = (event: React.MouseEvent<HTMLButtonElement>, source: AudioSource) => {
     const box = event.currentTarget.getBoundingClientRect();
+    const follower = followingDefault(source, config.sources, devices);
     menu.open(
       {
         clientX: box.right,
@@ -353,19 +355,15 @@ export function AudioMixer() {
         },
         // A device source pinned to one device can follow the Windows default
         // instead — the way out when Windows moved on to other speakers.
-        ...(("deviceId" in source.kind && source.kind.deviceId !== ""
+        ...(follower
           ? [
               {
                 kind: "item" as const,
                 label: "Follow Windows default",
-                onSelect: () =>
-                  void upsertSource({
-                    ...source,
-                    kind: { ...source.kind, deviceId: "" } as SourceKind,
-                  }),
+                onSelect: () => void upsertSource(follower),
               },
             ]
-          : [])),
+          : []),
         {
           kind: "item",
           label: "Voice chat",

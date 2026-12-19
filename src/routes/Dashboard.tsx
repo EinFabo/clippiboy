@@ -53,6 +53,8 @@ export function Dashboard({ onNavigate }: { onNavigate: (r: Route) => void }) {
     recording,
     recordingSeconds,
     recordingBytes,
+    recordingDiskBytes,
+    recordingRoomNeeded,
     freeBytes,
     recordingSaving,
     recordingProgress,
@@ -78,6 +80,8 @@ export function Dashboard({ onNavigate }: { onNavigate: (r: Route) => void }) {
       recording: s.recording,
       recordingSeconds: s.recordingSeconds,
       recordingBytes: s.recordingBytes,
+      recordingDiskBytes: s.recordingDiskBytes,
+      recordingRoomNeeded: s.recordingRoomNeeded,
       freeBytes: s.freeBytes,
       recordingSaving: s.recordingSaving,
       recordingProgress: s.recordingProgress,
@@ -89,7 +93,9 @@ export function Dashboard({ onNavigate }: { onNavigate: (r: Route) => void }) {
     })),
   );
   const saving = recordingSaving || recordingProgress !== null;
-  const left = recording ? recordingSecondsLeft(freeBytes, recordingBytes, recordingSeconds) : null;
+  const left = recording
+    ? recordingSecondsLeft(freeBytes, recordingDiskBytes, recordingRoomNeeded, recordingSeconds)
+    : null;
   // Named as the pad last used goes, else the keyboard's.
   const saveKey = shownHotkey(config, "saveClip");
   // "Just now" has to go by itself: a timer to the minute, and a slow tick so

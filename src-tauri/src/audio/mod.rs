@@ -1019,6 +1019,9 @@ fn resolve_for(
     // the same one (two entries for Discord, or a game that is also picked by
     // hand) are not both given a tap: that records it twice, about 6 dB louder.
     let mut tapped: Vec<u32> = Vec::new();
+    // The same for devices: "Windows default" beside a source pinned to the
+    // device that has become the default.
+    let mut recorded: Vec<&SourceKind> = Vec::new();
     for source in enabled() {
         let include = |pid: u32| Stream {
             source_id: source.id.clone(),
@@ -1077,10 +1080,16 @@ fn resolve_for(
                     });
                 }
             }
-            other => out.push(Stream {
-                source_id: source.id.clone(),
-                kind: other.clone(),
-            }),
+            other => {
+                if recorded.contains(&other) {
+                    continue;
+                }
+                recorded.push(other);
+                out.push(Stream {
+                    source_id: source.id.clone(),
+                    kind: other.clone(),
+                });
+            }
         }
     }
     out
@@ -1097,6 +1106,79 @@ fn claim(tapped: &mut Vec<u32>, root: u32, label: &str) -> bool {
     }
     tapped.push(root);
     true
+}
+
+/// How long the sources stay open once nothing needs them any more.
+const KEEP_OPEN: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// When the sources may close. Not at once: a restart of the capture takes the
+/// buffer down for a moment, and closing every source with it left silence at
+/// the start of the new one and switched a Bluetooth headset's profile twice
+/// in the middle of a game.
+#[derive(Default)]
+pub struct KeepOpen {
+    idle_since: Option<std::time::Instant>,
+}
+
+impl KeepOpen {
+    /// Should the sources be open? `busy` while the capture is being started,
+    /// stopped or restarted: then they stay as they are (`live`).
+    pub fn wanted(
+        &mut self,
+        now: std::time::Instant,
+        needed: bool,
+        busy: bool,
+        live: bool,
+    ) -> bool {
+        if needed || busy {
+            self.idle_since = None;
+            return needed || live;
+        }
+        let since = *self.idle_since.get_or_insert(now);
+        live && now.saturating_duration_since(since) < KEEP_OPEN
+    }
+}
+
+/// The sources [`resolve`] leaves out because another one records the same
+/// device already: a "Windows default" beside a source pinned to the device
+/// that is the default now. A note for the mixer's row, no warning — nothing
+/// is missing from the clip.
+pub fn duplicate_device_notes(
+    sources: &[AudioSource],
+    devices: &[crate::model::AudioDevice],
+) -> HashMap<String, String> {
+    use crate::model::DeviceKind;
+    let default = |kind: DeviceKind| {
+        devices
+            .iter()
+            .find(|d| d.kind == kind && d.is_default)
+            .map_or("", |d| d.id.as_str())
+    };
+    let pinned = pin_defaults(
+        sources,
+        default(DeviceKind::Output),
+        default(DeviceKind::Input),
+    );
+    let mut out = HashMap::new();
+    let mut recorded: Vec<(&SourceKind, &str)> = Vec::new();
+    for source in pinned.iter().filter(|s| s.enabled) {
+        if !matches!(
+            source.kind,
+            SourceKind::OutputDevice { .. } | SourceKind::InputDevice { .. }
+        ) {
+            continue;
+        }
+        match recorded.iter().find(|(kind, _)| **kind == source.kind) {
+            Some((_, winner)) => {
+                out.insert(
+                    source.id.clone(),
+                    format!("is already recorded by {winner}"),
+                );
+            }
+            None => recorded.push((&source.kind, &source.label)),
+        }
+    }
+    out
 }
 
 /// What is wrong with the sources as *configured* — before any stream is built.
@@ -1175,33 +1257,26 @@ pub fn configuration_warnings(
             continue;
         }
 
-        // The one source of its kind, pinned to a device Windows has moved
-        // away from: Bluetooth headphones switched on, the speakers picked in
-        // the taskbar, a dock. Sound now plays where nothing records it, and
-        // the pinned device, still there, records silence. With several
-        // sources of a kind (a GoXLR's channels) the pinning is on purpose.
-        let alone = sources
-            .iter()
-            .filter(|other| other.enabled)
-            .filter(|other| {
-                matches!(
-                    (&other.kind, &kind),
-                    (SourceKind::OutputDevice { .. }, DeviceKind::Output)
-                        | (SourceKind::InputDevice { .. }, DeviceKind::Input)
-                )
-            })
-            .count()
-            == 1;
+        // The one output source, pinned to a device Windows has moved away
+        // from: Bluetooth headphones switched on, the speakers picked in the
+        // taskbar, a dock. Sound now plays where nothing records it, and the
+        // pinned device, still there, records silence. With several outputs (a
+        // GoXLR's channels) the pinning is on purpose. Not for a microphone:
+        // the one that was picked hears its speaker whatever Windows uses.
+        let alone = kind == DeviceKind::Output
+            && sources
+                .iter()
+                .filter(|other| {
+                    other.enabled && matches!(other.kind, SourceKind::OutputDevice { .. })
+                })
+                .count()
+                == 1;
         let default = here.clone().find(|d| d.is_default);
         if let Some(default) = default.filter(|d| alone && d.id != device_id) {
-            let what = match kind {
-                DeviceKind::Output => "Windows plays sound on",
-                DeviceKind::Input => "Windows uses the microphone",
-            };
             out.insert(
                 source.id.clone(),
                 format!(
-                    "{what} '{}' now, not on this device — switch the source to \
+                    "Windows plays sound on '{}' now, not on this device — switch the source to \
                      \"Windows default\" to follow it",
                     default.name
                 ),
@@ -1229,14 +1304,21 @@ pub const MICROPHONE_BLOCKED: &str = "Windows blocks the microphone for desktop 
      stays silent. Turn on \"Let desktop apps access your microphone\" in Privacy & security";
 
 /// A device name without what Windows adds when the same device comes up as
-/// a second instance ("2- Headset (…)"), for comparing.
+/// a second instance, for comparing: the number stands before the adapter's
+/// name, "Headphones (2- HyperX Cloud)".
 fn plain_device_name(name: &str) -> String {
-    let name = name.trim();
-    let rest = name
-        .split_once("- ")
-        .filter(|(number, _)| !number.is_empty() && number.chars().all(|c| c.is_ascii_digit()))
-        .map_or(name, |(_, rest)| rest);
-    rest.trim().to_lowercase()
+    fn unnumbered(part: &str) -> &str {
+        part.split_once("- ")
+            .filter(|(number, _)| !number.is_empty() && number.chars().all(|c| c.is_ascii_digit()))
+            .map_or(part, |(_, rest)| rest)
+    }
+    unnumbered(name.trim())
+        .split('(')
+        .map(unnumbered)
+        .collect::<Vec<_>>()
+        .join("(")
+        .trim()
+        .to_lowercase()
 }
 
 /// Device sources whose device is gone but came back under another id — a
@@ -1636,15 +1718,91 @@ mod tests {
         assert!(configuration_warnings(&sources, &devices, false, true).is_empty());
     }
 
+    /// A microphone picked by hand records its speaker whatever Windows uses.
+    #[test]
+    fn a_pinned_microphone_is_not_flagged_for_windows_using_another() {
+        let mic = |id: &str, name: &str, is_default| crate::model::AudioDevice {
+            kind: crate::model::DeviceKind::Input,
+            ..device(id, name, is_default)
+        };
+        let source = labelled(
+            "mic",
+            "Elgato Wave XLR",
+            SourceKind::InputDevice {
+                device_id: "in-1".into(),
+            },
+        );
+        let devices = vec![
+            mic("in-1", "Elgato Wave XLR", false),
+            mic("in-2", "Webcam", true),
+        ];
+        assert!(configuration_warnings(&[source], &devices, false, true).is_empty());
+    }
+
+    /// Recorded twice, the same sound is 6 dB too loud.
+    #[test]
+    fn one_device_is_recorded_once() {
+        let sources = vec![
+            labelled("phones", "Headphones (Arctis)", output("dev-2")),
+            labelled("pc", "PC audio", output("")),
+        ];
+        let streams = |default: &str| {
+            resolve(
+                &pin_defaults(&sources, default, ""),
+                None,
+                &nothing(),
+                &loose(),
+                &ledger(default),
+            )
+            .iter()
+            .map(|s| s.source_id.clone())
+            .collect::<Vec<_>>()
+        };
+        assert_eq!(streams("dev-1"), ["phones", "pc"]);
+        assert_eq!(streams("dev-2"), ["phones"]);
+        let devices = |on_phones: bool| {
+            vec![
+                device("dev-1", "Speakers", !on_phones),
+                device("dev-2", "Headphones (Arctis)", on_phones),
+            ]
+        };
+        assert!(duplicate_device_notes(&sources, &devices(false)).is_empty());
+        assert_eq!(
+            duplicate_device_notes(&sources, &devices(true))["pc"],
+            "is already recorded by Headphones (Arctis)"
+        );
+    }
+
+    #[test]
+    fn the_sources_outlast_a_restart_and_close_after_it() {
+        let start = std::time::Instant::now();
+        let at = |ms| start + std::time::Duration::from_millis(ms);
+        let mut keep = KeepOpen::default();
+        assert!(!keep.wanted(at(0), false, false, false), "never opened");
+        assert!(
+            !keep.wanted(at(50), false, true, false),
+            "a start alone opens none"
+        );
+        assert!(keep.wanted(at(100), true, false, false));
+        // The restart: the buffer is down, for longer than the wait even.
+        assert!(keep.wanted(at(150), false, true, true));
+        assert!(keep.wanted(at(9_000), false, true, true));
+        assert!(keep.wanted(at(9_050), true, false, true));
+        // Really stopped.
+        assert!(keep.wanted(at(10_000), false, false, true));
+        assert!(keep.wanted(at(14_900), false, false, true));
+        assert!(!keep.wanted(at(15_000), false, false, true));
+    }
+
     /// A headset in another USB port comes back under a new id and the same
-    /// name, or with Windows' "2- " in front.
+    /// name, or with Windows' "2- " before the adapter's.
     #[test]
     fn a_device_back_under_another_id_is_found_by_its_name() {
         let mut headset = labelled("hs", "My headset", output("old-id"));
         headset.device_name = Some("Headphones (HyperX Cloud)".into());
         let devices = vec![
             device("dev-1", "Speakers (Realtek)", true),
-            device("new-id", "2- Headphones (HyperX Cloud)", false),
+            device("new-id", "Headphones (2- HyperX Cloud)", false),
         ];
         assert_eq!(
             device_rebinds(&[headset.clone()], &devices),

@@ -5,22 +5,23 @@ import { formatTimeLeft, recordingSecondsLeft } from "./recordingLeft.ts";
 const MB = 1024 ** 2;
 const GB = 1024 ** 3;
 
-test("the gap to the stop closes at twice the recording's rate", () => {
-  // 10 MB/s for 100 s = 1000 MB written; 100 GB free.
-  const left = recordingSecondsLeft(100 * GB, 1000 * MB, 100)!;
-  const expected = (100 * GB - 1000 * MB - 512 * MB) / (2 * 10 * MB);
+test("the gap closes by what is written and by what saving needs", () => {
+  // 100 s: 3000 MB of working files for a file of 1000 MB; 100 GB free.
+  const left = recordingSecondsLeft(100 * GB, 3000 * MB, 1000 * MB, 100)!;
+  const expected = (100 * GB - 1000 * MB - 512 * MB) / (40 * MB);
   assert.equal(left, expected);
 });
 
 test("no number before the rate settles or without the free room", () => {
-  assert.equal(recordingSecondsLeft(100 * GB, 100 * MB, 10), null);
-  assert.equal(recordingSecondsLeft(100 * GB, 0, 60), null);
-  assert.equal(recordingSecondsLeft(null, 100 * MB, 60), null);
-  assert.equal(recordingSecondsLeft(0, 100 * MB, 60), null);
+  assert.equal(recordingSecondsLeft(100 * GB, 100 * MB, 100 * MB, 10), null);
+  assert.equal(recordingSecondsLeft(100 * GB, 0, 0, 60), null);
+  assert.equal(recordingSecondsLeft(100 * GB, 100 * MB, null, 60), null);
+  assert.equal(recordingSecondsLeft(null, 100 * MB, 100 * MB, 60), null);
+  assert.equal(recordingSecondsLeft(0, 100 * MB, 100 * MB, 60), null);
 });
 
 test("a drive already past the line says nothing is left", () => {
-  assert.equal(recordingSecondsLeft(1 * GB, 800 * MB, 60), 0);
+  assert.equal(recordingSecondsLeft(1 * GB, 800 * MB, 800 * MB, 60), 0);
 });
 
 test("the time left reads coarse and rounds down", () => {

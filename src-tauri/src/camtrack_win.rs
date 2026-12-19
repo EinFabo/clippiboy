@@ -16,7 +16,7 @@ use windows::Win32::Graphics::Dxgi::Common::{
 };
 use windows::Win32::System::WindowsProgramming::QueryUnbiasedInterruptTime;
 
-use super::{CamPlan, CamShared, PlanSender};
+use super::{CamPlan, CamShared, Inbox, PlanSender};
 use crate::audio::capture::now_100ns;
 use crate::camera::grid::{Grid, Out};
 use crate::camera::{
@@ -32,6 +32,11 @@ const SILENT: Duration = Duration::from_secs(5);
 /// A privacy block is looked at again this often: the user fixes it in the
 /// Windows settings and expects the cam back.
 const BLOCKED_RETRY: Duration = Duration::from_secs(30);
+/// How long a picture may wait for room in the encoder. Well under the 33 ms
+/// a slot lasts: however slow the encoder gets, the worker keeps up with the
+/// clock. It used to wait up to 500 ms, then owed all the slots that had passed
+/// meanwhile, and stood still for minutes.
+const ROOM_WAIT: Duration = Duration::from_millis(10);
 
 enum Ask {
     Open {
@@ -39,7 +44,7 @@ enum Ask {
         name: Option<String>,
         capture: (u32, u32),
         generation: u64,
-        events: Sender<(u64, Event)>,
+        events: Arc<Inbox>,
     },
     Close(Box<dyn Source>),
     Holder(CameraDevice),
@@ -123,7 +128,7 @@ fn helper(shared: Arc<CamShared>, asks: Receiver<Ask>, answer: Sender<Answer>) {
                             if let Event::Frame(frame) = &event {
                                 publish_to_vcam(&vcam, frame);
                             }
-                            let _ = events.send((generation, event));
+                            events.push(generation, event);
                         });
                         let mode = OpenMode::Controlling {
                             width: capture.0,
@@ -198,8 +203,8 @@ struct Worker {
     plan: Option<CamPlan>,
     ask: Sender<Ask>,
     answers: Receiver<Answer>,
-    events_tx: Sender<(u64, Event)>,
-    events: Receiver<(u64, Event)>,
+    inbox: Arc<Inbox>,
+    woken: Receiver<()>,
     arrivals: Receiver<()>,
     _watch: Option<camera::windows::ArrivalWatch>,
     generation: u64,
@@ -229,6 +234,8 @@ struct Worker {
     lag_max_100ns: i64,
     worker_lag_ms: u32,
     frames_out: u32,
+    /// Slots the encoder had no room for.
+    skipped: u64,
     second: Instant,
     fps_in: f32,
     fps_out: f32,
@@ -250,7 +257,7 @@ impl Worker {
         ask: Sender<Ask>,
         answers: Receiver<Answer>,
     ) -> Self {
-        let (events_tx, events) = crossbeam_channel::unbounded();
+        let (inbox, woken) = Inbox::new();
         let (arrived, arrivals) = crossbeam_channel::unbounded();
         let watch = camera::windows::watch_arrivals(move || {
             let _ = arrived.send(());
@@ -262,8 +269,8 @@ impl Worker {
             plan: None,
             ask,
             answers,
-            events_tx,
-            events,
+            inbox,
+            woken,
             arrivals,
             _watch: watch,
             generation: 0,
@@ -292,6 +299,7 @@ impl Worker {
             lag_max_100ns: 0,
             worker_lag_ms: 0,
             frames_out: 0,
+            skipped: 0,
             second: Instant::now(),
             fps_in: 0.0,
             fps_out: 0.0,
@@ -320,7 +328,11 @@ impl Worker {
             }
             self.publish_status();
             select! {
-                recv(self.events) -> msg => if let Ok((generation, event)) = msg { self.on_event(generation, event) },
+                recv(self.woken) -> _ => {
+                    for (generation, event) in self.inbox.take() {
+                        self.on_event(generation, event);
+                    }
+                },
                 recv(self.plans) -> msg => if let Ok(plan) = msg { self.on_plan(plan) },
                 recv(self.answers) -> msg => if let Ok(answer) = msg { self.on_answer(answer) },
                 recv(self.arrivals) -> _ => {
@@ -472,7 +484,7 @@ impl Worker {
             name: plan.device_name.clone(),
             capture: plan.capture,
             generation: self.generation,
-            events: self.events_tx.clone(),
+            events: self.inbox.clone(),
         });
     }
 
@@ -723,6 +735,20 @@ impl Worker {
         self.encoder.as_ref().is_some_and(|(s, _)| *s == session)
     }
 
+    /// Room in the encoder for the next slot. Without it the slot is left out:
+    /// its packet is missing and the one before lasts longer, in the ring by
+    /// its time as in the files written from it.
+    fn room(&mut self) -> bool {
+        let room = self
+            .encoder
+            .as_ref()
+            .is_some_and(|(_, encoder)| encoder.room_within(ROOM_WAIT));
+        if !room {
+            self.skipped += 1;
+        }
+        room
+    }
+
     fn ensure_scaler(&mut self, size: (u32, u32)) -> bool {
         if self.scaler.as_ref().is_some_and(|s| s.src == size) {
             return true;
@@ -745,6 +771,15 @@ impl Worker {
 
     fn submit_frame(&mut self, pts_100ns: i64, frame: &Frame, duplicate: bool) {
         if !self.ready_encoder() || !self.ensure_scaler((frame.probe.width, frame.probe.height)) {
+            return;
+        }
+        // Asked before scaling: no work for the graphics card on a picture
+        // that goes nowhere, just when the card is the bottleneck.
+        if !self.room() {
+            // A repeat of this picture must not bring back the one before it.
+            if !duplicate {
+                self.last_slot = None;
+            }
             return;
         }
         let Some(scaler) = self.scaler.as_mut() else {
@@ -774,6 +809,9 @@ impl Worker {
             return;
         }
         if self.scaler.is_none() && !self.ensure_scaler(self.track) {
+            return;
+        }
+        if !self.room() {
             return;
         }
         let (Some(scaler), Some((_, encoder))) = (&self.scaler, &self.encoder) else {
@@ -819,6 +857,8 @@ impl Worker {
             ring_seconds,
             ring_bytes,
             worker_lag_ms: self.worker_lag_ms,
+            dropped: self.inbox.dropped(),
+            skipped: self.skipped,
         });
     }
 }

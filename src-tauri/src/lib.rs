@@ -33,6 +33,7 @@ pub mod inputpoll;
 pub mod links;
 pub mod logging;
 pub mod markers;
+pub mod memory;
 pub mod mft;
 pub mod model;
 pub mod muxer;
@@ -830,7 +831,22 @@ fn said(app: &tauri::AppHandle, cause: health::Cause) {
 ///
 /// Only at the start, and only in one line: the source list is already in the
 /// mixer, and a banner per source over a game would be worse than the problem.
+///
+/// On a thread of its own: the sources open with the start, and only once
+/// they are up — or have failed, up to five seconds later — is there an answer.
 fn report_audio_trouble(app: &tauri::AppHandle) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let state = app.state::<AppState>();
+        state.audio.wait_open(std::time::Duration::from_secs(8));
+        // Stopped again meanwhile.
+        if state.audio_needed() {
+            audio_trouble(&app);
+        }
+    });
+}
+
+fn audio_trouble(app: &tauri::AppHandle) {
     let state = app.state::<AppState>();
     let sources = state.config_snapshot().sources;
     let label = |id: &String| {
@@ -2065,6 +2081,7 @@ fn check_sources(handle: &tauri::AppHandle, game_held: bool) {
         *state.audio_gone.lock() = audio::disconnected(&sources, &devices);
         // The ones for the mixer's rows alone (`audio::Note`).
         let mut mixer_notes = std::collections::HashMap::new();
+        mixer_notes.extend(audio::duplicate_device_notes(&sources, &devices));
         // One process snapshot, and only where an application source
         // asks for it.
         if sources.iter().any(|s| {
@@ -2319,6 +2336,8 @@ fn spawn_ui_updates(app: &tauri::AppHandle) {
         // nicht schneller auf, als eine halbe Sekunde später Pegel zu schicken.
         let mut watched = false;
         let mut console_watched = false;
+        let mut memory_watch = memory::Watch::default();
+        let mut keep_open = audio::KeepOpen::default();
         loop {
             std::thread::sleep(Duration::from_millis(50));
             let state = handle.state::<AppState>();
@@ -2341,9 +2360,12 @@ fn spawn_ui_updates(app: &tauri::AppHandle) {
             }
             // The sources run only while something needs them: the buffer, a
             // recording, or a window that shows their levels.
-            state
-                .audio
-                .set_live(state.audio_needed() || watched || console_watched);
+            state.audio.set_live(keep_open.wanted(
+                std::time::Instant::now(),
+                state.audio_needed() || watched || console_watched,
+                state.audio_in_transition(),
+                state.audio.is_live(),
+            ));
             let logging = std::env::var("CLIPPIBOY_LOG_LEVELS").is_ok();
             if watched || console_watched || logging {
                 let levels = state.audio.levels(&sources);
@@ -2474,6 +2496,9 @@ fn spawn_ui_updates(app: &tauri::AppHandle) {
                     log::info!("{line}");
                 }
                 if let Some(line) = state.camera.health_line() {
+                    log::info!("{line}");
+                }
+                if let Some(line) = memory::read().and_then(|now| memory_watch.line(now)) {
                     log::info!("{line}");
                 }
                 state.vcam.heartbeat(state.camera.shared());

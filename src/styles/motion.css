@@ -133,6 +133,11 @@
   animation: cb-live-ring 2s var(--ease-out-soft) infinite;
 }
 
+/* The main window in the tray or behind another one (`lib/hidden.ts`). */
+:root[data-resting] .cb-live-ring {
+  animation: none;
+}
+
 /* --- The player ---------------------------------------------------------- */
 
 /* `backwards` rather than `both`: once it has arrived the transform is gone

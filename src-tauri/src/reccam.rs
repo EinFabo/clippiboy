@@ -1,5 +1,5 @@
 //! The camera in recordings: written beside the recording while it runs, one
-//! raw H.264 file per camera session, and burned in once it is stopped.
+//! MPEG-TS per camera session — each picture with its time (`ts.rs`) — and burned in once it is stopped.
 //!
 //! Kept out of `recorder.rs` on purpose: nothing here can cost the recording.
 //! The tap only queues (it runs under the camera ring's lock), a writer thread
@@ -57,7 +57,7 @@ impl SegmentLog {
         self.keyed = false;
         let index = self.segments.len();
         self.segments.push(Segment {
-            file: format!("cam.{index}.h264"),
+            file: format!("cam.{index}.ts"),
             session,
             offset_us: 0,
             frames: 0,
@@ -106,7 +106,7 @@ impl SegmentLog {
 
 enum Write {
     Begin(usize, Vec<u8>),
-    Packet(usize, std::sync::Arc<[u8]>),
+    Packet(usize, crate::buffer::EncodedPacket),
     Describe(CamFile),
     Close(std::sync::mpsc::Sender<CamFile>),
 }
@@ -166,7 +166,7 @@ impl crate::camtrack::PacketTap for RecordingCam {
             (placed, file)
         };
         if let Some((index, _)) = placed {
-            self.send(Write::Packet(index, packet.data.clone()));
+            self.send(Write::Packet(index, packet.clone()));
         }
         // The offset is known now: written down before a crash can need it.
         if let Some(file) = file {
@@ -186,45 +186,81 @@ impl crate::camtrack::PacketTap for RecordingCam {
     }
 }
 
+/// A segment's file while it is written.
+struct Open {
+    index: usize,
+    ts: crate::ts::TsWriter<std::io::BufWriter<std::fs::File>>,
+    /// The SPS/PPS, until they went in front of the first picture.
+    header: Vec<u8>,
+    /// The first picture's time and the last one's.
+    times: Option<(i64, i64)>,
+}
+
+impl Open {
+    fn write(&mut self, packet: &crate::buffer::EncodedPacket) -> std::io::Result<()> {
+        let (first, last) = self.times.unwrap_or((packet.pts_us, i64::MIN));
+        if packet.pts_us <= last {
+            // A cam encoder is asked for no B-frames; a TS without DTS could
+            // not carry them.
+            log::warn!(
+                "recording camera: a picture out of order in segment {}",
+                self.index
+            );
+        }
+        self.times = Some((first, packet.pts_us.max(last)));
+        let time = packet.pts_us - first;
+        if self.header.is_empty() {
+            return self.ts.write_frame(time, packet.keyframe, &packet.data);
+        }
+        let mut data = std::mem::take(&mut self.header);
+        data.extend_from_slice(&packet.data);
+        self.ts.write_frame(time, packet.keyframe, &data)
+    }
+
+    fn close(self) {
+        let _ = self.ts.finish();
+    }
+}
+
 /// The disk side: one open segment file at a time, `cam.json` rewritten
 /// whenever the segments change.
 fn write_loop(dir: &std::path::Path, rx: std::sync::mpsc::Receiver<Write>) {
-    use std::io::Write as _;
-    let mut open: Option<(usize, std::io::BufWriter<std::fs::File>)> = None;
+    let mut open: Option<Open> = None;
     let mut broken = false;
     for write in rx {
         match write {
             Write::Begin(index, header) => {
-                if let Some((_, mut file)) = open.take() {
-                    let _ = file.flush();
+                if let Some(segment) = open.take() {
+                    segment.close();
                 }
-                match std::fs::File::create(dir.join(format!("cam.{index}.h264"))) {
+                match std::fs::File::create(dir.join(format!("cam.{index}.ts"))) {
                     Ok(file) => {
-                        let mut file = std::io::BufWriter::new(file);
-                        broken = file.write_all(&header).is_err();
-                        open = Some((index, file));
+                        broken = false;
+                        open = Some(Open {
+                            index,
+                            ts: crate::ts::TsWriter::new(std::io::BufWriter::new(file)),
+                            header,
+                            times: None,
+                        });
                     }
                     Err(err) => {
-                        log::warn!("recording camera: cam.{index}.h264: {err}");
+                        log::warn!("recording camera: cam.{index}.ts: {err}");
                         broken = true;
                     }
                 }
             }
-            Write::Packet(index, data) => {
-                if let Some((current, file)) = open
-                    .as_mut()
-                    .filter(|(current, _)| *current == index && !broken)
-                {
-                    if file.write_all(&data).is_err() {
-                        log::warn!("recording camera: writing cam.{current}.h264 failed");
+            Write::Packet(index, packet) => {
+                if let Some(segment) = open.as_mut().filter(|s| s.index == index && !broken) {
+                    if segment.write(&packet).is_err() {
+                        log::warn!("recording camera: writing cam.{index}.ts failed");
                         broken = true;
                     }
                 }
             }
             Write::Describe(file) => describe(dir, &file),
             Write::Close(done) => {
-                if let Some((_, mut file)) = open.take() {
-                    let _ = file.flush();
+                if let Some(segment) = open.take() {
+                    segment.close();
                 }
                 let file = read_cam_file(dir).unwrap_or_default();
                 let _ = done.send(file);
@@ -333,6 +369,18 @@ pub fn recording_time(real_us: i64, gaps: &[crate::recorder::VideoGap]) -> i64 {
     real_us - cut
 }
 
+/// How a segment is read: a leftover from before 1.1.2 is a raw stream, which
+/// has no times and runs at the grid's rate.
+fn segment_input(path: std::path::PathBuf) -> crate::muxer::VideoInput {
+    if path.extension().is_some_and(|kind| kind == "h264") {
+        return crate::muxer::VideoInput::Raw {
+            path,
+            rate: "30".into(),
+        };
+    }
+    crate::muxer::VideoInput::Timestamped(path)
+}
+
 /// At finalize, once the clean recording is written and before the work
 /// folder goes: each segment into an MP4 in the store, then `reccam.json`.
 /// A segment that cannot be muxed is left out; `None` when none is left.
@@ -357,9 +405,13 @@ pub fn secure(
     std::fs::create_dir_all(&store).ok()?;
     let mut segments = Vec::new();
     for segment in keep {
-        let name = segment.file.replace(".h264", ".mp4");
+        let source = work_dir.join(&segment.file);
+        let name = std::path::Path::new(&segment.file)
+            .with_extension("mp4")
+            .to_string_lossy()
+            .into_owned();
         let out = store.join(&name);
-        let args = crate::facecam::cam_mp4_arguments(&work_dir.join(&segment.file), &out);
+        let args = crate::facecam::cam_mp4_arguments(&segment_input(source), &out);
         match crate::child::output(
             crate::muxer::command("ffmpeg").args(&args),
             crate::child::MOVING,
@@ -477,9 +529,17 @@ pub fn recording_arguments(job: &BurnIn) -> Vec<String> {
     if job.mask.is_some() {
         let labels: String = (0..count).map(|i| format!("[mask{i}]")).collect();
         parts.push(if count > 1 {
-            format!("[{}:v]format=gray,split={count}{labels}", count + 1)
+            format!(
+                "[{}:v]{},split={count}{labels}",
+                count + 1,
+                crate::composite::mask_chain()
+            )
         } else {
-            format!("[{}:v]format=gray{labels}", count + 1)
+            format!(
+                "[{}:v]{}{labels}",
+                count + 1,
+                crate::composite::mask_chain()
+            )
         });
     }
     let mut base = "0:v".to_string();
@@ -916,11 +976,11 @@ mod tests {
         assert_eq!(file.segments.len(), 2);
         assert_eq!(
             (file.segments[0].file.as_str(), file.segments[0].frames),
-            ("cam.0.h264", 2)
+            ("cam.0.ts", 2)
         );
         assert_eq!(
             (file.segments[1].file.as_str(), file.segments[1].frames),
-            ("cam.1.h264", 1)
+            ("cam.1.ts", 1)
         );
         assert_eq!(file.segments[1].offset_us, 60_000_000);
     }
@@ -980,6 +1040,52 @@ mod tests {
             offset_us,
             frames: 0,
         }
+    }
+
+    /// A hole stays a hole in the file, and the header goes in front once.
+    #[test]
+    fn a_segment_keeps_each_pictures_time() {
+        let dir = std::env::temp_dir().join("clippiboy-test-reccam-times");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let cam = RecordingCam::start(&dir, START);
+        use crate::camtrack::PacketTap as _;
+        cam.header(1, START, &[0, 0, 0, 1, 0x67]);
+        for (at, pts_us) in [2_000_000, 2_033_333, 14_000_000].into_iter().enumerate() {
+            cam.cam(&crate::buffer::EncodedPacket {
+                track: 0,
+                pts_us,
+                duration_us: 33_333,
+                keyframe: at == 0,
+                data: vec![0, 0, 0, 1, 0x41].into(),
+            });
+        }
+        let file = cam.close();
+        assert_eq!(file.segments[0].offset_us, 2_000_000);
+        let bytes = std::fs::read(dir.join(&file.segments[0].file)).unwrap();
+        let pts = crate::ts::read_pts(&bytes);
+        let after: Vec<u64> = pts.iter().map(|p| p - pts[0]).collect();
+        assert_eq!(after, [0, 3_000, 1_080_000]);
+        assert_eq!(
+            bytes
+                .windows(5)
+                .filter(|w| *w == [0, 0, 0, 1, 0x67])
+                .count(),
+            1
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_segment_from_before_the_timestamps_still_reads() {
+        use crate::muxer::VideoInput;
+        assert!(matches!(
+            segment_input("cam.0.ts".into()),
+            VideoInput::Timestamped(_)
+        ));
+        assert!(
+            matches!(segment_input("cam.0.h264".into()), VideoInput::Raw { rate, .. } if rate == "30")
+        );
     }
 
     /// After a crash the counts may be zero; what is on disk decides.

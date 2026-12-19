@@ -183,7 +183,7 @@ fn still_left_over(path: &Path, before: SystemTime) -> bool {
 /// complete (`cam_partials`), and `video.part`: where 1.0.0 and before copied
 /// a recording in from another drive. Nothing writes that name any more, and
 /// in the store it can be nothing else.
-const CAM_PARTS: [&str; 3] = ["cam.part.h264", "cam.part.mp4", "video.part"];
+const CAM_PARTS: [&str; 4] = ["cam.part.ts", "cam.part.h264", "cam.part.mp4", "video.part"];
 
 fn is_cam_part(name: &str) -> bool {
     CAM_PARTS.contains(&name)
@@ -336,7 +336,7 @@ pub fn leftovers_in(clip_dir: &Path, before: SystemTime) -> Vec<PathBuf> {
     found
 }
 
-/// `cam.part.h264` and `cam.part.mp4` in a clip's folder of the originals
+/// `cam.part.ts`, `cam.part.h264` and `cam.part.mp4` in a clip's folder of the originals
 /// store, written before `before`. `facecam.json` is written only after
 /// `cam.mp4`, so a part file there is never a finished cam. Also a picture
 /// staged beside `base.png` or `under.png` (`<clip id>.part.png`,
@@ -649,6 +649,7 @@ mod tests {
         std::fs::create_dir_all(&store).unwrap();
         let picture = format!("{ID}.part.png");
         for name in [
+            "cam.part.ts",
             "cam.part.h264",
             "cam.part.mp4",
             "cam.mp4",
@@ -662,6 +663,7 @@ mod tests {
         let mut found = cam_partials(&root, SystemTime::now() + Duration::from_secs(60));
         found.sort();
         let mut expected = vec![
+            store.join("cam.part.ts"),
             store.join("cam.part.h264"),
             store.join("cam.part.mp4"),
             store.join(&picture),

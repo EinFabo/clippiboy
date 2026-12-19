@@ -441,6 +441,10 @@ export interface CamStatus {
   encoder: EncoderId | null;
   ringSeconds: number;
   ringBytes: number;
+  /** Camera pictures let go because the cam's worker was behind. */
+  dropped: number;
+  /** Pictures the encoder had no room for. */
+  skipped: number;
 }
 
 /** One notification's sound. `volume` is 0–1, on top of `SoundConfig.volume`. */
@@ -852,8 +856,12 @@ export interface EngineStatus {
   recording: boolean;
   /** How long it runs so far. */
   recordingSeconds: number;
-  /** What it has written to disk so far. */
+  /** Roughly how big the finished file would be. */
   recordingBytes: number;
+  /** What its working files take on the drive so far. */
+  recordingDiskBytes: number;
+  /** Room saving it needs on top; `null` without a recording. */
+  recordingRoomNeeded: number | null;
   /** The chosen screen is not connected and capture runs on this one instead —
       its name. `null` while it runs where it was told to. */
   screenFallback: string | null;
