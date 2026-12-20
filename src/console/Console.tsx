@@ -53,6 +53,7 @@ import { AudioPanel, useLevelBars } from "./Audio";
 import { Offers } from "./Offers";
 import { FriendsPanel, SendTo } from "./Friends";
 import { shareApi } from "@/lib/share";
+import { useScrub } from "@/lib/useScrub";
 import { discordMb } from "@/lib/discord";
 import { useFriends } from "@/lib/friends";
 import { shownName, useStreamer } from "@/lib/streamer";
@@ -1465,6 +1466,8 @@ function ClipStage({
     if (clockLabel.current) clockLabel.current.textContent = clock(seconds);
   }, []);
 
+  const { scrub, held } = useScrub({ video, paint, settle: setTime });
+
   // `timeupdate` kommt nur etwa viermal die Sekunde — der Balken würde sichtbar
   // springen.
   useEffect(() => {
@@ -1472,12 +1475,12 @@ function ClipStage({
     let raf = 0;
     const tick = () => {
       const element = video.current;
-      if (element) paint(element.currentTime, element.duration);
+      if (element && !held.current) paint(element.currentTime, element.duration);
       raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [playing, paint]);
+  }, [playing, paint, held]);
 
   // Die Lautstärke gehört dem Element: hier läuft nur die eine Tonspur, anders
   // als im Fenster, wo `useClipMix` die getrennten Spuren mitzieht.
@@ -1491,12 +1494,6 @@ function ClipStage({
     if (!element) return;
     if (element.paused) void element.play();
     else element.pause();
-  }, []);
-
-  const seekTo = useCallback((seconds: number) => {
-    const element = video.current;
-    if (!element || !Number.isFinite(element.duration)) return;
-    jump(element, seconds);
   }, []);
 
   // The controller's left and right on the picture or the timeline
@@ -1591,12 +1588,14 @@ function ClipStage({
               // Abspielen stand.
               onPause={(e) => {
                 setPlaying(false);
-                setTime(e.currentTarget.currentTime);
+                if (!held.current) setTime(e.currentTarget.currentTime);
               }}
               onTimeUpdate={(e) => {
-                if (e.currentTarget.paused) setTime(e.currentTarget.currentTime);
+                if (e.currentTarget.paused && !held.current) setTime(e.currentTarget.currentTime);
               }}
-              onSeeked={(e) => setTime(e.currentTarget.currentTime)}
+              onSeeked={(e) => {
+                if (!held.current) setTime(e.currentTarget.currentTime);
+              }}
               onLoadedMetadata={(e) => {
                 setDuration(e.currentTarget.duration);
                 e.currentTarget.volume = muted ? 0 : volume;
@@ -1626,7 +1625,7 @@ function ClipStage({
                 knobRef={knob}
                 duration={duration}
                 marks={clipMarkerSeconds(clip, duration)}
-                onSeek={(ratio) => seekTo(ratio * duration)}
+                onScrub={scrub}
               />
             </div>
             <span className="shrink-0 font-mono text-xs text-ink-muted tabular-nums">

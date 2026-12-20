@@ -5,6 +5,12 @@ The release workflow takes the section of the tagged version as the release
 notes, and the app shows its `- ` lines under "What's new" in the update notice.
 Keep each line short: one change, said from the user's side.
 
+## 1.1.3
+
+- Drag along the timeline: the position follows the mouse and the picture goes with it
+- In fullscreen the camera settings open from a button in the bar instead of lying over the clip
+- Going back in an edited clip is quicker, for clips saved from now on
+
 ## 1.1.2
 
 - Updates say what's new before you install them

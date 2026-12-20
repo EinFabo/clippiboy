@@ -12,7 +12,7 @@ import { RectLayer } from "@/components/ui/RectLayer";
 import { camBox, layoutFromRect, sameFacecam, snapLayout, type FacecamDraft } from "@/lib/camGeometry";
 import { ShareMenuButton, useClipMenu } from "@/components/clipMenu";
 import { useLinks } from "@/lib/links";
-import { IconTrash } from "@/components/icons";
+import { IconCamera, IconTrash } from "@/components/icons";
 import { HeartBurst } from "@/components/ui/HeartBurst";
 import { ConfirmDelete } from "@/components/ui/ConfirmDelete";
 import {
@@ -27,6 +27,7 @@ import { useEngine } from "@/store";
 import { api, events, fileUrl, inTauri } from "@/lib/ipc";
 import { formatAgo, formatSize } from "@/lib/format";
 import { useClipMix } from "@/lib/useClipMix";
+import { useScrub } from "@/lib/useScrub";
 import { isHidden, onHidden } from "@/lib/hidden";
 import { cn } from "@/lib/cn";
 import { asksBeforeTrim, sameCut, snapTrim } from "@/lib/editRules";
@@ -546,6 +547,13 @@ export function ClipPlayer({
     }
   }, []);
 
+  const { scrub, held } = useScrub({
+    video,
+    followers: () => [stageElements.current.clean, stageElements.current.cam],
+    paint,
+    settle: setTime,
+  });
+
   // `timeupdate` fires only about four times a second — the bar would visibly
   // jump. While playing, a frame loop reads the position straight off the
   // element. The trim is enforced here along the way.
@@ -554,7 +562,8 @@ export function ClipPlayer({
     let raf = 0;
     const tick = () => {
       const element = video.current;
-      if (element) {
+      // A hand on the timeline draws it, until the pause it asked for is in.
+      if (element && !held.current) {
         // Stay inside the selection: at the set end, back to its start — while
         // trimming you want to hear that spot several times, not the rest of the
         // clip. If playback ran in from before the selection, it is pulled to the
@@ -571,7 +580,7 @@ export function ClipPlayer({
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [playing, trim.start, trim.end, paint]);
+  }, [playing, trim.start, trim.end, paint, held]);
 
   const toggle = useCallback(() => {
     const element = video.current;
@@ -634,10 +643,17 @@ export function ClipPlayer({
   /** The pointer is on the bar or the cam panel: resting there is aiming, not
    *  leaving it alone. */
   const [onBar, setOnBar] = useState(false);
-  // The bar unmounts with the fullscreen and never reports the pointer leaving.
-  useEffect(() => setOnBar(false), [isFull]);
-  /** Shown while paused, while the mouse is moving, or while it is on the bar. */
-  const fullChrome = isFull && (chrome || !playing || onBar);
+  /** The camera's panel and handles in fullscreen, behind their button in the
+   *  bar: open on their own they lay over the clip whenever it was paused. */
+  const [camOpen, setCamOpen] = useState(false);
+  // Bar and panel unmount and never report the pointer leaving.
+  useEffect(() => {
+    setOnBar(false);
+    setCamOpen(false);
+  }, [isFull, clip?.id, camState]);
+  /** Shown while paused, while the mouse is moving or on the bar, and while the
+   *  camera is being placed. */
+  const fullChrome = isFull && (chrome || !playing || onBar || camOpen);
 
   /** Put the selection's start or end at the current position. */
   const mark = useCallback((which: "start" | "end") => {
@@ -1179,20 +1195,23 @@ export function ClipPlayer({
               // With the bar gone, a click is someone reaching for it — the mouse
               // rested on a button, or the bar was still fading out. It brings
               // the bar back instead of pausing behind it.
-              onClick={() => (isFull && !fullChrome ? wake() : toggle())}
+              // With the camera panel open a click beside it closes that.
+              onClick={() => (isFull && camOpen ? setCamOpen(false) : isFull && !fullChrome ? wake() : toggle())}
               onDoubleClick={fullscreen}
               onPlay={() => setPlaying(true)}
               // On pause React takes the position back over — otherwise it would
               // jump back on the next render to where it stood before playback.
               onPause={(e) => {
                 setPlaying(false);
-                setTime(e.currentTarget.currentTime);
+                if (!held.current) setTime(e.currentTarget.currentTime);
               }}
               onTimeUpdate={(e) => {
                 // Only relevant for the paused state and for seeking now.
-                if (e.currentTarget.paused) setTime(e.currentTarget.currentTime);
+                if (e.currentTarget.paused && !held.current) setTime(e.currentTarget.currentTime);
               }}
-              onSeeked={(e) => setTime(e.currentTarget.currentTime)}
+              onSeeked={(e) => {
+                if (!held.current) setTime(e.currentTarget.currentTime);
+              }}
               onLoadedMetadata={(e) => {
                 const element = e.currentTarget;
                 loadFailures.current = 0;
@@ -1277,7 +1296,7 @@ export function ClipPlayer({
               }
             />
           )}
-          {camView && clip && camDraft?.layout.visible && !portraitOn && source && !broken && !saving && !restoring && (
+          {(!isFull || camOpen) && camView && clip && camDraft?.layout.visible && !portraitOn && source && !broken && !saving && !restoring && (
             <RectLayer
               mode="box"
               stage={frame}
@@ -1310,7 +1329,7 @@ export function ClipPlayer({
             label={restoring ? "Restoring" : "Saving"}
           />
 
-          {isFull && editorCam && !editorCam.baked && (
+          {isFull && camOpen && editorCam && !editorCam.baked && (
             <div
               data-cam-panel
               style={{ background: FLOATING, backdropFilter: "blur(20px)" }}
@@ -1360,7 +1379,7 @@ export function ClipPlayer({
                   trim={trim}
                   waveform={waveform}
                   marks={marks}
-                  onSeek={(ratio) => seekTo(ratio * duration)}
+                  onScrub={scrub}
                   onTrim={setTrim}
                 />
                 <span className="shrink-0 font-mono text-xs text-ink-muted tabular-nums">
@@ -1374,6 +1393,20 @@ export function ClipPlayer({
                   }}
                   onToggleMute={() => setMuted((m) => !m)}
                 />
+                {editorCam && !editorCam.baked && (
+                  <button
+                    aria-label="Camera"
+                    aria-expanded={camOpen}
+                    title="Camera"
+                    onClick={() => setCamOpen((open) => !open)}
+                    className={cn(
+                      "grid h-9 w-9 shrink-0 place-items-center rounded-pill transition-colors",
+                      camOpen ? "bg-white/15 text-ink" : "text-ink-muted hover:bg-white/10 hover:text-ink",
+                    )}
+                  >
+                    <IconCamera className="h-4 w-4" />
+                  </button>
+                )}
                 <button
                   aria-label="Exit fullscreen"
                   onClick={fullscreen}
@@ -1440,7 +1473,7 @@ export function ClipPlayer({
             trim={trim}
             waveform={waveform}
             marks={marks}
-            onSeek={(ratio) => seekTo(ratio * duration)}
+            onScrub={scrub}
             onTrim={setTrim}
           />
 
