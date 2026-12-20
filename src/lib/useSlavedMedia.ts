@@ -1,5 +1,5 @@
 import { useEffect, type RefObject } from "react";
-import { driftAction, slaveTime, steer } from "./slaved";
+import { driftAction, PAUSED_SLACK_S, PLAYING_SLACK_S, slaveTime, steer } from "./slaved";
 
 export interface Slave {
   element: HTMLMediaElement | null;
@@ -26,20 +26,26 @@ export function useSlavedMedia(
     const live = slaves.filter((s): s is { element: HTMLMediaElement; leadMs: number } => !!s.element);
     if (!element || live.length === 0) return;
 
-    const seekAll = () => {
+    // Only a slave that is elsewhere seeks: one that is there already would
+    // decode from its last keyframe again, for the same picture.
+    const seekAll = (slack = PAUSED_SLACK_S) => {
       for (const s of live) {
-        s.element.currentTime = slaveTime(element.currentTime, s.leadMs);
+        const at = slaveTime(element.currentTime, s.leadMs);
+        if (Math.abs(s.element.currentTime - at) > slack) s.element.currentTime = at;
         s.element.playbackRate = element.playbackRate;
       }
     };
     const play = () => {
-      seekAll();
+      seekAll(PLAYING_SLACK_S);
       for (const s of live) void s.element.play().catch(() => undefined);
     };
     const pause = () => {
       for (const s of live) s.element.pause();
       seekAll();
     };
+    // Along with the master, not after it: waiting for its `seeked` put the
+    // visible picture a whole seek behind the hand on the timeline.
+    const seek = () => seekAll(element.paused ? PAUSED_SLACK_S : PLAYING_SLACK_S);
     const rate = () => {
       for (const s of live) s.element.playbackRate = element.playbackRate;
     };
@@ -90,7 +96,8 @@ export function useSlavedMedia(
     element.addEventListener("waiting", pause);
     element.addEventListener("ended", pause);
     element.addEventListener("emptied", pause);
-    element.addEventListener("seeked", seekAll);
+    element.addEventListener("seeking", seek);
+    element.addEventListener("seeked", seek);
     element.addEventListener("ratechange", rate);
     if (element.paused) seekAll();
     else play();
@@ -104,7 +111,8 @@ export function useSlavedMedia(
       element.removeEventListener("waiting", pause);
       element.removeEventListener("ended", pause);
       element.removeEventListener("emptied", pause);
-      element.removeEventListener("seeked", seekAll);
+      element.removeEventListener("seeking", seek);
+      element.removeEventListener("seeked", seek);
       element.removeEventListener("ratechange", rate);
       for (const s of live) s.element.pause();
     };

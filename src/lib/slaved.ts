@@ -11,6 +11,12 @@ const AUDIO_SEEK_S = 0.12;
 /** The largest rate nudge: ±3 % is not seen. */
 const MAX_NUDGE = 0.03;
 
+/** How far off a slave may be when the master starts to play: the steering
+ *  takes care of that, and a seek just then is a stutter. */
+export const PLAYING_SLACK_S = 0.05;
+/** Paused, the pictures belong together exactly. */
+export const PAUSED_SLACK_S = 0.001;
+
 /** The slave's time for the master at `masterSec`; element time = clip time + lead. */
 export function slaveTime(masterSec: number, leadMs: number): number {
   return Math.max(0, Math.round((masterSec + leadMs / 1000) * 1e6) / 1e6);

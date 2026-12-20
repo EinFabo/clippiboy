@@ -1388,6 +1388,7 @@ fn arguments(
 
     if plan.reencode {
         args.extend(video_args(encoder, quality));
+        args.extend(["-g".into(), EDIT_GOP.to_string()]);
     } else {
         args.extend(["-c:v", "copy"].map(String::from));
     }
@@ -1436,6 +1437,11 @@ fn quantiser(quality: u32) -> u32 {
 fn video_args(encoder: EncoderId, quality: u32) -> Vec<String> {
     video_args_at(encoder, quality, Speed::Edit)
 }
+
+/// Pictures between two keyframes of an edited clip: one second at 60 fps, two
+/// at 30. The encoders' own 250 were eight seconds, and going back on the
+/// timeline decodes from the keyframe before it.
+const EDIT_GOP: u32 = 60;
 
 /// How fast a re-encode has to be. An edit is waited for in the editor and
 /// gets the better presets; the composite after a save runs next to a game
@@ -2101,6 +2107,7 @@ pub(crate) mod tests {
         assert!(graphs[0].contains("[aout]") && graphs[0].contains("[v]"));
         assert!(graphs[0].contains("[3:v]setpts=PTS+-7.978667/TB"));
         assert!(graphs[0].contains("[4:v]format=gray"));
+        assert!(args.windows(2).any(|w| w == ["-g", "60"]), "{args:?}");
         assert!(args.windows(2).any(|w| w == ["-map", "[v]"]));
         assert!(!args.windows(2).any(|w| w == ["-map", "0:v:0"]));
     }

@@ -2,6 +2,7 @@ import { useRef, useState } from "react";
 import { cn } from "@/lib/cn";
 import { snapTrim } from "@/lib/editRules";
 import { seekTarget } from "@/lib/viewer";
+import type { ScrubPhase } from "@/lib/useScrub";
 import type { Trim } from "@/components/ClipEditor";
 
 /**
@@ -111,7 +112,7 @@ export function Scrubber({
   trim,
   waveform,
   marks,
-  onSeek,
+  onScrub,
   onTrim,
 }: {
   progress: number;
@@ -127,13 +128,54 @@ export function Scrubber({
   waveform?: string;
   /** The clip's markers, in seconds — ticks that seek there. */
   marks?: number[];
-  onSeek: (ratio: number) => void;
+  /** A hand on the bar, see `useScrub`. Without a move there is no "move". */
+  onScrub: (ratio: number, phase: ScrubPhase) => void;
   onTrim?: (trim: Trim) => void;
 }) {
   const bar = useRef<HTMLDivElement>(null);
   const [dragging, setDragging] = useState<"start" | "end" | null>(null);
   const percent = (seconds: number) =>
     duration > 0 ? Math.min(100, Math.max(0, (seconds / duration) * 100)) : 0;
+
+  const [held, setHeld] = useState(false);
+  /** Press anywhere on the bar and drag: the position follows the pointer,
+      also past the bar's edges, until it is let go. */
+  const grab = (event: React.PointerEvent) => {
+    if (event.button !== 0 || duration <= 0) return;
+    const box = bar.current?.getBoundingClientRect();
+    if (!box || box.width <= 0) return;
+    const ratioAt = (x: number) => Math.min(Math.max((x - box.left) / box.width, 0), 1);
+    const { clientX: from, pointerId } = event;
+    let last = ratioAt(from);
+    let moved = false;
+    try {
+      event.currentTarget.setPointerCapture(pointerId);
+    } catch {
+      // A pointer already gone: the ends below still come.
+    }
+    setHeld(true);
+    onScrub(last, "press");
+    const move = (to: PointerEvent) => {
+      if (to.pointerId !== pointerId) return;
+      // A click with a shaky hand is no drag.
+      if (!moved && Math.abs(to.clientX - from) < 3) return;
+      moved = true;
+      last = ratioAt(to.clientX);
+      onScrub(last, "move");
+    };
+    // The same ends as the trim handles', for the same reason.
+    const ends = ["pointerup", "pointercancel", "lostpointercapture"] as const;
+    const up = () => {
+      window.removeEventListener("pointermove", move);
+      for (const end of ends) window.removeEventListener(end, up);
+      window.removeEventListener("blur", up);
+      setHeld(false);
+      if (moved) onScrub(last, "end");
+    };
+    window.addEventListener("pointermove", move);
+    for (const end of ends) window.addEventListener(end, up);
+    window.addEventListener("blur", up);
+  };
 
   /** Einen der beiden Griffe ziehen. */
   const drag = (which: "start" | "end") => (event: React.PointerEvent) => {
@@ -189,12 +231,9 @@ export function Scrubber({
       aria-valuemin={0}
       aria-valuemax={100}
       tabIndex={0}
-      onClick={(event) => {
-        const box = event.currentTarget.getBoundingClientRect();
-        onSeek(Math.min(Math.max((event.clientX - box.left) / box.width, 0), 1));
-      }}
+      onPointerDown={grab}
       className={cn(
-        "group relative h-9 flex-1 cursor-pointer",
+        "group relative h-9 flex-1 cursor-pointer touch-none select-none",
         duration === 0 && "pointer-events-none opacity-40",
       )}
     >
@@ -227,9 +266,10 @@ export function Scrubber({
             key={`${index}-${at}`}
             aria-label={`Marker ${index + 1}`}
             title={`Marker ${index + 1} · ${clock(at)}`}
+            onPointerDown={(event) => event.stopPropagation()}
             onClick={(event) => {
               event.stopPropagation();
-              onSeek(Math.min(1, Math.max(0, at / duration)));
+              onScrub(Math.min(1, Math.max(0, at / duration)), "press");
             }}
             className="group/mark absolute inset-y-1 w-3 -translate-x-1/2 cursor-pointer"
             style={{ left: `${percent(at)}%` }}
@@ -269,8 +309,11 @@ export function Scrubber({
 
       <div
         ref={knobRef}
-        className="pointer-events-none absolute top-1/2 h-3 w-3 -translate-x-1/2 -translate-y-1/2
-          rounded-pill bg-white opacity-0 transition-opacity group-hover:opacity-100"
+        className={cn(
+          "pointer-events-none absolute top-1/2 h-3 w-3 -translate-x-1/2 -translate-y-1/2",
+          "rounded-pill bg-white transition-opacity group-hover:opacity-100",
+          held ? "opacity-100" : "opacity-0",
+        )}
         style={{ left: `${progress}%` }}
       />
     </div>
