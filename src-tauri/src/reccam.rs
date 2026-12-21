@@ -196,19 +196,37 @@ struct Open {
     times: Option<(i64, i64)>,
 }
 
+/// One 90-kHz tick of the TS, rounded up: a picture this much later than the
+/// last one gets a later PTS on disk. 1 µs would round to the same PTS.
+const TICK_US: i64 = 12;
+
+/// The time a picture goes into the segment with: its own, unless it is not
+/// later than the last one written — then one tick after that one. ffmpeg's
+/// stream copy into the MP4 (`secure`) refuses a DTS that does not grow, and
+/// the whole segment would be left out; a nudge of a tick keeps the picture,
+/// a keyframe maybe, and the sound in step.
+fn in_order(pts_us: i64, last: Option<i64>) -> i64 {
+    match last {
+        Some(last) if pts_us < last + TICK_US => last + TICK_US,
+        _ => pts_us,
+    }
+}
+
 impl Open {
     fn write(&mut self, packet: &crate::buffer::EncodedPacket) -> std::io::Result<()> {
-        let (first, last) = self.times.unwrap_or((packet.pts_us, i64::MIN));
-        if packet.pts_us <= last {
+        let pts_us = in_order(packet.pts_us, self.times.map(|(_, last)| last));
+        if pts_us != packet.pts_us {
             // A cam encoder is asked for no B-frames; a TS without DTS could
             // not carry them.
             log::warn!(
-                "recording camera: a picture out of order in segment {}",
-                self.index
+                "recording camera: a picture out of order in segment {}, moved {} µs later",
+                self.index,
+                pts_us - packet.pts_us
             );
         }
-        self.times = Some((first, packet.pts_us.max(last)));
-        let time = packet.pts_us - first;
+        let first = self.times.map_or(pts_us, |(first, _)| first);
+        self.times = Some((first, pts_us));
+        let time = pts_us - first;
         if self.header.is_empty() {
             return self.ts.write_frame(time, packet.keyframe, &packet.data);
         }
@@ -1073,6 +1091,49 @@ mod tests {
                 .count(),
             1
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_picture_out_of_order_goes_one_tick_after_the_last() {
+        assert_eq!(in_order(5_000, None), 5_000);
+        assert_eq!(in_order(33_333, Some(0)), 33_333);
+        // Gleich, früher oder im selben 90-kHz-Takt: einen Takt dahinter.
+        assert_eq!(in_order(33_333, Some(33_333)), 33_345);
+        assert_eq!(in_order(10_000, Some(33_333)), 33_345);
+        assert_eq!(in_order(33_340, Some(33_333)), 33_345);
+        assert_eq!(in_order(33_345, Some(33_333)), 33_345);
+    }
+
+    /// On disk every PTS grows, also over a picture that came twice or late,
+    /// so the stream copy into the MP4 keeps the segment.
+    #[test]
+    fn a_segment_never_goes_back_in_time() {
+        let dir = std::env::temp_dir().join("clippiboy-test-reccam-order");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let cam = RecordingCam::start(&dir, START);
+        use crate::camtrack::PacketTap as _;
+        cam.header(1, START, &[0, 0, 0, 1, 0x67]);
+        for (at, pts_us) in [2_000_000, 2_033_333, 2_033_333, 2_020_000, 2_066_666]
+            .into_iter()
+            .enumerate()
+        {
+            cam.cam(&crate::buffer::EncodedPacket {
+                track: 0,
+                pts_us,
+                duration_us: 33_333,
+                keyframe: at == 0 || at == 2,
+                data: vec![0, 0, 0, 1, 0x41].into(),
+            });
+        }
+        let file = cam.close();
+        let bytes = std::fs::read(dir.join(&file.segments[0].file)).unwrap();
+        let pts = crate::ts::read_pts(&bytes);
+        assert_eq!(pts.len(), 5);
+        assert!(pts.windows(2).all(|w| w[1] > w[0]), "{pts:?}");
+        // Die übrigen Bilder behalten ihre Zeit.
+        assert_eq!(pts[4] - pts[0], 6_000);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
