@@ -1273,8 +1273,11 @@ pub fn configuration_warnings(
         // from: Bluetooth headphones switched on, the speakers picked in the
         // taskbar, a dock. Sound now plays where nothing records it, and the
         // pinned device, still there, records silence. With several outputs (a
-        // GoXLR's channels) the pinning is on purpose. Not for a microphone:
-        // the one that was picked hears its speaker whatever Windows uses.
+        // GoXLR's channels) the pinning is on purpose — and so it is with one
+        // channel of a mixer while Windows plays on another of the same
+        // adapter: "Game (TC-HELICON GoXLR)" beside a default "System
+        // (TC-HELICON GoXLR)". Not for a microphone: the one that was picked
+        // hears its speaker whatever Windows uses.
         let alone = kind == DeviceKind::Output
             && sources
                 .iter()
@@ -1283,8 +1286,16 @@ pub fn configuration_warnings(
                 })
                 .count()
                 == 1;
+        let pinned_adapter = here
+            .clone()
+            .find(|d| d.id == device_id)
+            .and_then(|d| adapter(&d.name));
         let default = here.clone().find(|d| d.is_default);
-        if let Some(default) = default.filter(|d| alone && d.id != device_id) {
+        if let Some(default) = default.filter(|d| {
+            alone
+                && d.id != device_id
+                && (pinned_adapter.is_none() || adapter(&d.name) != pinned_adapter)
+        }) {
             out.insert(
                 source.id.clone(),
                 format!(
@@ -1331,6 +1342,17 @@ fn plain_device_name(name: &str) -> String {
         .join("(")
         .trim()
         .to_lowercase()
+}
+
+/// The adapter of a device name, "Game (TC-HELICON GoXLR)" → "tc-helicon
+/// goxlr": the part in brackets Windows puts after the endpoint's own name.
+/// Channels of one mixer share it.
+fn adapter(name: &str) -> Option<String> {
+    let plain = plain_device_name(name);
+    let inner = plain.strip_suffix(')')?;
+    let (_, adapter) = inner.rsplit_once('(')?;
+    let adapter = adapter.trim();
+    (!adapter.is_empty()).then(|| adapter.to_string())
 }
 
 /// Device sources whose device is gone but came back under another id — a
@@ -1728,6 +1750,51 @@ mod tests {
             device("dev-2", "System (GoXLR)", true),
         ];
         assert!(configuration_warnings(&sources, &devices, false, true).is_empty());
+    }
+
+    /// One channel of a mixer pinned beside applications and a microphone,
+    /// Windows on another channel of the same mixer: pinned on purpose, no
+    /// warning around the clock.
+    #[test]
+    fn one_mixer_channel_beside_the_default_channel_stays_quiet() {
+        let sources = vec![
+            labelled("game", "Game (TC-HELICON GoXLR)", output("dev-1")),
+            labelled(
+                "discord",
+                "Discord",
+                SourceKind::Process {
+                    pid: 7,
+                    exe: Some("Discord.exe".into()),
+                    mode: ProcessMode::Include,
+                },
+            ),
+        ];
+        let devices = vec![
+            device("dev-1", "Game (TC-HELICON GoXLR)", false),
+            device("dev-2", "System (2- TC-HELICON GoXLR)", true),
+        ];
+        assert!(configuration_warnings(&sources, &devices, false, true).is_empty());
+        // Windows on another device altogether: said, applications or not.
+        let devices = vec![
+            device("dev-1", "Game (TC-HELICON GoXLR)", false),
+            device("dev-3", "Headphones (Arctis)", true),
+        ];
+        let notes = configuration_warnings(&sources, &devices, false, true);
+        assert!(notes["game"].contains("Headphones (Arctis)"), "{notes:?}");
+    }
+
+    #[test]
+    fn the_adapter_is_the_part_in_brackets() {
+        assert_eq!(
+            adapter("Game (TC-HELICON GoXLR)").as_deref(),
+            Some("tc-helicon goxlr")
+        );
+        assert_eq!(
+            adapter("System (2- TC-HELICON GoXLR)").as_deref(),
+            Some("tc-helicon goxlr")
+        );
+        assert_eq!(adapter("Speakers"), None);
+        assert_eq!(adapter("Speakers ()"), None);
     }
 
     /// A microphone picked by hand records its speaker whatever Windows uses.

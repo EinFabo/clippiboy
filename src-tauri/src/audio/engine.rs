@@ -891,7 +891,10 @@ mod tests {
         let engine = Arc::new(AudioEngine::new());
         let seen = engine.is_live();
         assert!(engine.set_live(true), "the start opens them");
-        assert!(!engine.set_live_from(seen, false), "the tick read them closed");
+        assert!(
+            !engine.set_live_from(seen, false),
+            "the tick read them closed"
+        );
         assert!(engine.is_live());
         assert!(engine.set_live_from(true, false));
         assert!(!engine.is_live());
