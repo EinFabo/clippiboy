@@ -16,10 +16,8 @@ import { QUICK_PICKS, setupPicks, skipAddsSources, type QuickPicks } from "@/lib
 import { Hotkeys } from "@/routes/settings/Hotkeys";
 import { hotkeyLabel, shownHotkey } from "@/lib/hotkeyText";
 import { Row, screenChoice, USAGE_HINT } from "@/routes/settings/shared";
+import { setupSteps, stepAt, stepBeside, type StepName } from "@/lib/setupSteps";
 import { cancelSignIn, showSignInCard, startSignIn, useFriends, useFriendsExtra } from "@/lib/friends";
-
-const STEPS = ["welcome", "heard", "screen", "audio", "hotkeys", "ready", "signin"] as const;
-type StepName = (typeof STEPS)[number];
 
 /** Answers to "Where did you hear about ClippiBoy?" — the server knows the same keys. */
 const HEARD = [
@@ -84,7 +82,8 @@ export function Setup() {
     })),
   );
   const open = ready && (setupOpen || !config.setupDone);
-  const [step, setStep] = useState(0);
+  /** The step on screen, by name — the list around it changes while open (see `setupSteps`). */
+  const [current, setCurrent] = useState<StepName>("welcome");
   /** Seconds as text — a preset, or a length tuned in the settings. */
   const [length, setLength] = useState<string>("120");
   const [autoStart, setAutoStart] = useState(true);
@@ -117,18 +116,16 @@ export function Setup() {
   // One screen leaves nothing to choose: it is the one recorded. With none
   // listed yet (still loading, or none found) the step stays and says so.
   const oneScreen = targets.filter((t) => t.kind === "monitor").length === 1;
-  const steps: readonly StepName[] = STEPS.filter(
-    (s) =>
-      (s !== "heard" || askHeard) &&
-      (s !== "signin" || askSignIn) &&
-      (s !== "screen" || !oneScreen),
-  );
+  const steps = setupSteps({ askHeard, askSignIn, oneScreen });
+  const step = stepAt(steps, current);
+  /** Moves from the step shown — functional, as an add can still be running. */
+  const go = (delta: number) => setCurrent((from) => stepBeside(steps, from, delta));
 
   // Fresh lists each time it opens: a screen or headset plugged in since start.
   // The choices of the last step start from what is configured now.
   useEffect(() => {
     if (!open) return;
-    setStep(0);
+    setCurrent("welcome");
     void refreshTargets();
     void refreshSources();
     // What a save really writes — a 3:00 buffer with 1:30 clips is a 1:30 clip.
@@ -158,10 +155,9 @@ export function Setup() {
         .usageSource()
         .then((source) => {
           if (source !== null) return;
-          setAskHeard(true);
           // Already past the welcome by now: the question slots in behind, and
-          // the step on screen keeps its place instead of jumping back.
-          setStep((current) => (current >= 1 ? current + 1 : current));
+          // the step on screen stays, as it is held by name.
+          setAskHeard(true);
         })
         .catch(() => {});
     }
@@ -176,7 +172,7 @@ export function Setup() {
 
   const heard = (key: string) => {
     setHeardKey(key);
-    setStep(step + 1);
+    go(1);
   };
 
   // Functional: the "heard" step can slot in while an add is still running.
@@ -190,7 +186,7 @@ export function Setup() {
       }
       setAudioDecided(true);
     }
-    setStep((current) => current + 1);
+    go(1);
   };
 
   /**
@@ -251,7 +247,7 @@ export function Setup() {
       }
       if (!useEngine.getState().bufferActive) await toggleBuffer();
       // Done with the settings; the sign-in step still follows, if there is one.
-      if (askSignIn) setStep((current) => current + 1);
+      if (askSignIn) go(1);
       else setSetupOpen(false);
     } finally {
       setBusy(false);
@@ -325,7 +321,7 @@ export function Setup() {
               </div>
               <button
                 type="button"
-                onClick={() => setStep(step + 1)}
+                onClick={() => go(1)}
                 className="mt-4 text-xs text-ink-faint underline-offset-2 hover:text-ink hover:underline"
               >
                 Skip
@@ -371,7 +367,7 @@ export function Setup() {
                 adding={busy}
                 onPick={() => {
                   setAudioDecided(true);
-                  setStep((current) => current + 1);
+                  go(1);
                 }}
                 pickLabel="Later, on the Audio page"
               />
@@ -457,7 +453,7 @@ export function Setup() {
             variant="ghost"
             className={cn((step === 0 || name === "signin") && "invisible")}
             disabled={busy}
-            onClick={() => setStep(step - 1)}
+            onClick={() => go(-1)}
           >
             Back
           </Button>
