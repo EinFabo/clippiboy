@@ -17,10 +17,15 @@ use crate::model::{AudioSource, ProcessMode, SourceKind};
 /// Several streams can carry the same `source_id`: the leftovers track is one
 /// process loopback per application, because Windows can only ever name a single
 /// process per client.
+///
+/// One device stream can also feed further sources (`also`): a "Windows
+/// default" beside a source pinned to the device that has become the default.
+/// Each keeps its own mute, gain, track and role; the device is opened once.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Stream {
     pub source_id: String,
     pub kind: SourceKind,
+    pub also: Vec<String>,
 }
 
 /// Cuts every parent link the snapshot cannot vouch for. A process keeps the
@@ -1019,9 +1024,6 @@ fn resolve_for(
     // the same one (two entries for Discord, or a game that is also picked by
     // hand) are not both given a tap: that records it twice, about 6 dB louder.
     let mut tapped: Vec<u32> = Vec::new();
-    // The same for devices: "Windows default" beside a source pinned to the
-    // device that has become the default.
-    let mut recorded: Vec<&SourceKind> = Vec::new();
     for source in enabled() {
         let include = |pid: u32| Stream {
             source_id: source.id.clone(),
@@ -1032,6 +1034,7 @@ fn resolve_for(
                 exe: None,
                 mode: ProcessMode::Include,
             },
+            also: Vec::new(),
         };
         let leftovers = || {
             home.iter()
@@ -1077,17 +1080,24 @@ fn resolve_for(
                             exe: exe.clone(),
                             mode: *mode,
                         },
+                        also: Vec::new(),
                     });
                 }
             }
             other => {
-                if recorded.contains(&other) {
+                // "Windows default" beside a source pinned to the device that
+                // has become the default: the device is opened once and feeds
+                // both. Dropping one by list order took its mute, gain, track
+                // and role with it — a muted headset listed first left the
+                // "PC audio" track without game sound.
+                if let Some(shared) = out.iter_mut().find(|s| &s.kind == other) {
+                    shared.also.push(source.id.clone());
                     continue;
                 }
-                recorded.push(other);
                 out.push(Stream {
                     source_id: source.id.clone(),
                     kind: other.clone(),
+                    also: Vec::new(),
                 });
             }
         }
@@ -1139,10 +1149,12 @@ impl KeepOpen {
     }
 }
 
-/// The sources [`resolve`] leaves out because another one records the same
-/// device already: a "Windows default" beside a source pinned to the device
-/// that is the default now. A note for the mixer's row, no warning — nothing
-/// is missing from the clip.
+/// The sources that share their device with one listed above: a "Windows
+/// default" beside a source pinned to the device that is the default now.
+/// [`resolve`] opens the device once and feeds both; on the main mix the sound
+/// is put in once, so this row's fader does nothing there while the other one
+/// is heard. A note for the mixer's row, no warning — nothing is missing from
+/// the clip.
 pub fn duplicate_device_notes(
     sources: &[AudioSource],
     devices: &[crate::model::AudioDevice],
@@ -1172,7 +1184,7 @@ pub fn duplicate_device_notes(
             Some((_, winner)) => {
                 out.insert(
                     source.id.clone(),
-                    format!("is already recorded by {winner}"),
+                    format!("records the same device as {winner}"),
                 );
             }
             None => recorded.push((&source.kind, &source.label)),
@@ -1739,9 +1751,10 @@ mod tests {
         assert!(configuration_warnings(&[source], &devices, false, true).is_empty());
     }
 
-    /// Recorded twice, the same sound is 6 dB too loud.
+    /// Opened twice, the same device would be in the clip twice; dropped by
+    /// list order, a muted source listed first took the other's track with it.
     #[test]
-    fn one_device_is_recorded_once() {
+    fn one_device_is_opened_once_and_feeds_both_sources() {
         let sources = vec![
             labelled("phones", "Headphones (Arctis)", output("dev-2")),
             labelled("pc", "PC audio", output("")),
@@ -1755,11 +1768,18 @@ mod tests {
                 &ledger(default),
             )
             .iter()
-            .map(|s| s.source_id.clone())
+            .map(|s| (s.source_id.clone(), s.also.clone()))
             .collect::<Vec<_>>()
         };
-        assert_eq!(streams("dev-1"), ["phones", "pc"]);
-        assert_eq!(streams("dev-2"), ["phones"]);
+        let none = Vec::<String>::new;
+        assert_eq!(
+            streams("dev-1"),
+            [("phones".to_string(), none()), ("pc".to_string(), none())]
+        );
+        assert_eq!(
+            streams("dev-2"),
+            [("phones".to_string(), vec!["pc".to_string()])]
+        );
         let devices = |on_phones: bool| {
             vec![
                 device("dev-1", "Speakers", !on_phones),
@@ -1769,7 +1789,7 @@ mod tests {
         assert!(duplicate_device_notes(&sources, &devices(false)).is_empty());
         assert_eq!(
             duplicate_device_notes(&sources, &devices(true))["pc"],
-            "is already recorded by Headphones (Arctis)"
+            "records the same device as Headphones (Arctis)"
         );
     }
 
