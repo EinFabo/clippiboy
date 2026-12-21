@@ -226,7 +226,20 @@ impl AudioEngine {
     /// Say whether the sources are needed (see `live`). A change brings the
     /// streams up or down at once; `true` when it was one.
     pub fn set_live(self: &Arc<Self>, live: bool) -> bool {
-        if self.live.swap(live, Ordering::SeqCst) == live {
+        self.set_live_from(!live, live)
+    }
+
+    /// [`Self::set_live`], but only from `seen`, the state the caller decided
+    /// on. The 50 ms tick reads the state, then sets it: a start opening the
+    /// sources in between would otherwise be undone by the tick's stale
+    /// "closed", and the buffer began with seconds of silence.
+    pub fn set_live_from(self: &Arc<Self>, seen: bool, live: bool) -> bool {
+        if seen == live
+            || self
+                .live
+                .compare_exchange(seen, live, Ordering::SeqCst, Ordering::SeqCst)
+                .is_err()
+        {
             return false;
         }
         self.opened.store(false, Ordering::SeqCst);
@@ -869,5 +882,19 @@ mod tests {
         let running = shared(&["pc"]);
         let run = running.values().next().unwrap();
         assert!(run.feeds("phones") && run.feeds("pc") && !run.feeds("mic"));
+    }
+
+    /// A start that opens the sources between the tick's read and its write
+    /// stays open.
+    #[test]
+    fn a_stale_close_does_not_undo_an_open() {
+        let engine = Arc::new(AudioEngine::new());
+        let seen = engine.is_live();
+        assert!(engine.set_live(true), "the start opens them");
+        assert!(!engine.set_live_from(seen, false), "the tick read them closed");
+        assert!(engine.is_live());
+        assert!(engine.set_live_from(true, false));
+        assert!(!engine.is_live());
+        assert!(!engine.set_live(false), "no change");
     }
 }
