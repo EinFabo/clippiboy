@@ -2359,13 +2359,16 @@ fn spawn_ui_updates(app: &tauri::AppHandle) {
                 console_watched = window_awake(&handle, console::LABEL);
             }
             // The sources run only while something needs them: the buffer, a
-            // recording, or a window that shows their levels.
-            state.audio.set_live(keep_open.wanted(
+            // recording, or a window that shows their levels. Set only from
+            // the state read here: a start that opened them meanwhile wins.
+            let live = state.audio.is_live();
+            let wanted = keep_open.wanted(
                 std::time::Instant::now(),
                 state.audio_needed() || watched || console_watched,
                 state.audio_in_transition(),
-                state.audio.is_live(),
-            ));
+                live,
+            );
+            state.audio.set_live_from(live, wanted);
             let logging = std::env::var("CLIPPIBOY_LOG_LEVELS").is_ok();
             if watched || console_watched || logging {
                 let levels = state.audio.levels(&sources);
