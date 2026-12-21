@@ -1240,10 +1240,19 @@ pub fn configuration_warnings(
             // Only a label that names *another* device of this kind promises
             // something else: "PC audio" or "Microphone", as Quick setup names
             // the sources that follow Windows on purpose, promise nothing.
+            // A device that is not listed right now (unplugged, its driver
+            // down) is named all the same: by the name stored with the
+            // source, or by a label shaped like Windows' "Name (Adapter)".
             let default_name = here.clone().find(|d| d.is_default).map(|d| d.name.as_str());
             let names_another = here
                 .clone()
-                .any(|d| !d.is_default && !d.name.is_empty() && source.label.contains(&d.name));
+                .any(|d| !d.is_default && !d.name.is_empty() && source.label.contains(&d.name))
+                || source.device_name.as_deref().is_some_and(|stored| {
+                    !stored.is_empty()
+                        && default_name
+                            .is_none_or(|name| plain_device_name(stored) != plain_device_name(name))
+                })
+                || names_a_device(&source.label);
             match default_name {
                 Some(name) if names_another && !source.label.contains(name) => {
                     out.insert(
@@ -1353,6 +1362,14 @@ fn adapter(name: &str) -> Option<String> {
     let (_, adapter) = inner.rsplit_once('(')?;
     let adapter = adapter.trim();
     (!adapter.is_empty()).then(|| adapter.to_string())
+}
+
+/// Is `label` shaped like a device name Windows gives, "Name (Adapter)"?
+fn names_a_device(label: &str) -> bool {
+    adapter(label).is_some()
+        && label
+            .split_once('(')
+            .is_some_and(|(name, _)| !name.trim().is_empty())
 }
 
 /// Device sources whose device is gone but came back under another id — a
@@ -1713,6 +1730,30 @@ mod tests {
         let sources = vec![labelled("sys", "Speakers (Realtek)", output(""))];
         let devices = vec![device("dev-1", "Speakers (Realtek)", true)];
         assert!(configuration_warnings(&sources, &devices, false, true).is_empty());
+    }
+
+    /// The device the label names is unplugged: the follower records the
+    /// speakers under the GoXLR's name, and still says so.
+    #[test]
+    fn a_label_naming_an_absent_device_is_flagged() {
+        let devices = vec![device("dev-1", "Speakers (Realtek)", true)];
+        let named = labelled("sys", "System (TC-HELICON GoXLR Mini)", output(""));
+        let notes = configuration_warnings(&[named], &devices, false, true);
+        assert!(notes["sys"].contains("Speakers (Realtek)"), "{notes:?}");
+        // By the stored name, whatever the label.
+        let mut stored = labelled("sys", "Stream mix", output(""));
+        stored.device_name = Some("System (TC-HELICON GoXLR Mini)".into());
+        assert!(
+            configuration_warnings(&[stored.clone()], &devices, false, true).contains_key("sys")
+        );
+        // The stored name is the default's: quiet.
+        stored.device_name = Some("Speakers (Realtek)".into());
+        assert!(configuration_warnings(&[stored], &devices, false, true).is_empty());
+        // Quick setup's followers stay quiet with the device gone, too.
+        for label in ["PC audio", "Microphone"] {
+            let plain = labelled("pc", label, output(""));
+            assert!(configuration_warnings(&[plain], &devices, false, true).is_empty());
+        }
     }
 
     /// Quick setup's own followers name no device: nothing to warn about.
