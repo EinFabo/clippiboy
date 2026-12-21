@@ -19,6 +19,8 @@ struct Running {
     /// Which mixer source this stream feeds. Several streams can share one —
     /// the leftovers track is one WASAPI client per application.
     source_id: String,
+    /// Further sources on the same device (`Stream::also`).
+    also: Vec<String>,
     /// The process being tapped, for [`AudioEngine::taps`]. `None` for device
     /// streams.
     pid: Option<u32>,
@@ -69,7 +71,18 @@ fn fingerprint(kind: &SourceKind) -> String {
 /// changed — a new PID, another device — automatically counts as a different
 /// stream, and `apply` stops the old one and starts the new one.
 fn stream_key(stream: &Stream) -> String {
-    format!("{}#{}", stream.source_id, fingerprint(&stream.kind))
+    let also: String = stream.also.iter().map(|id| format!("+{id}")).collect();
+    format!("{}{also}#{}", stream.source_id, fingerprint(&stream.kind))
+}
+
+impl Running {
+    fn feeds(&self, id: &str) -> bool {
+        self.source_id == id || self.also.iter().any(|other| other == id)
+    }
+
+    fn fed(&self) -> impl Iterator<Item = &String> {
+        std::iter::once(&self.source_id).chain(&self.also)
+    }
 }
 
 impl AudioEngine {
@@ -145,6 +158,7 @@ impl AudioEngine {
                             handle: Some(handle),
                             ring,
                             source_id: stream.source_id.clone(),
+                            also: stream.also.clone(),
                             pid: match stream.kind {
                                 SourceKind::Process { pid, .. } => Some(pid),
                                 _ => None,
@@ -154,7 +168,9 @@ impl AudioEngine {
                 }
                 Err(err) => {
                     log::warn!("could not start a stream of '{}': {err}", stream.source_id);
-                    failures.insert(stream.source_id.clone(), err);
+                    for id in std::iter::once(&stream.source_id).chain(&stream.also) {
+                        failures.insert(id.clone(), err.clone());
+                    }
                 }
             }
         }
@@ -374,8 +390,10 @@ impl AudioEngine {
         let mut peaks: HashMap<&str, (f32, f32)> = HashMap::new();
         for run in running.values() {
             let (left, right) = run.ring.take_peaks();
-            let slot = peaks.entry(run.source_id.as_str()).or_insert((0.0, 0.0));
-            *slot = (slot.0.max(left), slot.1.max(right));
+            for id in run.fed() {
+                let slot = peaks.entry(id.as_str()).or_insert((0.0, 0.0));
+                *slot = (slot.0.max(left), slot.1.max(right));
+            }
         }
 
         let mut out = HashMap::with_capacity(sources.len());
@@ -405,8 +423,10 @@ impl AudioEngine {
                 .as_ref()
                 .and_then(|handle| handle.failing.lock().clone());
             if let Some(err) = failing {
-                out.entry(run.source_id.clone())
-                    .or_insert_with(|| format!("stopped and cannot be opened again: {err}"));
+                for id in run.fed() {
+                    out.entry(id.clone())
+                        .or_insert_with(|| format!("stopped and cannot be opened again: {err}"));
+                }
             }
         }
         out
@@ -462,7 +482,7 @@ impl AudioEngine {
         let mut out = HashMap::new();
         for source in sources {
             let uses_fallback = running.values().any(|run| {
-                run.source_id == source.id
+                run.feeds(&source.id)
                     && run
                         .handle
                         .as_ref()
@@ -523,27 +543,56 @@ impl AudioEngine {
         }
 
         let running = self.running.lock();
-        // A source can own several streams, so every read is a sum — the buffers
-        // above start at zero.
-        let mut scratch: Vec<f32> = Vec::new();
+        mix_into(&running, sources, from_100ns, out);
+    }
+}
 
-        for (track, source) in out.iter_mut().zip(recorded(sources)) {
-            if !audible(sources, source) {
-                continue;
+/// [`AudioEngine::mix_window`] over the running streams, `out` sized and
+/// zeroed already.
+fn mix_into(
+    running: &HashMap<String, Running>,
+    sources: &[AudioSource],
+    from_100ns: i64,
+    out: &mut [Vec<f32>],
+) {
+    // A source can own several streams, so every read is a sum — the buffers
+    // above start at zero.
+    let mut scratch: Vec<f32> = Vec::new();
+    // Streams shared by several sources (`Stream::also`) already in a track
+    // bound for the main mix: a second source on the main mix would put the
+    // same sound in twice, 6 dB too loud. A track of its own gets it anyway.
+    // Read from the assignment as it stands now; one flipped later is summed
+    // on save as it was recorded.
+    let mut in_main: Vec<&str> = Vec::new();
+
+    for (track, source) in out.iter_mut().zip(recorded(sources)) {
+        if !audible(sources, source) {
+            continue;
+        }
+        let streams = running.iter().filter(|(key, run)| {
+            if !run.feeds(&source.id) {
+                return false;
             }
-            add_streams(
-                &running,
-                &source.id,
-                from_100ns,
-                gain_factor(source.gain_db),
-                track,
-                &mut scratch,
-            );
-            // Several streams can overshoot together — hard clipping here is
-            // better than a crack from wrap-around at the encoder.
-            for sample in track.iter_mut() {
-                *sample = sample.clamp(-1.0, 1.0);
+            if run.also.is_empty() || source.separate_track {
+                return true;
             }
+            if in_main.contains(&key.as_str()) {
+                return false;
+            }
+            in_main.push(key.as_str());
+            true
+        });
+        add_streams(
+            streams.map(|(_, run)| run),
+            from_100ns,
+            gain_factor(source.gain_db),
+            track,
+            &mut scratch,
+        );
+        // Several streams can overshoot together — hard clipping here is
+        // better than a crack from wrap-around at the encoder.
+        for sample in track.iter_mut() {
+            *sample = sample.clamp(-1.0, 1.0);
         }
     }
 }
@@ -592,10 +641,9 @@ pub fn clip_level(sources: &[AudioSource], peaks: &HashMap<&str, (f32, f32)>) ->
     }
 }
 
-/// Adds every stream belonging to `source_id` into `target`, scaled by `gain`.
-fn add_streams(
-    running: &HashMap<String, Running>,
-    source_id: &str,
+/// Adds `streams` into `target`, scaled by `gain`.
+fn add_streams<'a>(
+    streams: impl Iterator<Item = &'a Running>,
     from_100ns: i64,
     gain: f32,
     target: &mut [f32],
@@ -605,7 +653,7 @@ fn add_streams(
         scratch.clear();
         scratch.resize(target.len(), 0.0);
     }
-    for run in running.values().filter(|run| run.source_id == source_id) {
+    for run in streams {
         run.ring.read_window(from_100ns, scratch);
         for (out, sample) in target.iter_mut().zip(scratch.iter()) {
             *out += sample * gain;
@@ -664,6 +712,7 @@ mod tests {
                 exe: None,
                 mode: ProcessMode::Include,
             },
+            also: Vec::new(),
         };
         assert_ne!(
             stream_key(&stream("rest", 1)),
@@ -751,5 +800,74 @@ mod tests {
         let mix = clip_level(&sources, &peaks);
         assert!((mix.l - 1.0).abs() < 1e-6);
         assert!((mix.r - 0.1 * gain_factor(12.0)).abs() < 1e-6);
+    }
+
+    /// One device feeding two sources: "PC audio" following Windows onto the
+    /// headset another source is pinned to.
+    fn shared(also: &[&str]) -> HashMap<String, Running> {
+        let ring = Arc::new(SampleRing::new(SAMPLE_RATE, CHANNELS));
+        ring.write(&[0.5; 8], 0);
+        HashMap::from([(
+            "phones#out:dev-2".to_string(),
+            Running {
+                handle: None,
+                ring,
+                source_id: "phones".into(),
+                also: also.iter().map(|id| id.to_string()).collect(),
+                pid: None,
+            },
+        )])
+    }
+
+    fn mixed(running: &HashMap<String, Running>, sources: &[AudioSource]) -> Vec<f32> {
+        let mut out = vec![vec![0.0; 8]; sources.len()];
+        mix_into(running, sources, 0, &mut out);
+        out.iter().map(|track| track[0]).collect()
+    }
+
+    /// The muted headset listed first no longer takes the game sound off the
+    /// "PC audio" track: each source keeps its own mute, gain and track.
+    #[test]
+    fn a_shared_device_feeds_each_source_with_its_own_settings() {
+        let running = shared(&["pc"]);
+        let mut phones = mixer_source("phones", 0.0, false);
+        phones.muted = true;
+        let pc = mixer_source("pc", -6.0, true);
+        let tracks = mixed(&running, &[phones, pc]);
+        assert_eq!(tracks[0], 0.0);
+        assert!((tracks[1] - 0.5 * gain_factor(-6.0)).abs() < 1e-6);
+    }
+
+    /// Both on the main mix and heard: the sound goes in once, not 6 dB
+    /// louder. A track of its own gets it as well.
+    #[test]
+    fn a_shared_device_is_in_the_main_mix_once() {
+        let running = shared(&["pc"]);
+        let both = [
+            mixer_source("phones", 0.0, false),
+            mixer_source("pc", 0.0, false),
+        ];
+        assert_eq!(mixed(&running, &both), [0.5, 0.0]);
+        let apart = [
+            mixer_source("phones", 0.0, false),
+            mixer_source("pc", 0.0, true),
+        ];
+        assert_eq!(mixed(&running, &apart), [0.5, 0.5]);
+    }
+
+    /// The meters show the shared device on both rows.
+    #[test]
+    fn a_shared_stream_is_keyed_with_every_source() {
+        let stream = Stream {
+            source_id: "phones".into(),
+            kind: SourceKind::OutputDevice {
+                device_id: "dev-2".into(),
+            },
+            also: vec!["pc".into()],
+        };
+        assert_eq!(stream_key(&stream), "phones+pc#out:dev-2");
+        let running = shared(&["pc"]);
+        let run = running.values().next().unwrap();
+        assert!(run.feeds("phones") && run.feeds("pc") && !run.feeds("mic"));
     }
 }
