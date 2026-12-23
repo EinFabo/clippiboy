@@ -70,6 +70,8 @@ pub mod vcam;
 pub mod watermark;
 pub mod webhook;
 pub mod wgc;
+#[cfg(windows)]
+pub mod winutil;
 
 use std::time::Duration;
 

@@ -53,9 +53,7 @@ unsafe fn alloc_string(a: &IMFAttributes, key: &GUID) -> Option<String> {
     let mut p = PWSTR::null();
     let mut n = 0u32;
     a.GetAllocatedString(key, &mut p, &mut n).ok()?;
-    let text = p.to_string().ok();
-    CoTaskMemFree(Some(p.0 as _));
-    text
+    crate::winutil::take_co_string(p)
 }
 
 pub fn list() -> Vec<CameraDevice> {
