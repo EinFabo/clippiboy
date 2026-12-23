@@ -10,6 +10,18 @@ export function formatDuration(ms: number): string {
   return `${Math.floor(total / 60)}:${String(s).padStart(2, "0")}`;
 }
 
+/** A playhead or a length in seconds: "0:59", "72:34" is "1:12:34". Floored,
+ *  never below zero, "0:00" before the video knows its length (NaN). */
+export function clock(seconds: number): string {
+  if (!Number.isFinite(seconds)) return "0:00";
+  const total = Math.max(0, Math.floor(seconds));
+  const h = Math.floor(total / 3600);
+  const m = Math.floor(total / 60) % 60;
+  const s = String(total % 60).padStart(2, "0");
+  if (h > 0) return `${h}:${String(m).padStart(2, "0")}:${s}`;
+  return `${Math.floor(total / 60)}:${s}`;
+}
+
 export function formatSize(bytes: number): string {
   if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(1)} GB`;
   return `${Math.round(bytes / 1024 ** 2)} MB`;

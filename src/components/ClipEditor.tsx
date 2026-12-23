@@ -7,6 +7,7 @@ import { ClipMeta } from "@/components/ClipMeta";
 import { inTauri } from "@/lib/ipc";
 import { cn } from "@/lib/cn";
 import { isTrimmed } from "@/lib/editRules";
+import { clock } from "@/lib/format";
 import type { TrackState } from "@/lib/useClipMix";
 import type { CamShape, Clip, ClipTrack, PortraitLayout } from "@/lib/types";
 import type { FacecamDraft } from "@/lib/camGeometry";
@@ -602,10 +603,4 @@ function TrackRow({
       </div>
     </div>
   );
-}
-
-function clock(seconds: number): string {
-  if (!Number.isFinite(seconds)) return "0:00";
-  const total = Math.max(0, Math.floor(seconds));
-  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
 }

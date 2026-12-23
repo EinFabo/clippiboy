@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
 import { cn } from "@/lib/cn";
+import { clock } from "@/lib/format";
 import { snapTrim } from "@/lib/editRules";
 import { seekTarget } from "@/lib/viewer";
 import type { ScrubPhase } from "@/lib/useScrub";
@@ -14,12 +15,7 @@ import type { Trim } from "@/components/ClipEditor";
  * geschnitten —, deshalb sind `trim`, `waveform` und `onTrim` freiwillig.
  */
 
-/** Wie `formatDuration`, nur für Laufzeiten (Sekunden statt Millisekunden). */
-export function clock(seconds: number): string {
-  if (!Number.isFinite(seconds)) return "0:00";
-  const total = Math.floor(seconds);
-  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
-}
+export { clock };
 
 /** Springt, und bleibt dabei innerhalb der Datei. Vor den Metadaten (Dauer
  *  NaN) nichts: `currentTime = NaN` wirft. */
