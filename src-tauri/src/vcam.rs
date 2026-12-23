@@ -759,8 +759,7 @@ mod win {
                     &mut len,
                 )
                 .ok()?;
-            let text = link.to_string().unwrap_or_default();
-            windows::Win32::System::Com::CoTaskMemFree(Some(link.0 as *const _));
+            let text = crate::winutil::take_co_string(link).unwrap_or_default();
             let callback: IMFSensorActivitiesReportCallback = Activity {
                 link: text,
                 on_active,

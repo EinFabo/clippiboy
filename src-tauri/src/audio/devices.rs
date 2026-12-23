@@ -50,7 +50,8 @@ mod win {
         unsafe {
             device
                 .GetId()
-                .map(|id| id.to_string().unwrap_or_default())
+                .ok()
+                .and_then(|id| crate::winutil::take_co_string(id))
                 .unwrap_or_default()
         }
     }
@@ -330,7 +331,7 @@ mod win {
                 let display = control2
                     .GetDisplayName()
                     .ok()
-                    .and_then(|s| s.to_string().ok())
+                    .and_then(|s| crate::winutil::take_co_string(s))
                     .filter(|s| !s.is_empty());
                 seen.push(SeenSession {
                     pid,

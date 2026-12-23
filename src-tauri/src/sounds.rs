@@ -129,7 +129,7 @@ mod imp {
         WAVEFORMATEX, WAVE_FORMAT_PCM,
     };
     use windows::Win32::System::Com::{
-        CoCreateInstance, CoInitializeEx, CoTaskMemFree, CLSCTX_ALL, COINIT_MULTITHREADED,
+        CoCreateInstance, CoInitializeEx, CLSCTX_ALL, COINIT_MULTITHREADED,
     };
 
     use super::{header_format, HEADER};
@@ -186,12 +186,11 @@ mod imp {
                     continue;
                 };
                 let Ok(id) = device.GetId() else { continue };
-                if let Ok(text) = id.to_string() {
+                if let Some(text) = crate::winutil::take_co_string(id) {
                     if !out.contains(&text) {
                         out.push(text);
                     }
                 }
-                CoTaskMemFree(Some(id.0 as *const _));
             }
         }
         out
