@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { formatAgo } from "./format.ts";
+import { clock, formatAgo } from "./format.ts";
 
 const MIN = 60_000;
 const NOW = Date.UTC(2026, 10, 20, 15, 30);
@@ -23,4 +23,15 @@ test("older than a day reads exactly as toLocaleDateString did", () => {
 });
 test("without a clock it uses the current time", () => {
   assert.equal(formatAgo(Date.now() - 2 * MIN), "2m ago");
+});
+
+test("clock floors, clamps and learns hours like formatDuration", () => {
+  assert.equal(clock(NaN), "0:00");
+  assert.equal(clock(Infinity), "0:00");
+  assert.equal(clock(-0.3), "0:00");
+  assert.equal(clock(59.9), "0:59");
+  assert.equal(clock(90), "1:30");
+  assert.equal(clock(3599), "59:59");
+  assert.equal(clock(3600), "1:00:00");
+  assert.equal(clock(4354), "1:12:34");
 });

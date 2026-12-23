@@ -8,6 +8,7 @@ import { Segmented, Toggle } from "@/components/ui/Controls";
 import { Mark } from "@/components/ui/Logo";
 import { IconFriends } from "@/components/icons";
 import { cn } from "@/lib/cn";
+import { clock } from "@/lib/format";
 import { rectOf } from "@/lib/monitorMap";
 import { api, inTauri } from "@/lib/ipc";
 import { TargetCard } from "@/routes/Recording";
@@ -531,11 +532,6 @@ function SignInFooter({ onClose }: { onClose: () => void }) {
 
 function isPreset(length: string): length is Length {
   return (LENGTHS as readonly string[]).includes(length);
-}
-
-/** "1:30", "3:00". */
-function clock(seconds: number): string {
-  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 }
 
 function Step({
