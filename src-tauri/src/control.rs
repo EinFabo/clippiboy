@@ -495,8 +495,9 @@ fn status(app: &tauri::AppHandle) -> Value {
     })
 }
 
-/// Compare without giving away how far the match got.
-fn equals(a: &str, b: &str) -> bool {
+/// Compare without giving away how far the match got. Nothing equals an
+/// empty secret.
+pub(crate) fn equals(a: &str, b: &str) -> bool {
     let (a, b) = (a.as_bytes(), b.as_bytes());
     if a.is_empty() || a.len() != b.len() {
         return false;

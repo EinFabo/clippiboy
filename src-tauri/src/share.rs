@@ -2387,7 +2387,7 @@ async fn serve(app: &AppHandle, connection: &Connection) -> Result<(), String> {
         // The secret was only ever in the offer to that one friend. Dialling
         // in is their yes — it may well beat the answer through the server.
         let open = matches!(entry.transfer.stage, Stage::Asking | Stage::Moving);
-        if !same(entry.secret.as_bytes(), ask.secret.as_bytes()) || !open {
+        if !crate::control::equals(&entry.secret, &ask.secret) || !open {
             return Err("not allowed".into());
         }
         // The secret went through the friends server; once their yes named
@@ -3219,10 +3219,6 @@ fn safe_file_name(name: &str) -> String {
         stem
     };
     crate::filing::unreserved(&format!("{stem}.{ext}"))
-}
-
-fn same(a: &[u8], b: &[u8]) -> bool {
-    a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
 fn megabytes(size: u64) -> String {
