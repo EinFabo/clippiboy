@@ -55,6 +55,7 @@ import {
   isFiltered,
   kindCounts,
   kindOf,
+  matchesQuery,
   pruneFilter,
   sortClips,
   tagFacet,
@@ -1671,14 +1672,7 @@ function TrashList({ trash, query }: { trash: Trashed[]; query: string }) {
   );
   const [confirming, setConfirming] = useState<string | null>(null);
   const [emptying, setEmptying] = useState(false);
-  const needle = query.toLowerCase();
-  const shown = trash.filter(({ clip }) =>
-    !needle ||
-    [fileName(clip.path), clip.title ?? "", clip.game ?? "", ...clip.tags]
-      .join(" ")
-      .toLowerCase()
-      .includes(needle),
-  );
+  const shown = trash.filter(({ clip }) => matchesQuery(clip, query));
   const bytes = trash.reduce((sum, t) => sum + t.clip.sizeBytes, 0);
 
   return (
