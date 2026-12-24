@@ -23,7 +23,7 @@ import { useGrants } from "@/lib/useGrants";
 import { useMarkSeen } from "@/lib/useMarkSeen";
 import { newClipsLine } from "@/lib/inbox";
 import { queuedNote } from "@/lib/waiting";
-import { sliderOwns, typesText } from "@/lib/viewer";
+import { FRAME, playerKey, sliderOwns, typesText } from "@/lib/viewer";
 import {
   IconArrowUpRight,
   IconAudio,
@@ -1505,24 +1505,30 @@ function ClipStage({
     return () => root.removeEventListener("nav-adjust", onAdjust);
   }, [clip.screenshot]);
 
-  // Dieselben Tasten wie im Fenster. Escape bleibt beim Elternteil, das backt
-  // sich Schritt für Schritt heraus.
+  // Dieselben Tasten wie im Fenster (`playerKey`); Home und End sind hier
+  // Anfang und Ende der Datei, geschnitten wird über dem Spiel nicht. Escape
+  // bleibt beim Elternteil, das backt sich Schritt für Schritt heraus.
   useEffect(() => {
     if (clip.screenshot) return;
     const onKey = (event: KeyboardEvent) => {
+      // Eine Rückfrage oder ein Menü hat die Taste schon genommen.
+      if (event.defaultPrevented) return;
       // Im Namensfeld bleiben Leertaste und Buchstaben, was sie sind. Ein
       // Schieberegler ist kein Text: nach dem Ziehen am Lautstärkeregler
       // behält er den Fokus, und nur die Pfeile bleiben bei ihm.
       const target = event.target as HTMLInputElement | null;
       if (typesText(target) || sliderOwns(target, event.key)) return;
       const element = video.current;
-      if (!element) return;
-      if (event.key === " " || event.key.toLowerCase() === "k") toggle();
-      else if (event.key === "ArrowRight") jump(element, element.currentTime + 5);
-      else if (event.key === "ArrowLeft") jump(element, element.currentTime - 5);
-      else if (event.key.toLowerCase() === "m") volume.toggle();
-      else return;
+      const action = playerKey(event.key, event.shiftKey);
+      if (!element || !action) return;
       event.preventDefault();
+      if (action.kind === "toggle") toggle();
+      else if (action.kind === "seek") jump(element, element.currentTime + action.by);
+      else if (action.kind === "frame") jump(element, element.currentTime + action.by * FRAME);
+      else if (action.kind === "seekTo") {
+        jump(element, action.to === "start" ? 0 : Math.max(0, element.duration - FRAME));
+      } else if (action.kind === "volume") volume.nudge(action.by);
+      else volume.toggle();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);

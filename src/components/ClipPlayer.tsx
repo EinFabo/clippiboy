@@ -33,7 +33,7 @@ import { isHidden, onHidden } from "@/lib/hidden";
 import { cn } from "@/lib/cn";
 import { asksBeforeTrim, sameCut, snapTrim } from "@/lib/editRules";
 import { clipMarkerSeconds } from "@/lib/markers";
-import { beforeSharing, leaving as closing, sliderOwns, typesText } from "@/lib/viewer";
+import { FRAME, beforeSharing, leaving as closing, playerKey, sliderOwns, typesText, type PlayerKey } from "@/lib/viewer";
 import { guardViewer } from "@/lib/viewerGuard";
 import { useShare } from "@/lib/share";
 import { useGrants } from "@/lib/useGrants";
@@ -71,8 +71,6 @@ interface Flight {
   to: DOMRect;
 }
 
-/** One frame at 30 fps. Enough to set a mark cleanly. */
-const FRAME = 1 / 30;
 
 /** Has to match the length of `cb-player-out` in styles/motion.css. */
 const LEAVE_MS = 200;
@@ -670,6 +668,16 @@ export function ClipPlayer({
   }, []);
 
   useEffect(() => {
+    // The keys both players share (`playerKey`); Home and End mean the trim here.
+    function playerAction(action: PlayerKey) {
+      if (action.kind === "toggle") toggle();
+      else if (action.kind === "seek") seek(action.by);
+      else if (action.kind === "frame") seek(action.by * FRAME);
+      else if (action.kind === "seekTo") {
+        seekTo(action.to === "start" ? trim.start : Math.max(trim.start, trim.end - FRAME));
+      } else if (action.kind === "volume") volume.nudge(action.by);
+      else volume.toggle();
+    }
     function onKey(event: KeyboardEvent) {
       // An open menu took this key.
       if (event.defaultPrevented) return;
@@ -681,24 +689,8 @@ export function ClipPlayer({
       if (typesText(event.target as HTMLElement | null)) return;
       // Only the arrows and their kin stay with a focused slider.
       if (sliderOwns(event.target as HTMLInputElement | null, event.key)) return;
+      const shared = playerKey(event.key, event.shiftKey);
       const handlers: Record<string, () => void> = {
-        " ": toggle,
-        k: toggle,
-        // Smaller steps with shift — 5 s regularly jumps past the spot you are
-        // looking for.
-        ArrowRight: () => seek(event.shiftKey ? 1 : 5),
-        ArrowLeft: () => seek(event.shiftKey ? -1 : -5),
-        // As on YouTube: ten seconds either way.
-        j: () => seek(-10),
-        l: () => seek(10),
-        // Single frames, to set start and end precisely.
-        ".": () => seek(FRAME),
-        ",": () => seek(-FRAME),
-        ArrowUp: () => volume.nudge(0.1),
-        ArrowDown: () => volume.nudge(-0.1),
-        Home: () => seekTo(trim.start),
-        End: () => seekTo(Math.max(trim.start, trim.end - FRAME)),
-        m: volume.toggle,
         f: fullscreen,
         i: () => mark("start"),
         o: () => mark("end"),
@@ -715,7 +707,9 @@ export function ClipPlayer({
           requestClose();
         },
       };
-      const handler = handlers[event.key] ?? handlers[event.key.toLowerCase()];
+      const handler = shared
+        ? () => playerAction(shared)
+        : (handlers[event.key] ?? handlers[event.key.toLowerCase()]);
       if (!handler) return;
       event.preventDefault();
       if (document.fullscreenElement) wake();

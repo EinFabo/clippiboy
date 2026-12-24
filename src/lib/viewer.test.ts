@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { beforeSharing, leaving, menuOwns, seekTarget, sliderOwns, typesText } from "./viewer.ts";
+import { beforeSharing, leaving, menuOwns, playerKey, seekTarget, sliderOwns, typesText } from "./viewer.ts";
 
 test("Escape and the arrows belong to an open menu", () =>
   assert.deepEqual(["Escape", "ArrowUp", "ArrowDown"].map((k) => menuOwns(k, -1)), [true, true, true]));
@@ -47,4 +47,22 @@ test("a jump stays inside the file, and waits for its length", () => {
   assert.equal(seekTarget(Number.NaN, 30), null);
   // A stream without a known end reports Infinity: only the start holds.
   assert.equal(seekTarget(5, Number.POSITIVE_INFINITY), 5);
+});
+
+test("both players read the same keys", () => {
+  assert.deepEqual(playerKey("ArrowRight", false), { kind: "seek", by: 5 });
+  assert.deepEqual(playerKey("ArrowRight", true), { kind: "seek", by: 1 });
+  assert.deepEqual(playerKey("ArrowLeft", true), { kind: "seek", by: -1 });
+  assert.deepEqual(playerKey("K", false), { kind: "toggle" });
+  assert.deepEqual(playerKey(" ", false), { kind: "toggle" });
+  assert.deepEqual(playerKey("j", false), { kind: "seek", by: -10 });
+  assert.deepEqual(playerKey("L", true), { kind: "seek", by: 10 });
+  assert.deepEqual(playerKey(",", false), { kind: "frame", by: -1 });
+  assert.deepEqual(playerKey("End", false), { kind: "seekTo", to: "end" });
+  assert.deepEqual(playerKey("ArrowDown", false), { kind: "volume", by: -0.1 });
+  assert.deepEqual(playerKey("M", false), { kind: "mute" });
+});
+
+test("other keys are left to the player's own extras", () => {
+  for (const key of ["x", "f", "Escape", "Enter", "toString", "constructor"]) assert.equal(playerKey(key, false), null);
 });
