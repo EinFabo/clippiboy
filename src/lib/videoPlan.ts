@@ -33,7 +33,11 @@ const MIB = 1024 * 1024;
 /** What a buffer of this length takes at this bitrate, peaks included — as
  *  the core counts it: kbit/s × 1000 / 8 bytes, at least one second, in MiB. */
 export function memoryNeededMb(bitrateKbps: number, seconds: number): number {
-  return Math.round((((bitrateKbps * 1000) / 8) * Math.max(1, seconds) * 1.5) / MIB);
+  return Math.round(exactMemoryMb(bitrateKbps, seconds));
+}
+
+function exactMemoryMb(bitrateKbps: number, seconds: number): number {
+  return (((bitrateKbps * 1000) / 8) * Math.max(1, seconds) * 1.5) / MIB;
 }
 
 /**
@@ -77,8 +81,10 @@ export function memoryLimitSummary(
   bitrateKbps: number,
   seconds: number,
 ): { text: string; warn: boolean } {
-  const needed = memoryNeededMb(bitrateKbps, seconds);
-  if (limitMb >= needed) {
+  // Exact, not rounded: 429 MB is short of the 429.15 MiB the core reserves
+  // and holds a second less than the full buffer.
+  const needed = exactMemoryMb(bitrateKbps, seconds);
+  if (limitMb >= Math.ceil(needed)) {
     return { text: `${limitMb} MB · enough for the full ${formatBufferSeconds(seconds)}`, warn: false };
   }
   // Seconds the limit holds at this bitrate, rounded down to whole seconds.

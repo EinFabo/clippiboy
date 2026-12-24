@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { create } from "zustand";
 import { cn } from "@/lib/cn";
 import { useNow } from "@/lib/useNow";
@@ -35,11 +35,14 @@ export function Offers({ onError }: { onError: (text: string) => void }) {
   const transfers = useShare((s) => s.transfers);
   const seen = useMissed((s) => s.seen);
   const shown = transfers.filter((t) => t.direction === "in" && (t.stage === "asking" || t.stage === "moving"));
-  // A miss leaves the list after a while, open or not. Half a minute of
-  // ticking costs one small redraw.
-  const now = useNow();
+  // A miss leaves the list after a while, open or not — so the clock ticks
+  // while one is shown, and rests otherwise. A new miss is seen after `now`
+  // and so shows at once, without a tick.
+  const [ticking, setTicking] = useState(false);
+  const now = useNow(30_000, ticking);
   const missed = shownMissed(transfers, seen, now);
   const anyMissed = missed.length > 0;
+  useEffect(() => setTicking(anyMissed), [anyMissed]);
   // Clips of one's own waiting in the outbox for friends who are away.
   const waiting = useOutbox((s) => waitingTotal(s.waiting));
   if (shown.length === 0 && !anyMissed && waiting === 0) return null;

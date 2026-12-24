@@ -76,3 +76,9 @@ test("cam memory mirrors config::effective_cam_memory_bytes", () => {
   // The 16 MiB floor.
   assert.equal(camMemoryMb(0, 1, "p720"), 16);
 });
+
+test("memory limit summary: a limit just under what the core reserves is not enough", () => {
+  // 20 000 kbit/s for 120 s needs 429.15 MiB: 429 falls short, 430 holds it all.
+  assert.deepEqual(memoryLimitSummary(429, 20000, 120), { text: "429 MB · only about 1 min 59 s at this quality", warn: true });
+  assert.deepEqual(memoryLimitSummary(430, 20000, 120), { text: "430 MB · enough for the full 2 min", warn: false });
+});

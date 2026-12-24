@@ -42,3 +42,11 @@ test("key steps stay within 0 and 1 and reach both ends", () => {
 test("ArrowUp while muted from the button starts from silence", () => {
   assert.equal(heard(run({ set: 0.8 }, { toggle: true }, { nudge: 0.1 })), 0.1);
 });
+
+test("a NaN or infinite value leaves the volume as it was", () => {
+  const before = run({ set: 0.4 });
+  for (const bad of [NaN, Infinity, -Infinity]) {
+    assert.deepEqual(volumeAfter(before, { set: bad }), before);
+    assert.deepEqual(volumeAfter(before, { nudge: bad }), before);
+  }
+});

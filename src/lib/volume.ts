@@ -28,10 +28,13 @@ const clamp = (value: number) => Math.min(1, Math.max(0, value));
  */
 export function volumeAfter(state: VolumeState, action: VolumeAction): VolumeState {
   if ("set" in action) {
+    // A slider never sends NaN, but a NaN here would silence the player for good.
+    if (!Number.isFinite(action.set)) return state;
     const volume = clamp(action.set);
     return volume === 0 ? { ...state, volume: 0, muted: true } : { volume, muted: false, last: volume };
   }
   if ("nudge" in action) {
+    if (!Number.isFinite(action.nudge)) return state;
     // Rounded so ten steps from 0 land on 1, not 0.9999999999999999.
     return volumeAfter(state, { set: Math.round((heard(state) + action.nudge) * 100) / 100 });
   }

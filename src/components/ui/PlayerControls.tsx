@@ -1,4 +1,4 @@
-import { useReducer, useRef, useState } from "react";
+import { useMemo, useReducer, useRef, useState } from "react";
 import { cn } from "@/lib/cn";
 import { clock } from "@/lib/format";
 import { VOLUME_START, heard, volumeAfter } from "@/lib/volume";
@@ -359,12 +359,16 @@ function TrimHandle({
  *  slider shows, 0 while muted. */
 export function useVolume() {
   const [state, dispatch] = useReducer(volumeAfter, VOLUME_START);
-  return {
-    value: heard(state),
-    set: (volume: number) => dispatch({ set: volume }),
-    toggle: () => dispatch({ toggle: true }),
-    nudge: (by: number) => dispatch({ nudge: by }),
-  };
+  // `dispatch` never changes, so neither do these: effects can list them.
+  const actions = useMemo(
+    () => ({
+      set: (volume: number) => dispatch({ set: volume }),
+      toggle: () => dispatch({ toggle: true }),
+      nudge: (by: number) => dispatch({ nudge: by }),
+    }),
+    [],
+  );
+  return { value: heard(state), ...actions };
 }
 
 export function Volume({

@@ -1505,13 +1505,13 @@ function ClipStage({
     return () => root.removeEventListener("nav-adjust", onAdjust);
   }, [clip.screenshot]);
 
-  // Dieselben Tasten wie im Fenster (`playerKey`); Home und End sind hier
-  // Anfang und Ende der Datei, geschnitten wird über dem Spiel nicht. Escape
-  // bleibt beim Elternteil, das backt sich Schritt für Schritt heraus.
+  // The window's keys (`playerKey`); Home and End are the file's start and
+  // end here, as nothing is trimmed over the game. Escape stays with the
+  // parent, which backs out step by step.
   useEffect(() => {
     if (clip.screenshot) return;
     const onKey = (event: KeyboardEvent) => {
-      // Eine Rückfrage oder ein Menü hat die Taste schon genommen.
+      // A question or a menu already took the key.
       if (event.defaultPrevented) return;
       // Im Namensfeld bleiben Leertaste und Buchstaben, was sie sind. Ein
       // Schieberegler ist kein Text: nach dem Ziehen am Lautstärkeregler
