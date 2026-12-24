@@ -1,4 +1,5 @@
 import { formatBufferSeconds } from "./format.ts";
+import type { CamResolution } from "./types.ts";
 
 /** The buffer lengths offered as steps, in seconds. Anything else is "Custom". */
 export const BUFFER_PRESETS = [30, 60, 120, 300] as const;
@@ -27,9 +28,24 @@ export function memoryBudgetMb(
   return Math.max(64, memoryNeededMb(rec.bitrateKbps, buffer.seconds));
 }
 
-/** What a buffer of this length takes at this bitrate, peaks included. */
+const MIB = 1024 * 1024;
+
+/** What a buffer of this length takes at this bitrate, peaks included — as
+ *  the core counts it: kbit/s × 1000 / 8 bytes, at least one second, in MiB. */
 export function memoryNeededMb(bitrateKbps: number, seconds: number): number {
-  return Math.round((((bitrateKbps / 8 / 1024) * seconds) * 3) / 2);
+  return Math.round((((bitrateKbps * 1000) / 8) * Math.max(1, seconds) * 1.5) / MIB);
+}
+
+/**
+ * The cam ring's memory, in MB, on top of the game's. Mirrors
+ * `config::cam_ring_seconds`, `cam_bitrate_kbps` and
+ * `effective_cam_memory_bytes`: the buffer plus a keyframe interval plus 12 s,
+ * 3 or 6 Mbit/s, half again on top, at least 16 MiB.
+ */
+export function camMemoryMb(bufferSeconds: number, keyframeSeconds: number, resolution: CamResolution): number {
+  const seconds = bufferSeconds + keyframeSeconds + 12;
+  const kbps = resolution === "p1080" ? 6000 : 3000;
+  return Math.round(Math.max(((kbps * 1000) / 8) * seconds * 1.5, 16 * MIB) / MIB);
 }
 
 /**

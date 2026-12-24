@@ -13,6 +13,7 @@ import {
   BUFFER_PRESETS,
   bufferPreset,
   bufferPresetLabel,
+  camMemoryMb,
   clipLength,
   clipMegabytes,
   megabytesPerMinute,
@@ -25,7 +26,7 @@ import {
 import { cn } from "@/lib/cn";
 import { rectOf, sameRect } from "@/lib/monitorMap";
 import { autoFit, fit, fpsChoices } from "@/lib/fit";
-import type { AppConfig, CaptureTarget, EncoderId } from "@/lib/types";
+import type { CaptureTarget, EncoderId } from "@/lib/types";
 
 /** The usual steps; only what the source supports is offered. */
 const HEIGHTS = [720, 1080, 1440, 2160];
@@ -177,7 +178,7 @@ export function Recording({ onNavigate }: { onNavigate: (r: Route) => void }) {
     });
   };
 
-  const camMb = config.facecam.enabled && config.facecam.inClips ? camMemoryMb(config) : 0;
+  const camMb = config.facecam.enabled && config.facecam.inClips ? camMemoryMb(config.buffer.seconds, config.recording.keyframeSeconds, config.facecam.resolution) : 0;
   const limitMb = memoryDraft ?? memoryBudgetMb(rec, buffer);
   const limit = memoryLimitSummary(limitMb, rec.bitrateKbps, buffer.seconds);
 
@@ -471,12 +472,4 @@ export function TargetCard({
       </p>
     </Card>
   );
-}
-
-/** The cam ring's memory — `config::effective_cam_memory_bytes`, in MB. */
-function camMemoryMb(config: AppConfig): number {
-  const seconds = config.buffer.seconds + config.recording.keyframeSeconds + 12;
-  const kbps = config.facecam.resolution === "p1080" ? 6000 : 3000;
-  const bytes = Math.max(((kbps * 1000) / 8) * seconds * 1.5, 16 * 1024 * 1024);
-  return Math.round(bytes / (1024 * 1024));
 }
