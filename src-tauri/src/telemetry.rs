@@ -236,15 +236,7 @@ fn read_source(dir: &Path) -> Option<String> {
 
 fn client() -> &'static reqwest::Client {
     static CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
-    CLIENT.get_or_init(|| {
-        crate::friends::install_crypto();
-        reqwest::Client::builder()
-            .user_agent(concat!("ClippiBoy/", env!("CARGO_PKG_VERSION")))
-            .connect_timeout(Duration::from_secs(10))
-            .timeout(Duration::from_secs(15))
-            .build()
-            .expect("HTTP client")
-    })
+    CLIENT.get_or_init(|| crate::friends::http_client(Duration::from_secs(15)))
 }
 
 /// One ping if one is due. Deliberately without the friends sign-in: nothing

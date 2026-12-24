@@ -281,7 +281,7 @@ pub fn friends_sign_in(app: AppHandle) -> Result<(), String> {
     let friends = app.state::<Friends>();
     // Pressing the button again keeps the verifier, so the first browser tab still finishes.
     let verifier = pending(&mut friends.verifier.lock());
-    let challenge = base64url(&Sha256::digest(verifier.as_bytes()));
+    let challenge = crate::webhook::base64url(&Sha256::digest(verifier.as_bytes()));
     friends.view.lock().signing_in = true;
     emit(&app);
     app.opener()
@@ -1541,19 +1541,23 @@ fn plural(count: usize, word: &str) -> String {
 
 fn client() -> &'static reqwest::Client {
     static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
-    CLIENT.get_or_init(|| {
-        install_crypto();
-        reqwest::Client::builder()
-            .user_agent(concat!("ClippiBoy/", env!("CARGO_PKG_VERSION")))
-            .connect_timeout(Duration::from_secs(10))
-            .timeout(Duration::from_secs(20))
-            .build()
-            .expect("HTTP client")
-    })
+    CLIENT.get_or_init(|| http_client(Duration::from_secs(20)))
+}
+
+/// A client to ClippiBoy's server, giving up on a call after `timeout`. Each
+/// module keeps its own, for its own limit.
+pub(crate) fn http_client(timeout: Duration) -> reqwest::Client {
+    install_crypto();
+    reqwest::Client::builder()
+        .user_agent(concat!("ClippiBoy/", env!("CARGO_PKG_VERSION")))
+        .connect_timeout(Duration::from_secs(10))
+        .timeout(timeout)
+        .build()
+        .expect("HTTP client")
 }
 
 /// reqwest and the socket run on the rustls the updater brings along, without
-/// a crypto provider of their own — the same move `tools.rs` makes.
+/// a crypto provider of their own; `tools.rs` and the updater use it too.
 pub(crate) fn install_crypto() {
     if rustls::crypto::CryptoProvider::get_default().is_none() {
         let _ = rustls::crypto::ring::default_provider().install_default();
@@ -1703,20 +1707,6 @@ fn random_token() -> String {
         uuid::Uuid::new_v4().simple(),
         uuid::Uuid::new_v4().simple()
     )
-}
-
-fn base64url(bytes: &[u8]) -> String {
-    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
-    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
-    for chunk in bytes.chunks(3) {
-        let n = (chunk[0] as u32) << 16
-            | (*chunk.get(1).unwrap_or(&0) as u32) << 8
-            | *chunk.get(2).unwrap_or(&0) as u32;
-        for i in 0..=chunk.len() {
-            out.push(ALPHABET[(n >> (18 - 6 * i) & 63) as usize] as char);
-        }
-    }
-    out
 }
 
 fn token_path() -> PathBuf {
@@ -1941,12 +1931,12 @@ mod tests {
     fn base64url_matches_the_server() {
         // What `base64url(sha256("abc"))` gives in the worker.
         assert_eq!(
-            base64url(&Sha256::digest(b"abc")),
+            crate::webhook::base64url(&Sha256::digest(b"abc")),
             "ungWv48Bz-pBQUDeXa4iI7ADYaOWF3qctBD_YfIAFa0"
         );
-        assert_eq!(base64url(b"f"), "Zg");
-        assert_eq!(base64url(b"fo"), "Zm8");
-        assert_eq!(base64url(b"foo"), "Zm9v");
+        assert_eq!(crate::webhook::base64url(b"f"), "Zg");
+        assert_eq!(crate::webhook::base64url(b"fo"), "Zm8");
+        assert_eq!(crate::webhook::base64url(b"foo"), "Zm9v");
     }
 
     #[test]
