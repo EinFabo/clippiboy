@@ -10,6 +10,17 @@ export function labelToSave(draft: string | null, saved: string): string | null 
 }
 
 /**
+ * What a typed clip name saves as its title: `undefined` for no change (the
+ * same, or still empty for an untitled clip — its file name is only shown, not
+ * saved), `null` to clear it back to the file name, otherwise the trimmed name.
+ */
+export function titleToSave(draft: string, saved: string | null): string | null | undefined {
+  const next = draft.trim();
+  if (next === (saved ?? "")) return undefined;
+  return next === "" ? null : next;
+}
+
+/**
  * Whether letting go of a slider leaves its draft without a `change` event to
  * clear it: the browser fires none when the knob ends where it was pressed —
  * also after a drag that came back. `start` is the value at the press, `null`

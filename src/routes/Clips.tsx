@@ -32,6 +32,7 @@ import { clipName, fileName, formatAgo, formatDuration, formatSize } from "@/lib
 import { cn } from "@/lib/cn";
 import { hotkeyLabel, shownHotkey } from "@/lib/hotkeyText";
 import { isTextField, selectsOwnText } from "@/lib/dom";
+import { titleToSave } from "@/lib/draft";
 import { useFlip } from "@/lib/useFlip";
 import { useStableHandler } from "@/lib/useStableHandler";
 import { sameData } from "@/lib/same";
@@ -1286,10 +1287,10 @@ function NameField({
       cancelled.current = false;
       return;
     }
-    const next = draft.trim();
-    if (next === (clip.title ?? "")) return;
+    const title = titleToSave(draft, clip.title);
+    if (title === undefined) return;
     void updateClip(clip.id, {
-      title: next || null,
+      title,
       description: clip.description,
       game: clip.game,
     });
