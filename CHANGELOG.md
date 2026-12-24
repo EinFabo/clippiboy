@@ -5,6 +5,22 @@ The release workflow takes the section of the tagged version as the release
 notes, and the app shows its `- ` lines under "What's new" in the update notice.
 Keep each line short: one change, said from the user's side.
 
+## 1.1.4
+
+- The ClippiBoy logo now shows that the app is working: saving a clip, undoing a trim, exporting and starting
+- Streamer mode hides friends' names and pictures in the whole app, not only in the console
+- The buffer starts with sound right away, and memory no longer grows a little every hour
+- Fewer false sound warnings, and a clear one when the device a source is named after is unplugged
+- Two sources on the same device both keep their track
+- Clips with a long title reach your friend, and signing in again no longer signs you out during an upload
+- The console player takes the same keys as the app, and stays readable at larger console sizes
+- Console: level bars move like the mixer's, and renaming a clip no longer turns its file name into the title
+- Exports keep the full title of the clip as the file name
+- Recordings past the hour show hours in the player, and the speaker button brings the sound back from 0
+- A click beside the export window no longer closes the player
+- Two clips with the same name in one folder both stay, and share links survive a crash
+- Setup no longer skips the sound step when a monitor is plugged in or out
+
 ## 1.1.3
 
 - Drag along the timeline: the position follows the mouse and the picture goes with it
