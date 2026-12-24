@@ -99,9 +99,7 @@ pub fn write_index(clip_id: &str, labels: &[String]) -> std::io::Result<()> {
         .map_err(|err| std::io::Error::new(std::io::ErrorKind::InvalidData, err))?;
     // The index is the signal "everything here is complete" — which is why it is
     // written last and in one go.
-    let temp = index_path(clip_id).with_extension("part");
-    std::fs::write(&temp, text)?;
-    std::fs::rename(&temp, index_path(clip_id))
+    crate::config::write_synced(&index_path(clip_id), &text)
 }
 
 /// The stored tracks as a track list, provided they are complete.

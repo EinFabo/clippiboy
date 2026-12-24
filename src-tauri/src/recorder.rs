@@ -194,7 +194,7 @@ enum Job {
     Silence(usize, u64),
     /// The description, written by the writer rather than by the thread that
     /// changed it: the encoder and the mixer never wait on the disk, and two
-    /// of them never race on `meta.json.tmp`. Boxed: every job in the queue
+    /// of them never race on `meta.json`. Boxed: every job in the queue
     /// is as big as the biggest kind.
     Meta(Box<Meta>),
 }
@@ -887,9 +887,7 @@ fn write_meta(dir: &Path, meta: &Meta) -> Result<(), String> {
     let text = serde_json::to_string_pretty(meta).map_err(|err| err.to_string())?;
     // Beside it first, then over it: a crash half way through writing must
     // not leave a folder whose description is unreadable.
-    let temp = dir.join("meta.json.tmp");
-    std::fs::write(&temp, text)
-        .and_then(|()| std::fs::rename(&temp, dir.join(META_FILE)))
+    crate::config::write_synced(&dir.join(META_FILE), &text)
         .map_err(|err| format!("could not write the recording's description: {err}"))
 }
 
@@ -1831,8 +1829,10 @@ mod tests {
             ..Meta::default()
         };
         let recorder = Recorder::start(&dir, meta, &[], Vec::new(), 0, true).unwrap();
-        // A folder where the temp file goes: the write fails like a full or vanished drive.
-        std::fs::create_dir_all(recorder.dir.join("meta.json.tmp")).unwrap();
+        // A folder where the description goes: the write fails like a full or
+        // vanished drive.
+        let _ = std::fs::remove_file(recorder.dir.join(META_FILE));
+        std::fs::create_dir_all(recorder.dir.join(META_FILE)).unwrap();
         let meta = recorder.finish(Vec::new(), Some("Valorant".into()), &[]);
         assert_eq!(meta.frames, Some(0));
         assert_eq!(meta.game.as_deref(), Some("Valorant"));

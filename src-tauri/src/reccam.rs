@@ -292,11 +292,7 @@ fn describe(dir: &std::path::Path, file: &CamFile) {
     let Ok(text) = serde_json::to_string_pretty(file) else {
         return;
     };
-    let temp = dir.join("cam.json.tmp");
-    if std::fs::write(&temp, text)
-        .and_then(|_| std::fs::rename(&temp, dir.join("cam.json")))
-        .is_err()
-    {
+    if crate::config::write_synced(&dir.join("cam.json"), &text).is_err() {
         log::warn!("recording camera: cam.json not written");
     }
 }
@@ -343,13 +339,8 @@ pub fn read_stored(clip_id: &str) -> Option<StoredCam> {
 }
 
 fn write_stored(clip_id: &str, stored: &StoredCam) -> std::io::Result<()> {
-    let path = stored_path(clip_id);
-    let temp = path.with_extension("json.tmp");
-    std::fs::write(
-        &temp,
-        serde_json::to_string_pretty(stored).map_err(std::io::Error::other)?,
-    )?;
-    std::fs::rename(&temp, &path)
+    let text = serde_json::to_string_pretty(stored).map_err(std::io::Error::other)?;
+    crate::config::write_synced(&stored_path(clip_id), &text)
 }
 
 /// The store's camera files gone; the folder too when nothing else is in it.

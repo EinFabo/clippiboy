@@ -364,10 +364,9 @@ pub fn write_edit(clip_id: &str, edit: &Edit) -> Result<(), String> {
     // Beside it first, then renamed over. `fs::write` truncates before it
     // writes: a program that dies in the middle leaves an empty or half a note,
     // and half a note reads as "no crop" while a cropped base.png lies next to
-    // it. A rename has no middle.
-    let part = path.with_extension("json.part");
-    std::fs::write(&part, text).map_err(|err| format!("could not note the edit: {err}"))?;
-    std::fs::rename(&part, &path).map_err(|err| format!("could not note the edit: {err}"))
+    // it. A rename has no middle (`config::write_synced`).
+    crate::config::write_synced(&path, &text)
+        .map_err(|err| format!("could not note the edit: {err}"))
 }
 
 /// What lay under the watermark of a fresh screenshot — see `watermark::stamp`.
