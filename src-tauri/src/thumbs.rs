@@ -139,14 +139,10 @@ pub fn migrate(library: &parking_lot::Mutex<Option<Library>>) -> usize {
 }
 
 /// Moving across drive boundaries: the clip folder likes to sit on a different
-/// disk than `%APPDATA%`, and `rename` fails there.
+/// disk than `%APPDATA%`, and `rename` fails there. Copies only then — a
+/// picture held open fails the move and stays where the record points.
 fn move_file(from: &Path, to: &Path) -> Result<(), String> {
-    if std::fs::rename(from, to).is_ok() {
-        return Ok(());
-    }
-    std::fs::copy(from, to).map_err(|e| e.to_string())?;
-    let _ = std::fs::remove_file(from);
-    Ok(())
+    crate::edit::move_across(from, to).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
@@ -158,5 +154,31 @@ mod tests {
     fn the_pictures_live_in_the_data_folder() {
         assert!(path("abc").starts_with(config::data_dir()));
         assert_eq!(path("a/b:c").file_name().unwrap(), "a_b_c.jpg");
+    }
+
+    /// An old picture held open without delete sharing (Explorer's preview, a
+    /// virus scan) is not "moved" by copying it and leaving it behind: the
+    /// move fails, the record keeps pointing at it, the next start tries again.
+    #[cfg(windows)]
+    #[test]
+    fn a_picture_held_open_is_not_copied_and_left_behind() {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_SHARE_READ: u32 = 1;
+        let dir = std::env::temp_dir().join(format!("clippiboy-thumbs-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let old = dir.join("x.jpg");
+        let new = dir.join("store.jpg");
+        std::fs::write(&old, b"jpg").unwrap();
+        let held = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(FILE_SHARE_READ)
+            .open(&old)
+            .unwrap();
+        assert!(move_file(&old, &new).is_err());
+        assert!(!new.exists(), "no copy beside a source that stays");
+        drop(held);
+        assert!(move_file(&old, &new).is_ok());
+        assert!(new.is_file() && !old.exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
