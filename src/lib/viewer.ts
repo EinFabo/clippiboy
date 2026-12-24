@@ -48,3 +48,49 @@ export function seekTarget(seconds: number, duration: number): number | null {
   if (!Number.isFinite(seconds) || Number.isNaN(duration)) return null;
   return Math.min(Math.max(seconds, 0), duration);
 }
+
+/** One frame at 30 fps. Enough to set a mark cleanly. */
+export const FRAME = 1 / 30;
+
+/** What a key does in a player — the app's and the console's alike. */
+export type PlayerKey =
+  | { kind: "toggle" }
+  /** Seconds either way. */
+  | { kind: "seek"; by: number }
+  /** One frame either way (`FRAME`). */
+  | { kind: "frame"; by: 1 | -1 }
+  /** The start or end of what plays: the trim in the app, the file in the console. */
+  | { kind: "seekTo"; to: "start" | "end" }
+  | { kind: "volume"; by: number }
+  | { kind: "mute" };
+
+const PLAYER_KEYS: Record<string, (shift: boolean) => PlayerKey> = {
+  " ": () => ({ kind: "toggle" }),
+  k: () => ({ kind: "toggle" }),
+  // Smaller steps with shift — 5 s regularly jumps past the spot you are
+  // looking for.
+  ArrowRight: (shift) => ({ kind: "seek", by: shift ? 1 : 5 }),
+  ArrowLeft: (shift) => ({ kind: "seek", by: shift ? -1 : -5 }),
+  // As on YouTube: ten seconds either way.
+  j: () => ({ kind: "seek", by: -10 }),
+  l: () => ({ kind: "seek", by: 10 }),
+  // Single frames, to set start and end precisely.
+  ".": () => ({ kind: "frame", by: 1 }),
+  ",": () => ({ kind: "frame", by: -1 }),
+  Home: () => ({ kind: "seekTo", to: "start" }),
+  End: () => ({ kind: "seekTo", to: "end" }),
+  ArrowUp: () => ({ kind: "volume", by: 0.1 }),
+  ArrowDown: () => ({ kind: "volume", by: -0.1 }),
+  m: () => ({ kind: "mute" }),
+};
+
+/** The player keys both players share; `null` for any other key. Letters
+ *  count in either case (Caps Lock, Shift). */
+export function playerKey(key: string, shift: boolean): PlayerKey | null {
+  const rule = Object.hasOwn(PLAYER_KEYS, key)
+    ? PLAYER_KEYS[key]
+    : Object.hasOwn(PLAYER_KEYS, key.toLowerCase())
+      ? PLAYER_KEYS[key.toLowerCase()]
+      : undefined;
+  return rule ? rule(shift) : null;
+}
