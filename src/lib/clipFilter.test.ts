@@ -13,6 +13,7 @@ import {
   groupByDay,
   isFiltered,
   kindCounts,
+  matchesQuery,
   pruneFilter,
   sortClips,
   toggled,
@@ -357,4 +358,13 @@ test("picked values come first in their own order, the rest follows", () => {
   assert.deepEqual(pickedFirst(values, ["D", "B"]).map((v) => v.name), ["B", "D", "A", "C", "E"]);
   assert.deepEqual(pickedFirst(values, []).map((v) => v.name), ["A", "B", "C", "D", "E"]);
   assert.deepEqual(pickedFirst(values, ["Gone"]).map((v) => v.name), ["A", "B", "C", "D", "E"]);
+});
+
+test("the search finds the description, in the gallery and in Recently deleted alike", () => {
+  const ace = clip("a", { description: "ace on B" });
+  assert.equal(matchesQuery(ace, "ACE"), true);
+  assert.equal(matchesQuery(ace, "clutch"), false);
+  assert.equal(matchesQuery(ace, ""), true);
+  assert.equal(matchesQuery(clip("Valorant 20-14"), "valorant"), true, "the file name, not its folder");
+  assert.equal(matchesQuery(clip("x"), "videos"), false);
 });

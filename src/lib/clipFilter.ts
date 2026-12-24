@@ -2,6 +2,7 @@
 // sort, the day headings, and the Game and Tags lists. Pure, so it can be
 // tested.
 import type { Clip } from "./types.ts";
+import { fileName } from "./format.ts";
 
 /** The type segment. "clips" are the ones cut out of the buffer. */
 export type ClipKind = "all" | "clips" | "recordings" | "screenshots";
@@ -41,11 +42,19 @@ export function kindOf(clip: Pick<Clip, "screenshot" | "recording">): Exclude<Cl
   return clip.screenshot ? "screenshots" : clip.recording ? "recordings" : "clips";
 }
 
-function searchText(clip: Filterable): string {
-  const file = clip.path.split(/[\\/]/).pop() ?? clip.path;
-  return [file, clip.title ?? "", clip.description ?? "", clip.game ?? "", ...clip.tags]
+type Searchable = Pick<Clip, "path" | "title" | "description" | "game" | "tags">;
+
+function searchText(clip: Searchable): string {
+  return [fileName(clip.path), clip.title ?? "", clip.description ?? "", clip.game ?? "", ...clip.tags]
     .join(" ")
     .toLowerCase();
+}
+
+/** The search field: file name, title, description, game or a tag holds the
+ *  typed text. The gallery and Recently deleted search alike. */
+export function matchesQuery(clip: Searchable, query: string): boolean {
+  const needle = query.toLowerCase();
+  return !needle || searchText(clip).includes(needle);
 }
 
 export function matchesFilter(clip: Filterable, filter: ClipFilter): boolean {
@@ -56,8 +65,7 @@ export function matchesFilter(clip: Filterable, filter: ClipFilter): boolean {
     if (!inGames && !(filter.noGame && !clip.game)) return false;
   }
   if (!filter.tags.every((tag) => clip.tags.includes(tag))) return false;
-  const needle = filter.query.toLowerCase();
-  return !needle || searchText(clip).includes(needle);
+  return matchesQuery(clip, filter.query);
 }
 
 export function filterClips<T extends Filterable>(clips: T[], filter: ClipFilter): T[] {
