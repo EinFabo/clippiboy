@@ -207,23 +207,20 @@ pub fn tracks(clip_id: &str, source: &Path, keep_single: bool) -> Result<Vec<Cli
 
 /// A clip file's audio tracks, in the file's own order.
 pub fn tracks_in_file(source: &Path) -> Result<Vec<ClipTrack>, String> {
-    // Read only as a clip: it may come from a friend.
-    let mut probe = command("ffprobe");
-    probe
-        .args(crate::muxer::clip_input())
-        .args([
-            "-v",
-            "error",
+    // Read only as a clip (`muxer::probe`): it may come from a friend.
+    let output = crate::muxer::probe(
+        command("ffprobe"),
+        &[
             "-select_streams",
             "a",
             "-show_entries",
             "stream=index,channels:stream_tags",
             "-of",
             "json",
-        ])
-        .arg(source);
-    let output = crate::child::output(&mut probe, crate::child::PROBE)
-        .map_err(|err| format!("could not run ffprobe: {err}"))?;
+        ],
+        source,
+    )
+    .map_err(|err| format!("could not run ffprobe: {err}"))?;
     if !output.status.success() {
         return Err("Could not read the clip's audio tracks.".into());
     }
