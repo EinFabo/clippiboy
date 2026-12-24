@@ -5,7 +5,6 @@ import { Button } from "@/components/ui/Button";
 import { Segmented } from "@/components/ui/Controls";
 import { BusyRing } from "@/components/ui/BusyVeil";
 import { api, events, inTauri } from "@/lib/ipc";
-import { clipName } from "@/lib/format";
 import { planExport, roundMb } from "@/lib/exportPlan";
 import { overShortsLimit } from "@/lib/portraitTemplates";
 import { cn } from "@/lib/cn";
@@ -92,18 +91,16 @@ export function ExportDialog({
   }, [clip.id]);
 
   async function run() {
-    // Not "<name> (<n> MB).mp4": that is the console's Discord copy, which goes
-    // when the clip is edited or deleted (`manual_export_name` in the core).
-    const suggested = `${clipName(clip).replace(/\.[^.]+$/, "")} - ${roundMb(targetMb)} MB${portrait ? ", 9x16" : ""}.mp4`;
     setStage("choosing");
     setProgress(0);
     try {
-      // The core opens the save dialog itself and only takes the name as a
-      // suggestion; `null` means it was cancelled, which leaves this open.
+      // The core opens the save dialog itself and names the file there, from
+      // the title or the file's name (`manual_export_name`); `null` means it
+      // was cancelled, which leaves this open.
       const written = await api.exportClip(
         clip.id,
         Math.floor(targetMb * MB),
-        suggested,
+        "",
         orientation,
         portrait ? camDraft : null,
       );
