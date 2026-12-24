@@ -1545,9 +1545,7 @@ pub(crate) fn run_command_watched(
     on_progress: &dyn Fn(f32),
     stop: &dyn Fn() -> bool,
 ) -> Result<(), String> {
-    let report = |us: i64| {
-        on_progress((us.max(0) as f32 / 1000.0 / length_ms.max(1) as f32).clamp(0.0, 0.99))
-    };
+    let report = |us: i64| on_progress(crate::muxer::progress_at(us, length_ms));
     let output = match crate::child::run(command.args(args), crate::child::MOVING, &report, stop) {
         Ok(output) => output,
         Err(err) if crate::child::is_stopped(&err) => return Err(STOPPED.into()),
@@ -1559,11 +1557,9 @@ pub(crate) fn run_command_watched(
     if output.status.success() {
         return Ok(());
     }
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    let tail: Vec<&str> = stderr.lines().rev().take(4).collect();
     Err(format!(
         "ffmpeg failed while writing the clip: {}",
-        tail.into_iter().rev().collect::<Vec<_>>().join(" / ")
+        crate::muxer::stderr_tail(&output.stderr, 4)
     ))
 }
 

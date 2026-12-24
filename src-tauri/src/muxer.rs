@@ -755,7 +755,7 @@ fn run_reporting(
 ) -> Result<(), String> {
     let report = |us: i64| {
         if let Some(length) = length_ms {
-            on_progress((us.max(0) as f32 / 1000.0 / length.max(1) as f32).clamp(0.0, 0.99));
+            on_progress(progress_at(us, length));
         }
     };
     let output =
@@ -766,12 +766,24 @@ fn run_reporting(
     if output.status.success() {
         return Ok(());
     }
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    let tail: Vec<&str> = stderr.lines().rev().take(6).collect();
     Err(format!(
         "ffmpeg failed at '{what}': {}",
-        tail.into_iter().rev().collect::<Vec<_>>().join(" / ")
+        stderr_tail(&output.stderr, 6)
     ))
+}
+
+/// How far ffmpeg is, from its `-progress` time against the length: never
+/// quite done until it is.
+pub(crate) fn progress_at(us: i64, length_ms: u64) -> f32 {
+    (us.max(0) as f32 / 1000.0 / length_ms.max(1) as f32).clamp(0.0, 0.99)
+}
+
+/// The last `lines` of what ffmpeg said, on one line: what went wrong.
+pub(crate) fn stderr_tail(stderr: &[u8], lines: usize) -> String {
+    let stderr = String::from_utf8_lossy(stderr);
+    let mut tail: Vec<&str> = stderr.lines().rev().take(lines).collect();
+    tail.reverse();
+    tail.join(" / ")
 }
 
 pub fn sanitize(text: &str) -> String {
@@ -799,7 +811,11 @@ pub fn probe_duration(path: &Path) -> Result<Option<u64>, String> {
 
 /// ffprobe on a clip file: read only as what [`clip_input`] lets in, since a
 /// clip may come from a friend, and within [`crate::child::PROBE`].
-fn probe(program: Command, entries: &[&str], path: &Path) -> std::io::Result<std::process::Output> {
+pub(crate) fn probe(
+    program: Command,
+    entries: &[&str],
+    path: &Path,
+) -> std::io::Result<std::process::Output> {
     crate::child::output(
         &mut probe_command(program, entries, path),
         crate::child::PROBE,
@@ -881,6 +897,17 @@ pub fn probe_duration_ms(path: &Path) -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ffmpeg_says_its_last_lines_and_how_far_it_is() {
+        assert_eq!(stderr_tail(b"a\nb\nc\nd\n", 2), "c / d");
+        assert_eq!(stderr_tail(b"only", 6), "only");
+        assert_eq!(stderr_tail(b"", 6), "");
+        assert_eq!(progress_at(-5, 1000), 0.0);
+        assert_eq!(progress_at(500_000, 1000), 0.5);
+        assert_eq!(progress_at(2_000_000, 1000), 0.99);
+        assert_eq!(progress_at(1000, 0), 0.99);
+    }
     use crate::buffer::jump_limit_us;
 
     #[test]
