@@ -151,3 +151,19 @@ export function sourceStatus(source: AudioSource, ctx: StatusContext): SourceSta
 export function gainText(gainDb: number): string {
   return `${gainDb > 0 ? "+" : ""}${gainDb.toFixed(1)} dB`;
 }
+
+/**
+ * The sources in trouble, as the Recording page's card and the console's strip
+ * list them: `broken` are on but did not start (their track stays silent),
+ * `odd` run but not as their name promises. A source in both counts as broken.
+ */
+export function sourceTrouble<T extends Pick<AudioSource, "id" | "enabled">>(
+  sources: T[],
+  errors: Record<string, string>,
+  warnings: Record<string, string>,
+): { broken: T[]; odd: T[] } {
+  return {
+    broken: sources.filter((s) => s.enabled && errors[s.id]),
+    odd: sources.filter((s) => s.enabled && !errors[s.id] && warnings[s.id]),
+  };
+}

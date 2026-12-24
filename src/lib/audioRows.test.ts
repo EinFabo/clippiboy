@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   gainText,
+  sourceTrouble,
   leftoversMode,
   noteLine,
   SOLO_CLEAR_ATTEMPTS,
@@ -161,4 +162,15 @@ test("solo clean-up: first attempt, retry after a rejection, cap, success stops"
   // Nothing stuck, nothing to do; other sources' counts do not matter.
   assert.deepEqual(soloToClear([clean], new Map()), []);
   assert.deepEqual(soloToClear([stuck], new Map([["other", 5]])), [stuck]);
+});
+
+test("trouble: a failed source is broken, a warned one odd, an off one neither", () => {
+  const src = (id: string, enabled = true) => ({ id, enabled });
+  const { broken, odd } = sourceTrouble(
+    [src("mic"), src("game"), src("both"), src("off", false), src("fine")],
+    { mic: "failed", both: "failed", off: "failed" },
+    { game: "follows Windows", both: "x", off: "y" },
+  );
+  assert.deepEqual(broken.map((s) => s.id), ["mic", "both"]);
+  assert.deepEqual(odd.map((s) => s.id), ["game"]);
 });
