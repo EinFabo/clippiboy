@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { create } from "zustand";
 import { cn } from "@/lib/cn";
+import { useNow } from "@/lib/useNow";
 import { megabytes, shareApi, useOutbox, useShare } from "@/lib/share";
 import { FROM_THIS_PC, answerLeftText, waitingLine, waitingTotal } from "@/lib/waiting";
 import { useAnswerLeft } from "@/lib/offerClock";
@@ -33,18 +34,14 @@ noteNow();
 export function Offers({ onError }: { onError: (text: string) => void }) {
   const transfers = useShare((s) => s.transfers);
   const seen = useMissed((s) => s.seen);
-  const [now, setNow] = useState(() => Date.now());
   const shown = transfers.filter((t) => t.direction === "in" && (t.stage === "asking" || t.stage === "moving"));
+  // A miss leaves the list after a while, open or not. Half a minute of
+  // ticking costs one small redraw.
+  const now = useNow();
   const missed = shownMissed(transfers, seen, now);
   const anyMissed = missed.length > 0;
   // Clips of one's own waiting in the outbox for friends who are away.
   const waiting = useOutbox((s) => waitingTotal(s.waiting));
-  // A miss leaves the list after a while, open or not.
-  useEffect(() => {
-    if (!anyMissed) return;
-    const timer = window.setInterval(() => setNow(Date.now()), 30_000);
-    return () => window.clearInterval(timer);
-  }, [anyMissed]);
   if (shown.length === 0 && !anyMissed && waiting === 0) return null;
   return (
     <div className="pointer-events-auto absolute top-8 left-1/2 flex w-[380px] -translate-x-1/2 flex-col gap-2">
