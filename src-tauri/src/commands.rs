@@ -1679,57 +1679,30 @@ pub(crate) fn trash_clip(
     Ok(true)
 }
 
-/// Moves a file, trying again for a while when something holds it (a player,
-/// a scanner) — `clips::remove_file_patiently` for a move.
-fn move_patiently(from: &Path, to: &Path, attempts: u32) -> std::io::Result<()> {
-    let mut last = None;
-    for attempt in 0..attempts.max(1) {
-        match edit::move_across(from, to) {
-            Ok(()) => return Ok(()),
-            Err(err) => {
-                last = Some(err);
-                if attempt + 1 < attempts {
-                    std::thread::sleep(std::time::Duration::from_millis(50 * (attempt as u64 + 1)));
-                }
-            }
-        }
-    }
-    Err(last.expect("at least one attempt ran"))
+/// Moves a file into `folder` under `name`, or a numbered name when that is
+/// taken, trying again for a while when something holds it (a player, a
+/// scanner). Returns where it went.
+fn move_patiently(
+    from: &Path,
+    folder: &Path,
+    name: &str,
+    attempts: u32,
+) -> std::io::Result<PathBuf> {
+    crate::filing::patiently(attempts, 50, || {
+        crate::filing::claim_free(folder, name, |target| edit::move_across(from, target))
+    })
 }
 
-/// Held while a free name in a trash folder is picked and taken. Deletes run
-/// four at a time, and two files of the same name (the same received clip
-/// twice) picked the same free name — the second rename replaced the first
-/// one's file, which was then gone from Recently deleted for good. Held for
-/// one rename at a time, never across the waits between tries.
-static TRASH_NAMES: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
-
-/// Moves a clip's file into its trash folder under a name nothing there has,
-/// trying again for a while like [`move_patiently`]. Returns where it went.
+/// Moves a clip's file into its trash folder under a name nothing there has.
+/// Two deletes of files of one name at once each keep theirs
+/// (`filing::claim_free`). Returns where it went.
 fn move_to_trash_patiently(from: &Path, folder: &Path, attempts: u32) -> std::io::Result<PathBuf> {
     let name = from
         .file_name()
         .unwrap_or_default()
         .to_string_lossy()
         .to_string();
-    let mut last = None;
-    for attempt in 0..attempts.max(1) {
-        let moved = {
-            let _names = TRASH_NAMES.lock();
-            let target = crate::filing::free_name(folder, &name);
-            edit::move_across(from, &target).map(|()| target)
-        };
-        match moved {
-            Ok(target) => return Ok(target),
-            Err(err) => {
-                last = Some(err);
-                if attempt + 1 < attempts {
-                    std::thread::sleep(std::time::Duration::from_millis(50 * (attempt as u64 + 1)));
-                }
-            }
-        }
-    }
-    Err(last.expect("at least one attempt ran"))
+    move_patiently(from, folder, &name, attempts)
 }
 
 /// What belongs to a clip besides its file: thumbnail, tracks, original,
@@ -1779,10 +1752,10 @@ pub async fn restore_clip(app: tauri::AppHandle, id: String) -> Result<Clip> {
         if let Err(err) = std::fs::create_dir_all(&folder) {
             return Err(format!("Could not restore the clip: {err}"));
         }
-        let target = crate::filing::free_name(&folder, &name);
-        if let Err(err) = move_patiently(&from, &target, 10) {
-            return Err(format!("Could not restore the clip: {err}"));
-        }
+        let target = match move_patiently(&from, &folder, &name, 10) {
+            Ok(target) => target,
+            Err(err) => return Err(format!("Could not restore the clip: {err}")),
+        };
         let target_text = target.to_string_lossy().to_string();
         let restored = with_library(&state, |lib| {
             lib.restore(&id, &target_text).map_err(|e| e.to_string())
