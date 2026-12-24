@@ -658,15 +658,7 @@ async fn send(hook: &Hook, content_type: &str, body: Vec<u8>) -> Result<(), Sent
 /// Its own client: the file can take minutes on a slow upload line.
 fn client() -> &'static reqwest::Client {
     static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
-    CLIENT.get_or_init(|| {
-        crate::friends::install_crypto();
-        reqwest::Client::builder()
-            .user_agent(concat!("ClippiBoy/", env!("CARGO_PKG_VERSION")))
-            .connect_timeout(Duration::from_secs(10))
-            .timeout(Duration::from_secs(15 * 60))
-            .build()
-            .expect("HTTP client")
-    })
+    CLIENT.get_or_init(|| crate::friends::http_client(Duration::from_secs(15 * 60)))
 }
 
 fn random_key() -> Result<[u8; 32], String> {

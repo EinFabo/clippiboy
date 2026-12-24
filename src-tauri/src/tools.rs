@@ -263,10 +263,8 @@ fn adopt_bundled(app: &tauri::AppHandle, root: &Path, target: &Path) -> bool {
 
 async fn download(app: &tauri::AppHandle, root: &Path, target: &Path) -> Result<(), String> {
     // reqwest runs on the rustls the updater brings along, without a crypto
-    // provider of its own — the same move the updater makes before it asks.
-    if rustls::crypto::CryptoProvider::get_default().is_none() {
-        let _ = rustls::crypto::ring::default_provider().install_default();
-    }
+    // provider of its own.
+    crate::friends::install_crypto();
     let client = reqwest::Client::builder()
         .user_agent(concat!("ClippiBoy/", env!("CARGO_PKG_VERSION")))
         .connect_timeout(Duration::from_secs(30))

@@ -235,15 +235,7 @@ fn change(edit: impl FnOnce(&mut HashMap<String, Link>)) -> Result<(), String> {
 /// minutes.
 fn client() -> &'static reqwest::Client {
     static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
-    CLIENT.get_or_init(|| {
-        crate::friends::install_crypto();
-        reqwest::Client::builder()
-            .user_agent(concat!("ClippiBoy/", env!("CARGO_PKG_VERSION")))
-            .connect_timeout(Duration::from_secs(10))
-            .timeout(Duration::from_secs(20 * 60))
-            .build()
-            .expect("HTTP client")
-    })
+    CLIENT.get_or_init(|| crate::friends::http_client(Duration::from_secs(20 * 60)))
 }
 
 /// The limit on a call with no clip in it, as on the friends client.
