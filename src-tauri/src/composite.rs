@@ -2031,6 +2031,33 @@ mod tests {
         args[i + 1].clone()
     }
 
+    /// The burn-in's ffmpeg line, word for word, for a few jobs — so a
+    /// rework of how it is put together changes nothing.
+    #[test]
+    fn the_burn_in_line_stays_word_for_word() {
+        let circle = CamLayout {
+            shape: CamShape::Circle,
+            mirror: true,
+            ..CamLayout::default()
+        };
+        let lines = [
+            args_for(CamLayout::default(), None, &[], false).join(" "),
+            args_for(
+                circle,
+                Some(Path::new("m.png")),
+                &[(1000, 2500), (9000, 9100)],
+                true,
+            )
+            .join(" "),
+        ];
+        assert_eq!(lines, BURN_IN_SNAPSHOT);
+    }
+
+    const BURN_IN_SNAPSHOT: [&str; 2] = [
+        r#"-y -hide_banner -loglevel error -progress pipe:1 -nostats -threads 4 -i clip.mp4 -ss 0.000000 -i cam.mp4 -filter_complex_threads 2 -filter_complex [1:v]setpts=PTS+-0.390667/TB,trim=end=30.021333,scale=480:270,format=yuva420p[cam];[0:v][cam]overlay=x=1412:y=782:eval=init:eof_action=repeat[v] -map [v] -map 0:a? -c:a copy -c:v h264_nvenc -preset p3 -rc vbr -pix_fmt yuv420p -cq 20 -b:v 0 -g 120 -t 30.000 out.mp4"#,
+        r#"-y -hide_banner -loglevel error -progress pipe:1 -nostats -hwaccel d3d11va -threads 4 -i clip.mp4 -ss 0.000000 -i cam.mp4 -loop 1 -i m.png -filter_complex_threads 2 -filter_complex [1:v]setpts=PTS+-0.390667/TB,trim=end=30.021333,crop=720:720:280:0,hflip,scale=270:270,format=yuva420p[cam];[2:v]format=gray,setpts=PTS-8.000000/TB[mask];[cam][mask]alphamerge[camm];[0:v][camm]overlay=x=1622:y=782:eval=init:eof_action=repeat:enable='not(between(t,1.021333,2.521333)+between(t,9.021333,9.121333))'[v] -map [v] -map 0:a? -c:a copy -c:v h264_nvenc -preset p3 -rc vbr -pix_fmt yuv420p -cq 20 -b:v 0 -g 120 -t 30.000 out.mp4"#,
+    ];
+
     /// Facecam #3: the picture keeps its place against the sound.
     #[test]
     fn a_composite_leaves_the_timestamps_where_they_are() {

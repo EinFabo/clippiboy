@@ -1205,6 +1205,28 @@ mod tests {
         })
     }
 
+    /// The recording's burn-in line, word for word, for a few jobs — so a
+    /// rework of how it is put together changes nothing.
+    #[test]
+    fn the_recording_burn_in_line_stays_word_for_word() {
+        let circle = crate::model::CamLayout {
+            shape: crate::model::CamShape::Circle,
+            mirror: true,
+            ..crate::model::CamLayout::default()
+        };
+        let segments = [input("cam.0.mp4", -500_000), input("cam.1.mp4", 60_000_000)];
+        let lines = [
+            args(&[input("cam.0.mp4", 0)], false).join(" "),
+            args_in(&segments, true, circle).join(" "),
+        ];
+        assert_eq!(lines, RECORDING_SNAPSHOT);
+    }
+
+    const RECORDING_SNAPSHOT: [&str; 2] = [
+        r#"-y -hide_banner -loglevel error -progress pipe:1 -nostats -threads 4 -i rec.mp4 -ss 0.000000 -i cam.0.mp4 -filter_complex_threads 2 -filter_complex [1:v]setpts=PTS+-0.040000/TB,trim=end=120.000000,scale=480:270,format=yuva420p[cam0];[0:v][cam0]overlay=x=1412:y=782:eval=init:eof_action=pass[v] -map [v] -map 0:a? -c:a copy -c:v libx264 -preset superfast -pix_fmt yuv420p -crf 28 -g 60 -t 120.000 out.mp4"#,
+        r#"-y -hide_banner -loglevel error -progress pipe:1 -nostats -threads 4 -i rec.mp4 -ss 0.000000 -i cam.0.mp4 -i cam.1.mp4 -loop 1 -i mask.png -filter_complex_threads 2 -filter_complex [3:v]format=gray,setpts=PTS-8.000000/TB,split=2[mask0][mask1];[1:v]setpts=PTS+-0.540000/TB,trim=end=120.000000,crop=720:720:280:0,hflip,scale=270:270,format=yuva420p[cam0];[cam0][mask0]alphamerge[camm0];[0:v][camm0]overlay=x=1622:y=782:eval=init:eof_action=pass[o0];[2:v]setpts=PTS+59.960000/TB,trim=end=120.000000,crop=720:720:280:0,hflip,scale=270:270,format=yuva420p[cam1];[cam1][mask1]alphamerge[camm1];[o0][camm1]overlay=x=1622:y=782:eval=init:eof_action=pass[v] -map [v] -map 0:a? -c:a copy -c:v libx264 -preset superfast -pix_fmt yuv420p -crf 28 -g 60 -t 120.000 out.mp4"#,
+    ];
+
     fn graph(args: &[String]) -> String {
         args.windows(2)
             .find(|w| w[0] == "-filter_complex")
