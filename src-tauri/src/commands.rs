@@ -744,20 +744,26 @@ fn export_target(chosen: &Path) -> Result<std::path::PathBuf> {
     Ok(path)
 }
 
-/// The name the save dialog offers: the window's suggestion reduced to a bare
-/// file name, without folders or characters Windows refuses in one. `None`
-/// when nothing usable is left.
-fn export_file_name(suggested: &str) -> Option<String> {
-    let last = suggested.rsplit(['/', '\\']).next().unwrap_or_default();
-    let name: String = last
+/// What a manual export is named after: the clip's title as written — a "."
+/// in it is no extension, a "/" becomes "-" rather than a folder — without
+/// characters Windows refuses in a file name, at most 100 characters; the
+/// clip file's own name when the title leaves nothing.
+fn export_base(title: Option<&str>, clip_path: &str) -> String {
+    let titled: String = title
+        .unwrap_or_default()
         .chars()
+        .map(|c| if matches!(c, '/' | '\\') { '-' } else { c })
         .filter(|c| !c.is_control() && !matches!(c, ':' | '*' | '?' | '"' | '<' | '>' | '|'))
         .collect();
-    let name = name.trim();
-    if name.trim_matches('.').is_empty() {
-        return None;
+    let titled: String = titled.trim().chars().take(100).collect();
+    let titled = titled.trim();
+    if !titled.trim_matches('.').is_empty() {
+        return titled.to_string();
     }
-    Some(name.to_string())
+    Path::new(clip_path)
+        .file_stem()
+        .map(|stem| stem.to_string_lossy().to_string())
+        .unwrap_or_else(|| "clip".into())
 }
 
 /// Where ffmpeg writes an export before it is renamed into `target`: beside it,
@@ -776,12 +782,15 @@ fn export_part(target: &Path) -> std::path::PathBuf {
     ))
 }
 
-/// The name a manual export is offered under: `"<stem> - <n> MB.mp4"`. Not
-/// the console's `"<stem> (<n> MB).mp4"`, so the two never stand for each
-/// other — the console's copies live in ClippiBoy's own data folder
-/// ([`discord_dir`]) and go when the clip is edited or deleted.
-fn manual_export_name(clip_stem: &str, megabytes: u64) -> String {
-    format!("{clip_stem} - {megabytes} MB.mp4")
+/// The name a manual export is offered under: `"<name> - <n> MB.mp4"`, with
+/// ", 9x16" for a portrait one; the name from [`export_base`]. Not the
+/// console's `"<stem> (<n> MB).mp4"`, so the two never stand for each other —
+/// the console's copies live in ClippiBoy's own data folder ([`discord_dir`])
+/// and go when the clip is edited or deleted.
+fn manual_export_name(base: &str, target_bytes: u64, portrait: bool) -> String {
+    let size = crate::export::megabytes(target_bytes);
+    let shape = if portrait { ", 9x16" } else { "" };
+    format!("{base} - {size} MB{shape}.mp4")
 }
 
 /// Where the console's Discord copies are kept: ClippiBoy's data folder, where
@@ -3179,15 +3188,15 @@ pub fn portrait_job(clip: &Clip, length_ms: u64, out: (u32, u32)) -> PortraitJob
 /// The original clip is not touched — this writes a second file wherever the
 /// user points the save dialog. The core opens that dialog itself: a window
 /// only suggests a name, so no script in it can choose where a file is written,
-/// and whatever the user picks — a network share too — is fine. Returns the
-/// path written, `None` when the user cancelled.
+/// and whatever the user picks — a network share too — is fine. The name it
+/// offers is built here too ([`manual_export_name`]). Returns the path
+/// written, `None` when the user cancelled.
 #[tauri::command]
 pub async fn export_clip(
     window: tauri::WebviewWindow,
     app: tauri::AppHandle,
     id: String,
     target_bytes: u64,
-    suggested_name: String,
     orientation: Option<crate::export::Orientation>,
     facecam: Option<crate::model::FacecamEdit>,
 ) -> Result<Option<String>> {
@@ -3200,13 +3209,11 @@ pub async fn export_clip(
             let clip = with_library(&state, |lib| lib.get(&id).map_err(|e| e.to_string()))?
                 .ok_or_else(|| "clip not found".to_string())?;
             refuse_still(&clip)?;
-            let name = export_file_name(&suggested_name).unwrap_or_else(|| {
-                let stem = Path::new(&clip.path)
-                    .file_stem()
-                    .map(|stem| stem.to_string_lossy().to_string())
-                    .unwrap_or_else(|| "clip".into());
-                manual_export_name(&stem, target_bytes / 1024 / 1024)
-            });
+            let name = manual_export_name(
+                &export_base(clip.title.as_deref(), &clip.path),
+                target_bytes,
+                orientation == crate::export::Orientation::Portrait,
+            );
             // Off the main thread (an async command), which the dialog needs: it
             // is shown there, and this waits for the answer.
             let Some(picked) = app
@@ -3942,27 +3949,32 @@ mod tests {
     }
 
     #[test]
-    fn the_suggested_name_is_only_a_file_name() {
+    fn the_export_name_keeps_the_title_as_written() {
+        let name = |title: &str| {
+            manual_export_name(
+                &export_base(Some(title), "C:/c/clip_1.mp4"),
+                19 << 20,
+                false,
+            )
+        };
+        assert_eq!(name("clutch vs. bots"), "clutch vs. bots - 19 MB.mp4");
+        assert_eq!(name("Ace / 1v5"), "Ace - 1v5 - 19 MB.mp4");
+        assert_eq!(name(r"C:\Windows\evil"), "C-Windows-evil - 19 MB.mp4");
+        assert_eq!(name("../../up/there"), "..-..-up-there - 19 MB.mp4");
+        assert_eq!(name("what?<>|*\""), "what - 19 MB.mp4");
+        // Nothing usable left: the file's own name.
+        assert_eq!(name("???"), "clip_1 - 19 MB.mp4");
+        assert_eq!(name("  "), "clip_1 - 19 MB.mp4");
         assert_eq!(
-            export_file_name("Valorant (10 MB).mp4").as_deref(),
-            Some("Valorant (10 MB).mp4")
+            manual_export_name(
+                &export_base(None, r"D:\Clips\Valorant 1.2.mp4"),
+                9_437_184 + 314_573,
+                true
+            ),
+            "Valorant 1.2 - 9.3 MB, 9x16.mp4"
         );
-        assert_eq!(
-            export_file_name(r"C:\Windows\evil.mp4").as_deref(),
-            Some("evil.mp4")
-        );
-        assert_eq!(
-            export_file_name("../../up/there.mp4").as_deref(),
-            Some("there.mp4")
-        );
-        assert_eq!(
-            export_file_name(r"\\server\share\x.mp4").as_deref(),
-            Some("x.mp4")
-        );
-        assert_eq!(export_file_name("C:x.mp4").as_deref(), Some("Cx.mp4"));
-        assert_eq!(export_file_name("  "), None);
-        assert_eq!(export_file_name("a/"), None);
-        assert_eq!(export_file_name(".."), None);
+        let long = export_base(Some(&"a".repeat(500)), "x.mp4");
+        assert_eq!(long.chars().count(), 100);
     }
 
     #[test]
@@ -4087,7 +4099,7 @@ mod tests {
     #[test]
     fn a_manual_export_is_never_named_like_a_discord_copy() {
         let stem = "Valorant_2026-10-22_12-00-00-123";
-        let name = manual_export_name(stem, 10);
+        let name = manual_export_name(stem, 10 << 20, false);
         assert_eq!(name, "Valorant_2026-10-22_12-00-00-123 - 10 MB.mp4");
         assert_ne!(
             Some(name.as_str()),
