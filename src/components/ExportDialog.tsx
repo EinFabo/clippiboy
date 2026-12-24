@@ -49,9 +49,11 @@ export function ExportDialog({
   const [targetMb, setTargetMb] = useState(() => discordMb(useEngine.getState().config.discordLimit));
   const [custom, setCustom] = useState("");
   // "choosing" while the core's save dialog is open, "writing" from the
-  // moment the core reports the copy under way.
-  const [stage, setStage] = useState<"idle" | "choosing" | "writing">("idle");
+  // moment the core reports the copy under way, "done" while the logo comes
+  // to rest.
+  const [stage, setStage] = useState<"idle" | "choosing" | "writing" | "done">("idle");
   const busy = stage !== "idle";
+  const writing = stage === "writing" || stage === "done";
   const [progress, setProgress] = useState(0);
   const [orientation, setOrientation] = useState<"landscape" | "portrait">("landscape");
   const portrait = orientation === "portrait";
@@ -103,8 +105,7 @@ export function ExportDialog({
         orientation,
         portrait ? camDraft : null,
       );
-      if (written === null) setStage("idle");
-      else onClose();
+      setStage(written === null ? "idle" : "done");
     } catch (failure) {
       // Said once, by the core: `export_clip` raises a notice for every
       // failure it answers with — a check before the save dialog, a name that
@@ -120,7 +121,9 @@ export function ExportDialog({
   return createPortal(
     <div
       className="fixed inset-0 z-50 grid place-items-center bg-black/60 backdrop-blur-sm"
-      onClick={() => {
+      onClick={(event) => {
+        // Through the portal it would reach the player and close that too.
+        event.stopPropagation();
         if (!busy) onClose();
       }}
     >
@@ -138,70 +141,85 @@ export function ExportDialog({
           enough to send.
         </p>
 
-        <div className="mt-5">
-          <Segmented<"landscape" | "portrait">
-            value={orientation}
-            disabled={busy}
-            options={[
-              { key: "landscape", label: "Landscape" },
-              { key: "portrait", label: "Portrait 9:16" },
-            ]}
-            onChange={setOrientation}
-          />
-        </div>
-
-        <div className="mt-3 space-y-2">
-          {PRESETS.map((preset) => (
-            <button
-              key={preset.mb}
-              disabled={busy}
-              onClick={() => {
-                setTargetMb(preset.mb);
-                setCustom("");
-              }}
-              className={cn(
-                "flex w-full items-center justify-between rounded-inner border px-4 py-3 text-left transition-colors",
-                targetMb === preset.mb && custom === ""
-                  ? "border-white/25 bg-elevated"
-                  : "border-line hover:bg-elevated/60",
-              )}
-            >
-              <span className="text-sm">{preset.label}</span>
-              <span className="text-xs text-ink-faint">{preset.hint}</span>
-            </button>
-          ))}
-
-          <div
-            className={cn(
-              "flex items-center justify-between gap-3 rounded-inner border px-4 py-3",
-              custom !== "" ? "border-white/25 bg-elevated" : "border-line",
-            )}
-          >
-            <label className="text-sm" htmlFor="export-size">
-              Own size
-            </label>
-            <div className="flex items-center gap-2">
-              <input
-                id="export-size"
-                type="number"
-                step="any"
-                min={1}
-                max={4096}
+        {/* While the copy is written there is nothing left to choose: the logo
+            stands where the choices were, and the dialog keeps its size. */}
+        <div className="relative mt-5">
+          <div className={cn("transition-opacity duration-200", writing && "opacity-0")} inert={writing}>
+            <div>
+              <Segmented<"landscape" | "portrait">
+                value={orientation}
                 disabled={busy}
-                value={custom}
-                placeholder="—"
-                onChange={(event) => {
-                  const text = event.target.value;
-                  setCustom(text);
-                  const value = Number(text);
-                  if (Number.isFinite(value) && value >= 1) setTargetMb(value);
-                }}
-                className="w-20 rounded-pill border border-line bg-transparent px-3 py-1
-                  text-right font-mono text-sm outline-none focus:border-white/30"
+                options={[
+                  { key: "landscape", label: "Landscape" },
+                  { key: "portrait", label: "Portrait 9:16" },
+                ]}
+                onChange={setOrientation}
               />
-              <span className="text-xs text-ink-faint">MB</span>
+            </div>
+
+            <div className="mt-3 space-y-2">
+              {PRESETS.map((preset) => (
+                <button
+                  key={preset.mb}
+                  disabled={busy}
+                  onClick={() => {
+                    setTargetMb(preset.mb);
+                    setCustom("");
+                  }}
+                  className={cn(
+                    "flex w-full items-center justify-between rounded-inner border px-4 py-3 text-left transition-colors",
+                    targetMb === preset.mb && custom === ""
+                      ? "border-white/25 bg-elevated"
+                      : "border-line hover:bg-elevated/60",
+                  )}
+                >
+                  <span className="text-sm">{preset.label}</span>
+                  <span className="text-xs text-ink-faint">{preset.hint}</span>
+                </button>
+              ))}
+
+              <div
+                className={cn(
+                  "flex items-center justify-between gap-3 rounded-inner border px-4 py-3",
+                  custom !== "" ? "border-white/25 bg-elevated" : "border-line",
+                )}
+              >
+                <label className="text-sm" htmlFor="export-size">
+                  Own size
+                </label>
+                <div className="flex items-center gap-2">
+                  <input
+                    id="export-size"
+                    type="number"
+                    step="any"
+                    min={1}
+                    max={4096}
+                    disabled={busy}
+                    value={custom}
+                    placeholder="—"
+                    onChange={(event) => {
+                      const text = event.target.value;
+                      setCustom(text);
+                      const value = Number(text);
+                      if (Number.isFinite(value) && value >= 1) setTargetMb(value);
+                    }}
+                    className="w-20 rounded-pill border border-line bg-transparent px-3 py-1
+                      text-right font-mono text-sm outline-none focus:border-white/30"
+                  />
+                  <span className="text-xs text-ink-faint">MB</span>
+                </div>
+              </div>
             </div>
           </div>
+          {writing && (
+            <BusyRing
+              className="absolute inset-0 justify-center"
+              progress={progress}
+              done={stage === "done"}
+              label="The copy is being written."
+              onEnd={onClose}
+            />
+          )}
         </div>
 
         <p className="mt-4 font-mono text-xs text-ink-muted">
@@ -225,17 +243,6 @@ export function ExportDialog({
           </p>
         )}
 
-        {/* Zero means the core has not reported anything yet, not that it is
-            nought per cent through — so the mark walks instead of standing
-            still at the bottom of its arc. */}
-        {stage === "writing" && (
-          <BusyRing
-            className="mt-4 rounded-inner bg-elevated px-3 py-2.5"
-            progress={progress > 0 ? progress : null}
-            label="The copy is being written."
-          />
-        )}
-
         <div className="mt-6 flex justify-end gap-2">
           <Button variant="ghost" disabled={busy} onClick={onClose}>
             Cancel
@@ -245,7 +252,7 @@ export function ExportDialog({
             disabled={busy || !inTauri || targetMb < 1}
             onClick={() => void run()}
           >
-            {stage === "writing" ? "Exporting…" : "Export"}
+            {writing ? "Exporting…" : "Export"}
           </Button>
         </div>
       </div>

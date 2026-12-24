@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { ConfirmDelete } from "@/components/ui/ConfirmDelete";
 import { Segmented, Slider, Toggle } from "@/components/ui/Controls";
+import { LogoLoader } from "@/components/ui/LogoLoader";
 import { IconSpeaker } from "@/components/icons";
 import { ClipMeta } from "@/components/ClipMeta";
 import { inTauri } from "@/lib/ipc";
@@ -149,7 +150,10 @@ export function ClipEditor({
           </div>
 
           {loadingTracks && (
-            <p className="text-xs text-ink-muted">Reading tracks…</p>
+            <p className="cb-busy-late flex items-center gap-2 text-xs text-ink-muted">
+              <LogoLoader className="h-5 w-5" />
+              Reading tracks…
+            </p>
           )}
 
           {tracks.map((track) => (

@@ -7,6 +7,7 @@ import { useEngine } from "@/store";
 import { Card, Pill } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
 import { Segmented } from "@/components/ui/Controls";
+import { LogoLoader } from "@/components/ui/LogoLoader";
 import { useMenu } from "@/components/ui/Menu";
 import { FacetPopover } from "@/components/FacetPopover";
 import { ClipPlayer } from "@/components/ClipPlayer";
@@ -959,7 +960,10 @@ const ClipCard = memo(function ClipCard({
                   clip, but you can see its length — and that the original
                   still sits beside it is the fact that counts here. */}
               {clip.facecam?.state === "pending" && (
-                <Pill title="The cam is being added to this clip">Adding cam</Pill>
+                <Pill title="The cam is being added to this clip">
+                  <LogoLoader quiet className="-ml-1 h-4 w-4" />
+                  Adding cam
+                </Pill>
               )}
               <ReactionsPill clip={clip} />
               {clip.original && (

@@ -2,40 +2,30 @@ import {
   forwardRef,
   useEffect,
   useImperativeHandle,
+  useLayoutEffect,
   useRef,
   useState,
-  type CSSProperties,
 } from "react";
 import { freezeFrame, type FrozenCam } from "@/lib/dom";
-import { prefersReducedMotion } from "@/lib/motion";
 import { cn } from "@/lib/cn";
-import { ARC, Mark } from "@/components/ui/Logo";
+import { LogoLoader } from "@/components/ui/LogoLoader";
 
 /**
- * What the app shows while it is writing a file.
+ * Where the app shows [LogoLoader] while something takes its time: over the
+ * player's frozen picture during a save ([SaveVeil]), in the export dialog
+ * ([BusyRing]) and over any surface that has to wait ([BusyCover]).
  *
- * Two marks, because there are two surfaces and they are not the same problem.
- * Over the player there is a picture to work on, so [SaveVeil] freezes it and
- * walks a head across it — the file really is being recomputed, and that is
- * what it looks like. The export dialog is 420 px of nothing, so [BusyRing]
- * fills the logo's own C instead.
- *
- * Both move on opacity, transform and stroke-dashoffset only, which is the rule
- * styles/motion.css sets itself at the top: nothing here may cost a layout pass
- * while a game is running next door.
+ * All of them end the same way — the logo comes to rest first, then it leaves.
  */
 
-/** Has to match the length of `cb-veil-out` in styles/motion.css. */
-const LEAVE_MS = 200;
+/** Has to match the length of `cb-busy-out` in styles/motion.css. */
+const LEAVE_MS = 240;
 
-/**
- * A percentage as the ring and the head want it, or `null` while there is
- * nothing to report — a clip that is only rewritten is finished before the core
- * sends its first number.
- */
-type Progress = number | null;
+/** `run` works, `end` lets the logo come to rest, `leave` fades. */
+type Phase = "off" | "run" | "end" | "wait" | "leave";
 
-const clamp = (value: number) => Math.min(1, Math.max(0, value));
+/** Zero is what a run starts at, not something it has reported. */
+const counted = (progress: number | null) => (progress !== null && progress > 0 ? progress : null);
 
 /* -------------------------------------------------------------------------
    The player
@@ -47,147 +37,221 @@ export interface SaveVeilHandle {
    * an element whose `src` is already gone has nothing left to draw.
    */
   freeze: (video: HTMLVideoElement | null, cam?: FrozenCam | null) => void;
+  /** Is the still over the picture? Then whatever plays below is not seen yet. */
+  covers: () => boolean;
 }
 
 interface SaveVeilProps {
   /** Is a file being written right now? */
-  active: boolean;
-  progress: Progress;
-  /** One word. The sentence belongs to the editor pane beside the picture. */
+  writing: boolean;
+  /** The run that just ended did not get through. */
+  failed: boolean;
+  /** Written, but the fresh picture is still loading. */
+  holding: boolean;
+  progress: number | null;
+  /** One word for screen readers. The sentence belongs to the editor pane. */
   label: string;
+  /** Has the picture below something to show? Asked until it says yes, briefly. */
+  ready: () => boolean;
+  /** The still begins to leave: from here on the picture below is seen. */
+  onReveal: () => void;
 }
 
-export const SaveVeil = forwardRef<SaveVeilHandle, SaveVeilProps>(
-  function SaveVeil({ active, progress, label }, ref) {
-    // The still ahead of the head, in grey, and the one behind it in colour.
-    // Two canvases rather than one and a filter: a filter cannot be applied to
-    // half an element, and the split is the whole point.
-    const todo = useRef<HTMLCanvasElement>(null);
-    const done = useRef<HTMLCanvasElement>(null);
-    const [held, setHeld] = useState(false);
-    /** Has this run reported a number at all? */
-    const reported = useRef(false);
-    if (progress !== null) reported.current = true;
+/** A picture that never comes must not keep the still standing. */
+const READY_MS = 1500;
 
-    useImperativeHandle(ref, () => ({
-      freeze(video, cam) {
-        freezeFrame(video, [todo.current, done.current], cam);
-      },
-    }));
+export const SaveVeil = forwardRef<SaveVeilHandle, SaveVeilProps>(function SaveVeil(
+  { writing, failed, holding, progress, label, ready, onReveal },
+  ref,
+) {
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const up = useRef(false);
+  const [phase, setPhase] = useState<Phase>("off");
+  /** A save right after another starts with a fresh logo and an empty rim. */
+  const [run, setRun] = useState(0);
+  const calls = useRef({ ready, onReveal });
+  calls.current = { ready, onReveal };
 
-    // Stays a moment after it is over, so the exit can be seen. The canvases
-    // themselves are never unmounted — `freeze` has to find them in the
-    // document before React has heard that anything is being saved.
-    useEffect(() => {
-      if (active) {
-        setHeld(true);
-        return;
-      }
-      if (!held) return;
-      const timer = window.setTimeout(() => {
-        setHeld(false);
-        reported.current = false;
-      }, LEAVE_MS);
-      return () => clearTimeout(timer);
-    }, [active, held]);
+  useImperativeHandle(ref, () => ({
+    freeze(video, cam) {
+      up.current = true;
+      freezeFrame(video, [canvas.current], cam);
+    },
+    covers: () => up.current,
+  }));
 
-    // The core stops reporting the moment it is done, but the veil stays up a
-    // little longer while the fresh element loads. Dropping back to the walking
-    // head there would fling it back to the left in the last second of every
-    // save — so a run that has reported once finishes its journey instead.
-    // ffmpeg stops short at 99 %; this is what carries the head home.
-    const shown = progress ?? (active && reported.current ? 1 : null);
+  // Before the paint: the video lets go of its file in the same moment, and a
+  // frame without the still would be black.
+  useLayoutEffect(() => {
+    if (writing) {
+      setRun((n) => n + 1);
+      setPhase("run");
+    } else setPhase((was) => (was === "run" ? "end" : was));
+  }, [writing]);
 
-    // Until the first number arrives the head walks by itself. With movement
-    // turned down it does not walk at all and the still simply stays grey.
-    const idle = shown === null;
-    const walks = idle && !prefersReducedMotion();
+  useEffect(() => {
+    if (phase !== "wait" || holding) return;
+    const since = performance.now();
+    const look = () => {
+      if (!calls.current.ready() && performance.now() - since < READY_MS) return;
+      clearInterval(timer);
+      up.current = false;
+      calls.current.onReveal();
+      setPhase("leave");
+    };
+    const timer = window.setInterval(look, 30);
+    look();
+    return () => clearInterval(timer);
+  }, [phase, holding]);
 
-    return (
-      <div
-        aria-hidden={!active}
-        style={idle ? undefined : ({ "--cb-head": `${clamp(shown) * 100}%` } as CSSProperties)}
-        className={cn(
-          "pointer-events-none absolute inset-0",
-          !idle && "cb-sweep",
-          walks && "cb-head-idle",
-          !held && "hidden",
-          held && (active ? "cb-veil-in" : "cb-veil-out"),
-        )}
-      >
-        <canvas ref={todo} className="cb-sweep-todo absolute inset-0 h-full w-full object-contain" />
-        <canvas
-          ref={done}
-          className="cb-sweep-done absolute inset-0 h-full w-full object-contain"
-        />
+  useEffect(() => {
+    if (phase !== "leave") return;
+    const timer = window.setTimeout(() => setPhase("off"), LEAVE_MS);
+    return () => clearTimeout(timer);
+  }, [phase]);
 
-        {/* The head. A full-width wrapper that the transform slides along, with
-            the line and its glow sitting at the wrapper's left edge — that way
-            nothing but a transform changes while it travels. Hidden only when
-            there is neither a number to place it by nor the movement to carry
-            it. */}
-        {!(idle && !walks) && (
-          <span className="cb-head absolute inset-y-0 left-0 w-full">
-            <span className="cb-head-glow absolute inset-y-0 left-0 w-14 -translate-x-1/2" />
-            <span className="cb-head-line absolute inset-y-0 left-0 w-0.5 -translate-x-1/2" />
-          </span>
-        )}
-
-        <div
-          className="absolute top-1/2 left-1/2 flex -translate-x-1/2 -translate-y-1/2 items-center
-            gap-2.5 rounded-pill border border-white/10 bg-black/75 py-2 pr-3.5 pl-2.5"
-        >
-          <Mark className="h-7 w-7" />
-          <span className="font-mono text-[13px] tabular-nums">
-            {idle ? label : `${Math.round(clamp(shown) * 100)} %`}
-          </span>
+  return (
+    <div
+      className={cn(
+        "pointer-events-none absolute inset-0 bg-black",
+        phase === "off" && "hidden",
+        phase === "leave" && "cb-busy-out",
+      )}
+    >
+      {/* Never unmounted — `freeze` has to find it in the document before
+          React has heard that anything is being saved. */}
+      <canvas ref={canvas} className="absolute inset-0 h-full w-full object-contain" />
+      {phase !== "off" && (
+        <div key={run} className="absolute inset-0">
+          <div className="cb-busy-shade absolute inset-0 bg-black/45" />
+          <div role="status" className="absolute inset-0 grid place-items-center">
+            <span className={phase === "leave" ? "cb-busy-logo-out" : "cb-busy-logo-in"}>
+              <LogoLoader
+                className="h-[132px] w-[132px]"
+                progress={counted(progress)}
+                state={phase === "run" ? "run" : failed ? "failed" : "done"}
+                onEnd={() => setPhase((was) => (was === "end" ? "wait" : was))}
+              />
+            </span>
+            <span className="sr-only">{label}</span>
+          </div>
         </div>
-      </div>
-    );
-  },
-);
+      )}
+    </div>
+  );
+});
+
+/* -------------------------------------------------------------------------
+   Any surface that has to wait
+   ------------------------------------------------------------------------- */
+
+/**
+ * Covers its parent while `busy`, and goes once the logo has come to rest.
+ *
+ * With a `delay` work that is over before anyone could wonder shows nothing at
+ * all. `className` says what the cover is made of.
+ */
+export function BusyCover({
+  busy,
+  failed = false,
+  delay = 0,
+  label,
+  size = "h-[132px] w-[132px]",
+  className,
+}: {
+  busy: boolean;
+  failed?: boolean;
+  delay?: number;
+  label: string;
+  size?: string;
+  className?: string;
+}) {
+  const [phase, setPhase] = useState<Phase>(() => (busy && delay === 0 ? "run" : "off"));
+  const now = useRef(phase);
+  now.current = phase;
+  /** Work that begins while the last logo is still leaving gets its own. */
+  const [run, setRun] = useState(0);
+  /** How the run that is ending went; the next one starts by clearing `failed`. */
+  const [ended, setEnded] = useState<"done" | "failed">("done");
+  const result = useRef(failed);
+  result.current = failed;
+
+  useEffect(() => {
+    if (!busy) {
+      if (now.current !== "run") return;
+      setEnded(result.current ? "failed" : "done");
+      setPhase("end");
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      if (now.current === "run") return;
+      setRun((n) => n + 1);
+      setPhase("run");
+    }, delay);
+    return () => clearTimeout(timer);
+  }, [busy, delay]);
+
+  useEffect(() => {
+    if (phase !== "leave") return;
+    const timer = window.setTimeout(() => setPhase("off"), LEAVE_MS);
+    return () => clearTimeout(timer);
+  }, [phase]);
+
+  if (phase === "off") return null;
+  return (
+    <div
+      role="status"
+      className={cn(
+        "grid place-items-center",
+        // Only once what is below can be seen can it be clicked.
+        phase === "leave" && "cb-busy-out pointer-events-none",
+        className,
+      )}
+    >
+      <span key={run} className={phase === "leave" ? "cb-busy-logo-out" : "cb-busy-logo-in"}>
+        <LogoLoader
+          className={size}
+          state={phase === "run" ? "run" : ended}
+          onEnd={() => setPhase((was) => (was === "end" ? "leave" : was))}
+        />
+      </span>
+      <span className="sr-only">{label}</span>
+    </div>
+  );
+}
 
 /* -------------------------------------------------------------------------
    The export dialog
    ------------------------------------------------------------------------- */
 
-/**
- * The logo, filling up. The bright arc runs the C's own path — in at the lower
- * end, out at the upper one — so the opening the play triangle points through
- * is never painted over. The mark stays the mark; it does not close into a ring.
- */
 export function BusyRing({
   progress,
+  done,
   label,
+  onEnd,
   className,
 }: {
-  progress: Progress;
+  progress: number | null;
+  /** The work is through: the logo comes to rest, then `onEnd`. */
+  done: boolean;
   label: string;
+  onEnd: () => void;
   className?: string;
 }) {
-  const idle = progress === null;
+  const share = done ? 1 : counted(progress);
   return (
-    <div className={cn("flex items-center gap-3", className)}>
-      <Mark
-        className="h-11 w-11 shrink-0"
-        arc={
-          <path
-            d={ARC}
-            pathLength={100}
-            fill="none"
-            strokeWidth="28"
-            strokeLinecap="round"
-            className={cn("cb-ring-arc", idle && "cb-ring-idle")}
-            style={idle ? undefined : { strokeDashoffset: 100 - clamp(progress) * 100 }}
-          />
-        }
-      />
-      <span className="text-xs text-ink-muted">{label}</span>
-      {!idle && (
-        <span className="ml-auto font-mono text-xs text-ink tabular-nums">
-          {Math.round(clamp(progress) * 100)} %
-        </span>
-      )}
+    <div className={cn("flex flex-col items-center gap-2", className)}>
+      <span className="cb-busy-logo-in">
+        <LogoLoader
+          className="h-[92px] w-[92px]"
+          progress={share}
+          state={done ? "done" : "run"}
+          onEnd={onEnd}
+        />
+      </span>
+      <span className="text-xs text-ink-muted tabular-nums">
+        {share === null ? label : `${Math.round(Math.min(1, share) * 100)} %`}
+      </span>
     </div>
   );
 }

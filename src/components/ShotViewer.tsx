@@ -7,6 +7,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 
+import { BusyCover } from "@/components/ui/BusyVeil";
 import { Button } from "@/components/ui/Button";
 import { Pill } from "@/components/ui/Card";
 import { Segmented, Slider } from "@/components/ui/Controls";
@@ -190,6 +191,8 @@ export function ShotViewer({
   const [ratio, setRatio] = useState<string>("Free");
   const [sel, setSel] = useState<Rect | null>(null);
   const [busy, setBusy] = useState(false);
+  /** The last write did not get through. */
+  const [writeFailed, setWriteFailed] = useState(false);
   /** "Copy" or "Copy for Discord" is under way. */
   const [sharing, setSharing] = useState<"copy" | "discord" | null>(null);
   /** Why the stored edit could not be read — the tools stay off until it is. */
@@ -703,6 +706,7 @@ export function ShotViewer({
     if (inTauri && !edit) return false;
     const savedId = clip.id;
     setBusy(true);
+    setWriteFailed(false);
     try {
       // From the ground they were drawn on into the original's coordinates.
       const placed = shift(marks, origin.x, origin.y);
@@ -742,6 +746,7 @@ export function ShotViewer({
       return true;
     } catch {
       // The notice is already in the store.
+      setWriteFailed(true);
       return false;
     } finally {
       setBusy(false);
@@ -1114,6 +1119,14 @@ export function ShotViewer({
                 )}
               </PictureViewContext.Provider>
             )}
+            <BusyCover
+              key={clip.id}
+              busy={busy}
+              failed={writeFailed}
+              delay={250}
+              label="Saving"
+              className="absolute inset-0 bg-black/45"
+            />
           </div>
 
           <aside

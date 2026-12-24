@@ -19,6 +19,7 @@ import { UsageNotice } from "./components/UsageNotice";
 import { DiscordNotice } from "./components/DiscordNotice";
 import { TextMenu } from "./components/TextMenu";
 import { Setup } from "./components/Setup";
+import { StartCover } from "./components/StartCover";
 import { MenuProvider } from "./components/ui/Menu";
 import { Dashboard } from "./routes/Dashboard";
 import { Clips } from "./routes/Clips";
@@ -192,6 +193,7 @@ export default function App() {
         <SharePicker />
         <ClipPicker />
         <Setup />
+        <StartCover />
         {/* Takes the WebView's own menu away and gives text fields one in the
             program's style. */}
         <TextMenu />

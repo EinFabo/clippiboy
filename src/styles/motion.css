@@ -246,132 +246,47 @@
   animation: cb-draw 400ms var(--ease-entrance) both;
 }
 
-/* --- Saving and exporting ------------------------------------------------ */
+/* --- Waiting: saving, exporting, starting ------------------------------- */
 
-/* Where the write head stands. Registered as a property because a plain custom
-   property does not interpolate, and the indeterminate case has to animate this
-   one value — the greyed still, the coloured copy and the line itself all read
-   their position off it. */
-@property --cb-head {
-  syntax: "<percentage>";
-  inherits: true;
-  initial-value: 0%;
+/* The logo itself is drawn by ui/LogoLoader.tsx. Here is only how it comes and
+   goes, in ui/BusyVeil.tsx. */
+
+@keyframes cb-busy-logo-in {
+  from {
+    opacity: 0;
+    transform: scale(0.88);
+  }
 }
 
-.cb-veil-in {
-  animation: cb-fade-in 240ms var(--ease-entrance) both;
+@keyframes cb-busy-logo-out {
+  to {
+    opacity: 0;
+    transform: scale(1.14);
+  }
+}
+
+.cb-busy-logo-in {
+  animation: cb-busy-logo-in 320ms var(--ease-entrance) both;
+}
+
+.cb-busy-logo-out {
+  animation: cb-busy-logo-out 240ms var(--ease-exit) both;
+}
+
+/* The still under it is not faded in: it is exactly the picture that was there
+   a moment ago, so the cut from the running video cannot be seen. */
+.cb-busy-shade {
+  animation: cb-fade-in 320ms var(--ease-entrance) both;
 }
 
 /* LEAVE_MS in ui/BusyVeil.tsx has to match this duration. */
-.cb-veil-out {
-  animation: cb-fade-out 200ms var(--ease-exit) both;
+.cb-busy-out {
+  animation: cb-fade-out 240ms var(--ease-exit) both;
 }
 
-/* The still loses its colour rather than arriving without it: for the first
-   frame it is exactly the picture that was there a moment ago, so the cut from
-   the running video to the frozen one cannot be seen. */
-@keyframes cb-desaturate {
-  from {
-    filter: none;
-  }
-  to {
-    filter: grayscale(0.92) brightness(0.42);
-  }
-}
-
-.cb-sweep-todo {
-  animation: cb-desaturate 320ms var(--ease-entrance) both;
-}
-
-/* Everything the head has passed carries its colour again. A filter cannot be
-   applied to half an element, which is why there are two stills and not one. */
-.cb-sweep-done {
-  clip-path: inset(0 calc(100% - var(--cb-head)) 0 0);
-  will-change: clip-path;
-}
-
-/* ffmpeg reports about twice a second, so the head would otherwise jump half a
-   second at a time. Interpolating the one value everything else is derived from
-   keeps the line, the glow and the edge of the colour in step by construction —
-   which is the reason --cb-head is a registered property and not a plain one.
-   Slightly longer than the reporting interval on purpose: the head is then
-   still travelling when the next number lands and never stands still. */
-.cb-sweep {
-  transition: --cb-head 600ms linear;
-}
-
-/* Carried by a transform rather than placed with `left`: the same movement, but
-   on the compositor instead of through a layout pass on every frame. The
-   wrapper is the full width of the stage, so translating it by a percentage
-   moves it by that much of the picture. */
-.cb-head {
-  transform: translateX(var(--cb-head));
-  will-change: transform;
-}
-
-.cb-head-line {
-  background: linear-gradient(
-    180deg,
-    transparent,
-    var(--color-accent-bright) 12%,
-    #ffffff 50%,
-    var(--color-accent-bright) 88%,
-    transparent
-  );
-}
-
-/* The glow is painted once and travels with the wrapper. As a box-shadow on the
-   moving line it would have to be redrawn across a wide band every frame. */
-.cb-head-glow {
-  background: linear-gradient(
-    90deg,
-    transparent,
-    color-mix(in srgb, var(--color-accent-bright) 42%, transparent) 45%,
-    color-mix(in srgb, var(--color-accent-bright) 42%, transparent) 55%,
-    transparent
-  );
-}
-
-@keyframes cb-head-run {
-  from {
-    --cb-head: 0%;
-  }
-  to {
-    --cb-head: 100%;
-  }
-}
-
-/* Nothing to report yet — a clip that is only rewritten is finished before the
-   core sends its first number. Until then the head walks by itself. */
-.cb-head-idle {
-  animation: cb-head-run 1.7s var(--ease-out-soft) infinite;
-}
-
-/* The export dialog's mark: the logo's own C fills up. The arc is that same C
-   run backwards, so it starts at the lower end and stops at the upper one — it
-   can never reach across the opening the play triangle points through. */
-.cb-ring-arc {
-  stroke-dasharray: 100;
-  stroke-dashoffset: 100;
-  /* Same reasoning as .cb-sweep: bridge the gap between two reports so the arc
-     grows rather than clicking forward. */
-  transition: stroke-dashoffset 600ms linear;
-}
-
-@keyframes cb-ring-run {
-  from {
-    stroke-dashoffset: 100;
-  }
-  to {
-    stroke-dashoffset: -22;
-  }
-}
-
-/* The same walk as the head, on the same arc: a short segment from the bottom
-   end to the top one, then again from the bottom. */
-.cb-ring-idle {
-  stroke-dasharray: 22 180;
-  animation: cb-ring-run 1.5s linear infinite;
+/* A mark inside a line of text: nothing to see when it is over at once. */
+.cb-busy-late {
+  animation: cb-fade-in 200ms var(--ease-entrance) 250ms both;
 }
 
 /* --- Reduced motion ----------------------------------------------------- */
