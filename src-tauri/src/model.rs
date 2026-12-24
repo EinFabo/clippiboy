@@ -770,16 +770,18 @@ pub enum PortraitArrangement {
     Band,
 }
 
+/// `value` inside `low..=high`; anything not a number back to `default`.
+fn within(value: f32, low: f32, high: f32, default: f32) -> f32 {
+    if value.is_finite() {
+        value.clamp(low, high)
+    } else {
+        default
+    }
+}
+
 /// Every number of a 9:16 layout inside its range; anything not a number
 /// back to its default.
 pub fn clean_portrait(layout: PortraitLayout) -> PortraitLayout {
-    fn within(value: f32, low: f32, high: f32, default: f32) -> f32 {
-        if value.is_finite() {
-            value.clamp(low, high)
-        } else {
-            default
-        }
-    }
     let d = PortraitLayout::default();
     PortraitLayout {
         split: within(layout.split, 0.25, 0.5, d.split),
@@ -808,13 +810,6 @@ pub fn lenient_facecam<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Facecam
 /// graph: positions 0…1, size 12–50 % of the frame, the delay on its 10 ms
 /// steps, and anything not a number back to its default.
 pub fn clean_facecam(cam: &mut FacecamConfig) {
-    fn within(value: f32, low: f32, high: f32, default: f32) -> f32 {
-        if value.is_finite() {
-            value.clamp(low, high)
-        } else {
-            default
-        }
-    }
     let layout = CamLayout::default();
     cam.layout.x = within(cam.layout.x, 0.0, 1.0, layout.x);
     cam.layout.y = within(cam.layout.y, 0.0, 1.0, layout.y);

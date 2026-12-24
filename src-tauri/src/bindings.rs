@@ -1462,7 +1462,10 @@ mod tests {
         // Keys as printed on the keyboard, as Settings shows them.
         assert_eq!(spoken_for("Super+ArrowUp", Family::Xbox), "Win+↑");
         assert_eq!(spoken_for("Numpad1", Family::Xbox), "Num 1");
-        assert_eq!(spoken_for("Hold:Ctrl+PrintScreen", Family::Xbox), "Hold Ctrl+PrtSc");
+        assert_eq!(
+            spoken_for("Hold:Ctrl+PrintScreen", Family::Xbox),
+            "Hold Ctrl+PrtSc"
+        );
         assert_eq!(spoken_for("Escape", Family::Xbox), "Esc");
         assert_eq!(spoken_for("Ctrl+Mouse4", Family::Xbox), "Ctrl+Mouse 4");
         assert_eq!(spoken_for("Hold:Pad:View+A", Family::Xbox), "Hold View+A");
