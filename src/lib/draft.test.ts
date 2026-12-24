@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { labelToSave, settlesWithoutChange } from "./draft.ts";
+import { labelToSave, settlesWithoutChange, titleToSave } from "./draft.ts";
 
 test("a field that was never edited saves nothing", () =>
   assert.equal(labelToSave(null, "Game"), null));
@@ -19,3 +19,19 @@ test("a knob let go elsewhere is cleared by the change event", () =>
   assert.equal(settlesWithoutChange("10", "15"), false));
 test("a release without a press settles nothing", () =>
   assert.equal(settlesWithoutChange(null, "10"), false));
+
+test("Enter on an untitled clip saves nothing — the file name is only a placeholder", () => {
+  assert.equal(titleToSave("", null), undefined);
+  assert.equal(titleToSave("   ", null), undefined);
+});
+
+test("a typed title is trimmed; the same title saves nothing", () => {
+  assert.equal(titleToSave(" B ", "A"), "B");
+  assert.equal(titleToSave("A", "A"), undefined);
+  assert.equal(titleToSave(" A ", "A"), undefined);
+  assert.equal(titleToSave("New", null), "New");
+});
+
+test("emptying a title clears it back to the file name", () => {
+  assert.equal(titleToSave("  ", "A"), null);
+});

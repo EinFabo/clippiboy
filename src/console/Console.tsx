@@ -1,7 +1,8 @@
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { api, events, fileUrl, inTauri } from "@/lib/ipc";
-import { clipName, formatDuration, formatSize } from "@/lib/format";
+import { clipName, fileName, formatDuration, formatSize } from "@/lib/format";
+import { titleToSave } from "@/lib/draft";
 import { formatTimeLeft, recordingSecondsLeft } from "@/lib/recordingLeft";
 import type {
   AppConfig,
@@ -641,6 +642,12 @@ export function Console() {
     }
   };
 
+  const rename = (clip: Clip, title: string | null) =>
+    void run("rename", async () => {
+      await api.updateClip(clip.id, { title, description: clip.description, game: clip.game });
+      say("Renamed");
+    });
+
   /** Direkt an einen Freund — Annehmen und Fortschritt laufen danach im
    *  Kern und in den Karten des Hauptfensters, hier reicht ein Satz. */
   const sendTo = (clip: Clip, friend: FriendUser) =>
@@ -843,24 +850,13 @@ export function Console() {
                 </button>
 
                 {renaming === clip.id ? (
-                  <input
-                    autoFocus
+                  <RenameInput
+                    clip={clip}
                     id={`rename-${clip.id}`}
-                    defaultValue={clipName(clip)}
-                    onKeyDown={(e) => {
-                      if (e.key !== "Enter") return;
-                      const title = e.currentTarget.value.trim();
+                    onDone={(title) => {
                       setRenaming(null);
-                      void run("rename", async () => {
-                        await api.updateClip(clip.id, {
-                          title: title || null,
-                          description: clip.description,
-                          game: clip.game,
-                        });
-                        say("Renamed");
-                      });
+                      if (title !== undefined) rename(clip, title);
                     }}
-                    onBlur={() => setRenaming(null)}
                     className="mt-2 w-full rounded-inner border border-line bg-base px-2 py-1 text-sm"
                   />
                 ) : (
@@ -1151,14 +1147,7 @@ export function Console() {
             onRenaming={(on) => setRenaming(on ? playing.id : null)}
             onRename={(title) => {
               setRenaming(null);
-              void run("rename", async () => {
-                await api.updateClip(playing.id, {
-                  title: title || null,
-                  description: playing.description,
-                  game: playing.game,
-                });
-                say("Renamed");
-              });
+              if (title !== undefined) rename(playing, title);
             }}
             onClose={back}
             onOpenInApp={(at) => {
@@ -1427,7 +1416,8 @@ function ClipStage({
   clip: Clip;
   renaming: boolean;
   onRenaming: (on: boolean) => void;
-  onRename: (title: string) => void;
+  /** The title to save (`null` clears it), `undefined` when nothing changed. */
+  onRename: (title: string | null | undefined) => void;
   onClose: () => void;
   /** Bekommt die Sekunde, an der der Clip gerade steht. */
   onOpenInApp: (at: number) => void;
@@ -1648,15 +1638,10 @@ function ClipStage({
         <div data-nav-row className="flex flex-wrap items-center gap-x-5 gap-y-3 px-5 py-4">
           <div className="min-w-0 flex-1">
             {renaming ? (
-              <input
-                autoFocus
-                defaultValue={clipName(clip)}
-                onFocus={(e) => e.currentTarget.select()}
-                onKeyDown={(e) => {
-                  if (e.key !== "Enter") return;
-                  onRename(e.currentTarget.value.trim());
-                }}
-                onBlur={() => onRenaming(false)}
+              <RenameInput
+                clip={clip}
+                selectAll
+                onDone={onRename}
                 className="w-full rounded-inner border border-line bg-base px-2 py-1 text-[15px] font-semibold"
               />
             ) : (
@@ -1758,6 +1743,57 @@ function DockButton({
         {busy && <span className="absolute inset-0 grid place-items-center">…</span>}
       </span>
     </button>
+  );
+}
+
+/**
+ * A clip's name as a field, as in the app's gallery: it starts at the title
+ * (the file name only as a placeholder, so Enter on an untitled clip saves
+ * nothing), Enter or clicking away saves, Escape — the key or the
+ * controller's back — drops it.
+ */
+function RenameInput({
+  clip,
+  id,
+  selectAll,
+  className,
+  onDone,
+}: {
+  clip: Clip;
+  id?: string;
+  selectAll?: boolean;
+  className: string;
+  onDone: (title: string | null | undefined) => void;
+}) {
+  // Escape and Enter both end in the field going away, and its blur must not
+  // then save (again).
+  const done = useRef(false);
+  useEffect(() => {
+    // The controller's back arrives as an Escape on the window, not the field.
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") done.current = true;
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, []);
+  const finish = (value: string) => {
+    if (done.current) return;
+    done.current = true;
+    onDone(titleToSave(value, clip.title));
+  };
+  return (
+    <input
+      autoFocus
+      id={id}
+      defaultValue={clip.title ?? ""}
+      placeholder={fileName(clip.path)}
+      onFocus={selectAll ? (e) => e.currentTarget.select() : undefined}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") finish(e.currentTarget.value);
+      }}
+      onBlur={(e) => finish(e.currentTarget.value)}
+      className={className}
+    />
   );
 }
 

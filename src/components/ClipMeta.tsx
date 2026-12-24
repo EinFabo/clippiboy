@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { useEngine } from "@/store";
 import { fileName } from "@/lib/format";
+import { titleToSave } from "@/lib/draft";
 import { cn } from "@/lib/cn";
 import { IconClose } from "@/components/icons";
 import type { Clip } from "@/lib/types";
@@ -285,10 +286,10 @@ function Field({
   }, [value]);
 
   const commit = () => {
-    const next = draft.trim();
-    if (next === saved.current) return;
-    saved.current = next;
-    latest.current(next ? next : null);
+    const next = titleToSave(draft, saved.current);
+    if (next === undefined) return;
+    saved.current = next ?? "";
+    latest.current(next);
   };
   const commitRef = useRef(commit);
   commitRef.current = commit;
