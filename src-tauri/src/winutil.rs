@@ -1,7 +1,11 @@
 //! Small Win32 helpers more than one module needs.
 
 use windows::core::PWSTR;
+use windows::Win32::Foundation::{CloseHandle, HANDLE};
 use windows::Win32::System::Com::CoTaskMemFree;
+use windows::Win32::System::Threading::{
+    OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+};
 
 /// Takes a wide string COM allocated for the caller (`IMMDevice::GetId`,
 /// `GetDisplayName`, `GetAllocatedString` …): copies it out and frees it.
@@ -18,6 +22,45 @@ pub(crate) unsafe fn take_co_string(text: PWSTR) -> Option<String> {
     let out = text.to_string().ok();
     CoTaskMemFree(Some(text.0 as *const _));
     out
+}
+
+/// The full path of a process's exe, by pid. Needs only
+/// `PROCESS_QUERY_LIMITED_INFORMATION`, so it works for games running as
+/// administrator too.
+pub(crate) fn image_path(pid: u32) -> Option<String> {
+    // SAFETY: the handle is closed again; `image_path_of` only reads into a buffer of ours.
+    unsafe {
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let path = image_path_of(process);
+        let _ = CloseHandle(process);
+        path
+    }
+}
+
+/// [`image_path`] for a process handle already open with at least
+/// `PROCESS_QUERY_LIMITED_INFORMATION`. A path past `MAX_PATH` (long paths
+/// on, a deep Steam library) gets a second try with room for the longest
+/// one Windows allows; a buffer of 260 failed there and the game went
+/// unrecognised.
+///
+/// # Safety
+/// `process` must be a valid process handle.
+pub(crate) unsafe fn image_path_of(process: HANDLE) -> Option<String> {
+    for size in [1024usize, 32_768] {
+        let mut buf = vec![0u16; size];
+        let mut len = buf.len() as u32;
+        if QueryFullProcessImageNameW(process, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut len)
+            .is_ok()
+        {
+            return Some(String::from_utf16_lossy(&buf[..len as usize]));
+        }
+    }
+    None
+}
+
+/// The file name of an exe path, "C:\\Games\\x.exe" → "x.exe".
+pub(crate) fn file_name(path: &str) -> &str {
+    path.rsplit(['\\', '/']).next().unwrap_or(path)
 }
 
 #[cfg(test)]
@@ -42,5 +85,22 @@ mod tests {
                 Some("{0.0.0.00000000}.{abc}")
             );
         }
+    }
+
+    #[test]
+    fn the_own_process_names_its_exe() {
+        let path = image_path(std::process::id()).expect("own exe");
+        let own = std::env::current_exe().unwrap();
+        assert_eq!(
+            file_name(&path),
+            own.file_name().unwrap().to_string_lossy().as_ref()
+        );
+    }
+
+    #[test]
+    fn the_file_name_is_the_last_part() {
+        assert_eq!(file_name("C:\\a\\b.exe"), "b.exe");
+        assert_eq!(file_name("C:/a/b.exe"), "b.exe");
+        assert_eq!(file_name("b.exe"), "b.exe");
     }
 }

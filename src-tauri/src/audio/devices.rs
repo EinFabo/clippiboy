@@ -24,9 +24,8 @@ mod win {
         CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
         TH32CS_SNAPPROCESS,
     };
-    use windows::Win32::System::ProcessStatus::GetModuleBaseNameW;
     use windows::Win32::System::Threading::{
-        GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_VM_READ,
+        GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
     };
 
     /// Initialize COM per thread; an already-initialized thread is fine.
@@ -89,22 +88,11 @@ mod win {
         devices
     }
 
+    /// The exe's file name. By its path, which needs no `PROCESS_VM_READ`:
+    /// that also names an application running as administrator.
     fn process_name(pid: u32) -> Option<String> {
-        unsafe {
-            let handle = OpenProcess(
-                PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ,
-                false,
-                pid,
-            )
-            .ok()?;
-            let mut buf = [0u16; 260];
-            let len = GetModuleBaseNameW(handle, None, &mut buf);
-            let _ = windows::Win32::Foundation::CloseHandle(handle);
-            if len == 0 {
-                return None;
-            }
-            Some(String::from_utf16_lossy(&buf[..len as usize]))
-        }
+        let path = crate::winutil::image_path(pid)?;
+        Some(crate::winutil::file_name(&path).to_string())
     }
 
     /// Every process on the machine as pid -> (parent pid, exe name).
