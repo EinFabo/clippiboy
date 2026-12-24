@@ -207,7 +207,7 @@ pub async fn webhook_connect(app: AppHandle) -> Result<(), String> {
         .map_err(|_| "The ClippiBoy server is not reachable right now.".to_string())?;
     let status = response.status();
     if status == reqwest::StatusCode::UNAUTHORIZED {
-        crate::friends::session_rejected(&app);
+        crate::friends::session_rejected(&app, &token);
         return Err("Sign in with Discord again first.".into());
     }
     let value: serde_json::Value =

@@ -260,11 +260,16 @@ fn token(app: &AppHandle) -> Result<String, String> {
 }
 
 /// The body as JSON, or the server's own words for what went wrong. A 401
-/// means the session is gone: signed out here too, as the friends side does.
-async fn read(app: &AppHandle, response: reqwest::Response) -> Result<serde_json::Value, String> {
+/// means the session `token` belongs to is gone: signed out here too, as the
+/// friends side does — if it is still the current one.
+async fn read(
+    app: &AppHandle,
+    token: &str,
+    response: reqwest::Response,
+) -> Result<serde_json::Value, String> {
     let status = response.status();
     if status == reqwest::StatusCode::UNAUTHORIZED {
-        crate::friends::session_rejected(app);
+        crate::friends::session_rejected(app, token);
     }
     let text = response.text().await.map_err(|err| err.to_string())?;
     let value: serde_json::Value = serde_json::from_str(&text).unwrap_or(serde_json::Value::Null);
@@ -317,7 +322,7 @@ async fn fetch_quota(app: &AppHandle, token: &str) -> Result<Quota, String> {
         .send()
         .await
         .map_err(|_| "The ClippiBoy server is not reachable right now.".to_string())?;
-    serde_json::from_value(read(app, response).await?).map_err(|err| err.to_string())
+    serde_json::from_value(read(app, token, response).await?).map_err(|err| err.to_string())
 }
 
 // --- Commands ---------------------------------------------------------------------
@@ -793,7 +798,7 @@ async fn send(
         .send()
         .await
         .map_err(|_| "The upload broke off. Check your connection and try again.".to_string())?;
-    serde_json::from_value(read(&app, response).await?).map_err(|err| err.to_string())
+    serde_json::from_value(read(&app, token, response).await?).map_err(|err| err.to_string())
 }
 
 #[tauri::command]
@@ -879,7 +884,7 @@ async fn delete_remote(app: &AppHandle, token: &str, link_id: &str) -> Result<()
         .await
         .map_err(|_| "The ClippiBoy server is not reachable right now.".to_string())?;
     if response.status() != reqwest::StatusCode::NOT_FOUND {
-        read(app, response).await?;
+        read(app, token, response).await?;
     }
     Ok(())
 }

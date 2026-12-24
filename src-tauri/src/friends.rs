@@ -499,9 +499,12 @@ async fn finish_sign_in(app: &AppHandle, code: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// The server turned the session away — a share link heard it first.
-pub(crate) fn session_rejected(app: &AppHandle) {
-    sign_out_locally(app);
+/// The server turned the session away — a share link or the webhook heard
+/// it first. Signs out only when `token` is still the session's, as
+/// [`request`] does: an upload of a session signed out since must not sign
+/// out the new one when its answer comes.
+pub(crate) fn session_rejected(app: &AppHandle, token: &str) {
+    sign_out_if_current(app, token);
 }
 
 fn sign_out_locally(app: &AppHandle) {
