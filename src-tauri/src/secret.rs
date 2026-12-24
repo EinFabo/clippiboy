@@ -274,6 +274,22 @@ fn part_pid(file: &str, name: &str) -> Option<u32> {
     pid.parse().ok()
 }
 
+/// The one fixed temp name each side file had before 1.1.4, when it was
+/// written by a copy of its own: nothing writes these names any more, so one
+/// beside its file is a leftover of a crash.
+const OLD_TEMPS: [(&str, &str); 6] = [
+    ("meta.json", "meta.json.tmp"),
+    ("cam.json", "cam.json.tmp"),
+    ("reccam.json", "reccam.json.tmp"),
+    ("facecam.json", "facecam.part"),
+    ("tracks.json", "tracks.part"),
+    ("shot.json", "shot.json.part"),
+];
+
+fn old_temp(file: &str, name: &str) -> bool {
+    OLD_TEMPS.contains(&(file, name))
+}
+
 /// Removes what a write cut short by a crash or a power cut left next to
 /// `path`: files of other runs only, and only once they are [`PART_STALE`].
 /// Without this each such file would stay for good, as its name is never
@@ -291,8 +307,13 @@ fn sweep_parts(path: &Path) {
     let own = std::process::id();
     for entry in entries.flatten() {
         let name = entry.file_name();
-        let Some(pid) = name.to_str().and_then(|name| part_pid(file, name)) else {
-            continue;
+        let pid = match name.to_str() {
+            Some(name) if old_temp(file, name) => 0,
+            Some(name) => match part_pid(file, name) {
+                Some(pid) => pid,
+                None => continue,
+            },
+            None => continue,
         };
         let stale = entry
             .metadata()
@@ -426,6 +447,37 @@ mod tests {
             .map(|entry| entry.unwrap().file_name())
             .collect();
         assert_eq!(names, ["webhook.json"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_old_fixed_temp_is_known_beside_its_own_file_only() {
+        assert!(old_temp("meta.json", "meta.json.tmp"));
+        assert!(old_temp("tracks.json", "tracks.part"));
+        assert!(!old_temp("config.json", "tracks.part"));
+        assert!(!old_temp("tracks.json", "tracks.json.part"));
+    }
+
+    /// A fixed temp name of an older version goes with the next write once
+    /// it is stale, like a part of another run.
+    #[test]
+    fn a_write_sweeps_an_old_fixed_temp() {
+        let dir = std::env::temp_dir().join(format!(
+            "clippiboy-oldtemp-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(120);
+        let leftover = dir.join("meta.json.tmp");
+        std::fs::File::create(&leftover)
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
+        let fresh = dir.join("tracks.part");
+        std::fs::write(&fresh, b"").unwrap();
+        write_file(&dir.join("meta.json"), b"{}").unwrap();
+        assert!(!leftover.exists());
+        assert!(fresh.exists(), "another file's name stays");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
