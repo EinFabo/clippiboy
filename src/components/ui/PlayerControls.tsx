@@ -1,6 +1,7 @@
-import { useRef, useState } from "react";
+import { useReducer, useRef, useState } from "react";
 import { cn } from "@/lib/cn";
 import { clock } from "@/lib/format";
+import { VOLUME_START, heard, volumeAfter } from "@/lib/volume";
 import { snapTrim } from "@/lib/editRules";
 import { seekTarget } from "@/lib/viewer";
 import type { ScrubPhase } from "@/lib/useScrub";
@@ -352,6 +353,18 @@ function TrimHandle({
       )}
     </button>
   );
+}
+
+/** A player's volume (`lib/volume`): `value` is what plays and what the
+ *  slider shows, 0 while muted. */
+export function useVolume() {
+  const [state, dispatch] = useReducer(volumeAfter, VOLUME_START);
+  return {
+    value: heard(state),
+    set: (volume: number) => dispatch({ set: volume }),
+    toggle: () => dispatch({ toggle: true }),
+    nudge: (by: number) => dispatch({ nudge: by }),
+  };
 }
 
 export function Volume({

@@ -21,6 +21,7 @@ import {
   Volume,
   clock,
   jump,
+  useVolume,
 } from "@/components/ui/PlayerControls";
 import { EASE_ENTRANCE, EASE_EXIT, prefersReducedMotion } from "@/lib/motion";
 import { useEngine } from "@/store";
@@ -124,8 +125,7 @@ export function ClipPlayer({
   const [playing, setPlaying] = useState(false);
   const [time, setTime] = useState(0);
   const [duration, setDuration] = useState(0);
-  const [volume, setVolume] = useState(1);
-  const [muted, setMuted] = useState(false);
+  const volume = useVolume();
   const [broken, setBroken] = useState(false);
   const [trim, setTrim] = useState<Trim>({ start: 0, end: 0 });
   const [waveform, setWaveform] = useState<string | undefined>(undefined);
@@ -401,7 +401,7 @@ export function ClipPlayer({
 
   // The video element's volume belongs to the mixer: it plays the clip's own
   // audio track, and that has to match the individual tracks.
-  const mix = useClipMix(clip, video, muted ? 0 : volume, reload);
+  const mix = useClipMix(clip, video, volume.value, reload);
 
   // The success message belongs to exactly one clip — when paging through, it
   // would otherwise be a claim about a clip nobody saved. The same goes for the
@@ -694,11 +694,11 @@ export function ClipPlayer({
         // Single frames, to set start and end precisely.
         ".": () => seek(FRAME),
         ",": () => seek(-FRAME),
-        ArrowUp: () => setVolume((v) => Math.min(1, v + 0.1)),
-        ArrowDown: () => setVolume((v) => Math.max(0, v - 0.1)),
+        ArrowUp: () => volume.nudge(0.1),
+        ArrowDown: () => volume.nudge(-0.1),
         Home: () => seekTo(trim.start),
         End: () => seekTo(Math.max(trim.start, trim.end - FRAME)),
-        m: () => setMuted((m) => !m),
+        m: volume.toggle,
         f: fullscreen,
         i: () => mark("start"),
         o: () => mark("end"),
@@ -1386,12 +1386,9 @@ export function ClipPlayer({
                   <span ref={fullClock}>{clock(time)}</span> / {clock(duration)}
                 </span>
                 <Volume
-                  value={muted ? 0 : volume}
-                  onChange={(v) => {
-                    setVolume(v);
-                    setMuted(v === 0);
-                  }}
-                  onToggleMute={() => setMuted((m) => !m)}
+                  value={volume.value}
+                  onChange={volume.set}
+                  onToggleMute={volume.toggle}
                 />
                 {editorCam && !editorCam.baked && (
                   <button
@@ -1482,12 +1479,9 @@ export function ClipPlayer({
           </span>
 
           <Volume
-            value={muted ? 0 : volume}
-            onChange={(v) => {
-              setVolume(v);
-              setMuted(v === 0);
-            }}
-            onToggleMute={() => setMuted((m) => !m)}
+            value={volume.value}
+            onChange={volume.set}
+            onToggleMute={volume.toggle}
           />
 
           <button
