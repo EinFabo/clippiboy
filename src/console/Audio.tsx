@@ -3,6 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import { inTauri } from "@/lib/ipc";
 import { Slider } from "@/components/ui/Controls";
 import { cn } from "@/lib/cn";
+import { levelPct } from "@/lib/meter";
 import type { AudioSource, LevelMap } from "@/lib/types";
 
 /**
@@ -43,7 +44,8 @@ export function useLevelBars(): LevelBars {
         // Clip landet nichts davon. Ein zappelnder Balken an einer
         // stummgeschalteten Quelle behauptete das Gegenteil.
         const level = bar.dataset.muted === "true" ? 0 : (e.payload[id] ?? 0);
-        bar.style.width = `${Math.min(1, Math.max(0, level)) * 100}%`;
+        // Dieselbe dB-Skala wie im Mischer: linear stünde Sprache bei 5 %.
+        bar.style.width = `${levelPct(level)}%`;
       }
     }, { target: "console" });
     return () => {
