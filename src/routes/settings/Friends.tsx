@@ -8,6 +8,7 @@ import { Card, SectionTitle } from "@/components/ui/Card";
 import { ConfirmDelete } from "@/components/ui/ConfirmDelete";
 import { Segmented, Toggle } from "@/components/ui/Controls";
 import { blockedSummary } from "@/lib/settingsSummary";
+import { shownName, useNamesHidden } from "@/lib/streamer";
 import { Row, SettingsGroup } from "./shared";
 
 export function FriendsTab() {
@@ -20,6 +21,7 @@ export function FriendsTab() {
   /** The last refusal, and which control it answers — it stands next to that one. */
   const [error, setError] = useState<{ at: string; text: string } | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const hidden = useNamesHidden();
 
   const patch = (change: Partial<FriendsConfig>) => patchConfig({ friends: { ...friends, ...change } });
   const run = (at: string, action: Promise<void>) => {
@@ -109,7 +111,7 @@ export function FriendsTab() {
                 <p className="p-5 text-sm text-ink-muted">Nobody. Block someone from the menu on their name.</p>
               ) : (
                 blocked.map((user) => (
-                  <Row key={user.id} label={user.displayName} hint={`@${user.username}`}>
+                  <Row key={user.id} label={shownName(user.displayName, hidden)} hint={hidden ? undefined : `@${user.username}`}>
                     <WithError text={errorAt(`unblock:${user.id}`)}>
                       <Button size="sm" variant="ghost" onClick={() => run(`unblock:${user.id}`, friendsApi.unblock(user.id))}>
                         Unblock

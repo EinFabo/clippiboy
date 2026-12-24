@@ -33,7 +33,7 @@ import {
   type StatusChoice,
 } from "@/lib/friendsPage";
 import { openSettings } from "@/lib/settingsLink";
-import { useStreamer } from "@/lib/streamer";
+import { nameInLine, shownName, toggleRevealNames, useNamesHidden, useStreamer } from "@/lib/streamer";
 import {
   megabytes,
   openClip,
@@ -295,6 +295,7 @@ function SignedIn() {
             Streamer mode
           </span>
         )}
+        {streamer && <RevealNames className="-ml-1.5 mr-1.5" />}
         <StatusChip me={me} connected={connected} />
         <span ref={addButton}>
           <Button
@@ -649,7 +650,7 @@ function StatusChip({ me, connected }: { me: FriendMe | null; connected: boolean
           className="flex h-10 items-center gap-2 rounded-pill border border-line bg-surface pr-3 pl-[5px] text-[13px]
             font-medium transition-colors hover:bg-elevated"
         >
-          {me ? <Avatar user={me} size="sm" /> : <span className="h-[22px] w-[22px] rounded-pill bg-elevated" />}
+          {me ? <Avatar user={me} size="sm" own /> : <span className="h-[22px] w-[22px] rounded-pill bg-elevated" />}
           <StatusDot status={status} />
           {STATUS_LABEL[status]}
           <svg viewBox="0 0 12 12" aria-hidden className="ml-0.5 h-2.5 w-2.5 text-ink-muted" fill="currentColor">
@@ -914,6 +915,27 @@ function AddFriendPopover({
  * invite link and code — in the Add friend popover, and in the send picker
  * when there is nobody to send to yet.
  */
+/** The eye that shows friends' names and pictures for a few seconds while
+ *  streamer mode hides them — again, and they hide at once. */
+export function RevealNames({ className }: { className?: string }) {
+  const revealed = useStreamer((s) => s.revealed);
+  return (
+    <button
+      aria-label="Show names for 5 seconds"
+      title="Show names for 5 seconds"
+      aria-pressed={revealed}
+      onClick={() => toggleRevealNames(5000)}
+      className={cn(
+        "grid h-7 w-7 shrink-0 place-items-center rounded-pill transition-colors hover:bg-hover hover:text-ink",
+        revealed ? "text-ink" : "text-ink-muted",
+        className,
+      )}
+    >
+      <IconEye className="h-[15px] w-[15px]" />
+    </button>
+  );
+}
+
 export function AddFriendForm({
   me,
   initialQuery = "",
@@ -929,6 +951,7 @@ export function AddFriendForm({
   const [result, setResult] = useState<{ outcome: AddOutcome; before: Set<string> } | null>(null);
   const lists = useFriends((s) => s.lists);
   const streamer = useStreamer((s) => s.active);
+  const hidden = useNamesHidden();
   const [revealed, setRevealed] = useState(false);
   const [copied, copy] = useCopy();
   const input = useRef<HTMLInputElement>(null);
@@ -967,7 +990,7 @@ export function AddFriendForm({
     result &&
     addAnswer(
       result.outcome,
-      result.outcome.ok
+      result.outcome.ok && !hidden
         ? (newcomer(result.before, result.outcome.status === "accepted" ? lists.friends : lists.outgoing)?.displayName ?? null)
         : null,
     );
@@ -1128,6 +1151,7 @@ const ICON_BUTTON =
   "grid h-[30px] w-[30px] shrink-0 place-items-center rounded-pill transition-colors hover:bg-hover hover:text-ink";
 
 function RequestRow({ request, incoming, now }: { request: FriendPending; incoming: boolean; now: number }) {
+  const hidden = useNamesHidden();
   const [busy, setBusy] = useState(false);
   const [blocking, setBlocking] = useState(false);
   const run = (action: Promise<void>) => {
@@ -1139,7 +1163,7 @@ function RequestRow({ request, incoming, now }: { request: FriendPending; incomi
       <span className={cn("contents", !incoming && "[&>*]:opacity-55")}>
         <Avatar user={request} />
         <div className="min-w-0 flex-1">
-          <p className="truncate text-sm font-medium">{request.displayName}</p>
+          <p className="truncate text-sm font-medium">{shownName(request.displayName, hidden)}</p>
           <p className="mt-0.5 truncate text-xs text-ink-muted">
             {incoming ? "Friend request" : "Request sent"} · {ago(request.since, now)}
           </p>
@@ -1147,7 +1171,7 @@ function RequestRow({ request, incoming, now }: { request: FriendPending; incomi
       </span>
       {incoming && blocking ? (
         <ConfirmBlock
-          name={request.displayName}
+          name={shownName(request.displayName, hidden)}
           onConfirm={() => {
             setBlocking(false);
             run(friendsApi.block(request.id));
@@ -1156,9 +1180,12 @@ function RequestRow({ request, incoming, now }: { request: FriendPending; incomi
         />
       ) : incoming ? (
         <div className="flex gap-2">
-          <Button size="sm" variant="ghost" disabled={busy} onClick={() => setBlocking(true)}>
-            Block
-          </Button>
+          {/* No blind block: the eye in the header shows who it is. */}
+          {!hidden && (
+            <Button size="sm" variant="ghost" disabled={busy} onClick={() => setBlocking(true)}>
+              Block
+            </Button>
+          )}
           <Button size="sm" variant="ghost" disabled={busy} onClick={() => run(friendsApi.remove(request.id))}>
             Decline
           </Button>
@@ -1206,12 +1233,13 @@ function OfferRow({ transfer: t, presence }: { transfer: Transfer; presence: Rec
     action.catch(report).finally(() => setBusy(false));
   };
   const user = friend ?? { id: t.friendId, username: t.friendName, displayName: t.friendName, avatar: null };
+  const hidden = useNamesHidden();
   const what = noun(t);
   return (
     <div className={ROW}>
       <Avatar user={user} status={friendStatus(presence[t.friendId])} />
       <div className="min-w-0 flex-1">
-        <p className="truncate text-sm font-medium">{user.displayName}</p>
+        <p className="truncate text-sm font-medium">{shownName(user.displayName, hidden)}</p>
         <p className="mt-0.5 truncate text-xs text-ink-muted">
           Wants to send you a {what} · {t.name} · {megabytes(t.size)}
         </p>
@@ -1273,7 +1301,8 @@ function Inbox({ clips, now }: { clips: Clip[]; now: number }) {
 
 /** One new clip: its picture, who sent it, the game, when — and Open. */
 function InboxRow({ clip, now }: { clip: Clip; now: number }) {
-  const from = sender(clip);
+  const hidden = useNamesHidden();
+  const from = hidden ? null : sender(clip);
   return (
     <div className={ROW}>
       <span className="relative block h-9 w-16 shrink-0 overflow-hidden rounded-lg bg-[linear-gradient(135deg,#34183a_0%,#160b1c_50%,#000_100%)]">
@@ -1387,6 +1416,8 @@ function FriendRow({
   const muted = (config.muted ?? []).includes(friend.id);
   const status: Status = friendStatus(presence);
   const shown = presenceText(presence, lastSeen, now, true);
+  const hidden = useNamesHidden();
+  const name = shownName(friend.displayName, hidden);
   /** Remove and Block each ask once, in the row, like Delete on a clip. */
   const [confirm, setConfirm] = useState<"remove" | "block" | null>(null);
 
@@ -1442,19 +1473,24 @@ function FriendRow({
             .then(() => toast("ok", "Discord name copied"))
             .catch(() => toast("error", "Could not copy to the clipboard.")),
       },
-      { kind: "separator" },
-      {
-        kind: "item",
-        label: "Remove friend",
-        icon: <IconClose className="h-4 w-4" />,
-        onSelect: () => setConfirm("remove"),
-      },
-      {
-        kind: "item",
-        label: "Block",
-        danger: true,
-        onSelect: () => setConfirm("block"),
-      },
+      // No blind remove or block: the eye in the header shows who it is.
+      ...(hidden
+        ? []
+        : [
+            { kind: "separator" as const },
+            {
+              kind: "item" as const,
+              label: "Remove friend",
+              icon: <IconClose className="h-4 w-4" />,
+              onSelect: () => setConfirm("remove"),
+            },
+            {
+              kind: "item" as const,
+              label: "Block",
+              danger: true,
+              onSelect: () => setConfirm("block"),
+            },
+          ]),
     ]);
 
   const running = transfer?.kind === "sending" || transfer?.kind === "receiving";
@@ -1463,7 +1499,7 @@ function FriendRow({
   const showWaiting = waiting > 0 && (transfer === null || transfer.kind === "done");
   const sendButton = !running && !failed && (
     <button
-      aria-label={`Send a clip to ${friend.displayName}`}
+      aria-label={`Send a clip to ${name}`}
       title={reachable ? "Send a clip" : "Send when online"}
       onClick={() => chooseFor(friend)}
       className={cn(ICON_BUTTON, "bg-elevated text-ink", !reachable && "opacity-55")}
@@ -1485,7 +1521,7 @@ function FriendRow({
   // without knowing about the right click.
   const moreButton = (
     <button
-      aria-label={`More for ${friend.displayName}`}
+      aria-label={`More for ${name}`}
       onClick={openMenu}
       className={cn(ICON_BUTTON, "text-ink-muted", status === "offline" && "opacity-55")}
     >
@@ -1503,7 +1539,7 @@ function FriendRow({
         <Avatar user={friend} status={status} />
         <div className="min-w-0 flex-1">
           <p className="flex min-w-0 items-center gap-1.5 text-sm font-medium">
-            <span className="truncate">{friend.displayName}</span>
+            <span className="truncate">{name}</span>
             {favorite && <IconHeart filled className="h-3.5 w-3.5 shrink-0 text-accent-bright" />}
             {muted && (
               <span title="Muted" className="shrink-0 text-ink-muted">
@@ -1516,7 +1552,7 @@ function FriendRow({
           </p>
           {showWaiting ? (
             <p
-              title={fromThisPc(friend.displayName)}
+              title={fromThisPc(nameInLine(friend.displayName, hidden))}
               className="mt-0.5 flex min-w-0 items-center gap-1.5 text-xs text-accent-bright"
             >
               <IconClock className="h-3.5 w-3.5 shrink-0" />
@@ -1542,7 +1578,7 @@ function FriendRow({
       </span>
       {confirm === "remove" ? (
         <ConfirmDelete
-          question={`Remove ${friend.displayName}?`}
+          question={`Remove ${name}?`}
           origin="right"
           confirmLabel="Remove friend"
           confirmTitle="Remove — you would have to add each other again"
@@ -1556,7 +1592,7 @@ function FriendRow({
         />
       ) : confirm === "block" ? (
         <ConfirmBlock
-          name={friend.displayName}
+          name={name}
           onConfirm={() => {
             setConfirm(null);
             void friendsApi.block(friend.id).catch(report);
@@ -1613,6 +1649,7 @@ function TransferActions({
   friendId: string;
   reachable: boolean;
 }) {
+  const hidden = useNamesHidden();
   const waiting = useSendQueue((s) => waitingFor(s.queue, friendId).length);
   const inOutbox = useOutbox((s) => waitingInOutbox(s.waiting, friendId).length);
   // Every failure already queued to go again — Retry is done.
@@ -1646,7 +1683,7 @@ function TransferActions({
             size="sm"
             icon={<IconRetry className="h-3.5 w-3.5" />}
             disabled={queued}
-            title={reachable ? undefined : fromThisPc(t.retry[0]?.friendName ?? "they")}
+            title={reachable ? undefined : fromThisPc(t.retry[0] && !hidden ? t.retry[0].friendName : "they")}
             onClick={() => retryTransfers(t.retry)}
           >
             Retry
@@ -1668,12 +1705,27 @@ function TransferActions({
 
 type Status = FriendStatus | "invisible";
 
-export function Avatar({ user, status, size = "md" }: { user: FriendUser; status?: Status; size?: "sm" | "md" | "lg" }) {
+/** A friend's picture, or their initial. While streamer mode hides names,
+ *  neither — only the circle, as in the console; one's own (`own`) stays. */
+export function Avatar({
+  user,
+  status,
+  size = "md",
+  own = false,
+}: {
+  user: FriendUser;
+  status?: Status;
+  size?: "sm" | "md" | "lg";
+  own?: boolean;
+}) {
   const [broken, setBroken] = useState(false);
+  const hidden = useNamesHidden() && !own;
   const box = size === "lg" ? "h-14 w-14" : size === "sm" ? "h-[22px] w-[22px] text-[11px]" : "h-10 w-10";
   return (
     <span className={cn("relative shrink-0", box)}>
-      {user.avatar && !broken ? (
+      {hidden ? (
+        <span className={cn("block rounded-pill bg-elevated", box)} />
+      ) : user.avatar && !broken ? (
         <img
           src={user.avatar}
           alt=""

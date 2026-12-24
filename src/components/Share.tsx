@@ -48,7 +48,8 @@ import { toast } from "@/lib/toastBus";
 import { useFullscreenHost } from "@/lib/useFullscreenHost";
 import { useServerDown } from "@/lib/useServerDown";
 import { OFFLINE_LINE, friendsReach, offlineLink } from "@/lib/friendsOffline";
-import { AddFriendForm, AnswerLeft, Avatar, ColdStartShort } from "@/routes/Friends";
+import { AddFriendForm, AnswerLeft, Avatar, ColdStartShort, RevealNames } from "@/routes/Friends";
+import { nameInLine, sentence, shownName, useNamesHidden, useStreamer } from "@/lib/streamer";
 import { Button } from "@/components/ui/Button";
 import { Pill } from "@/components/ui/Card";
 import { ProgressBar } from "@/components/ui/ProgressBar";
@@ -135,6 +136,8 @@ export function SharePicker() {
   const [sending, setSending] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
   const down = useServerDown();
+  const streamer = useStreamer((s) => s.active);
+  const hidden = useNamesHidden();
   const close = () => pick(null);
 
   useEffect(() => {
@@ -186,7 +189,8 @@ export function SharePicker() {
     void useLinks.getState().create(clip.id, clip.title ?? "Clip");
     close();
   };
-  const friendName = (friendId: string) => friends.find((f) => f.id === friendId)?.displayName ?? "your friend";
+  const friendName = (friendId: string) =>
+    (!streamer && friends.find((f) => f.id === friendId)?.displayName) || "your friend";
   /** Offline or busy: into the outbox, and it goes once they can take it. */
   const later = (friend: FriendUser) => {
     setSending(friend.id);
@@ -202,7 +206,7 @@ export function SharePicker() {
       <Avatar user={friend} status={friendStatus(presence[friend.id])} />
       <span className="flex min-w-0 flex-1 flex-col">
         <span className="flex min-w-0 items-center gap-1.5 text-sm font-medium">
-          <span className="truncate">{friend.displayName}</span>
+          <span className="truncate">{shownName(friend.displayName, hidden)}</span>
           {favorites.includes(friend.id) && <IconHeart filled className="h-3.5 w-3.5 shrink-0 text-accent-bright" />}
         </span>
         <PresenceLine presence={presence[friend.id]} lastSeen={lastSeen[friend.id]} now={now} />
@@ -259,7 +263,7 @@ export function SharePicker() {
           size="xs"
           variant="secondary"
           icon={<IconClock className="h-3.5 w-3.5" />}
-          title={fromThisPc(friend.displayName)}
+          title={fromThisPc(nameInLine(friend.displayName, hidden))}
           disabled={sending !== null}
           onClick={() => later(friend)}
         >
@@ -282,7 +286,7 @@ export function SharePicker() {
               />
             )}
           </span>
-          <div className="min-w-0">
+          <div className="min-w-0 flex-1">
             <h2 data-tauri-drag-region className="truncate text-[16px] font-semibold">
               {clipName(clip)}
             </h2>
@@ -291,6 +295,7 @@ export function SharePicker() {
               {clip.game && ` · ${clip.game}`}
             </p>
           </div>
+          {streamer && reach !== "signedOut" && reach !== "noFriends" && <RevealNames className="self-start" />}
         </div>
         <div className="mx-1 my-2.5 border-t border-line" />
 
@@ -388,6 +393,7 @@ export function ClipPicker() {
   const [filter, setFilter] = useState<ClipFilter>("recent");
   const [picked, setPicked] = useState<string[]>([]);
   const down = useServerDown();
+  const hidden = useNamesHidden();
   const close = () => chooseFor(null);
 
   useEffect(() => {
@@ -418,7 +424,7 @@ export function ClipPicker() {
           <Avatar user={friend} status={friendStatus(presence)} />
           <div className="flex min-w-0 flex-col">
             <h2 data-tauri-drag-region className="truncate text-[16px] font-semibold">
-              Send to {friend.displayName}
+              Send to {nameInLine(friend.displayName, hidden)}
             </h2>
             <PresenceLine presence={presence} lastSeen={lastSeen} now={now} withTime />
           </div>
@@ -474,7 +480,7 @@ export function ClipPicker() {
             size="sm"
             icon={reachable ? <IconSend className="h-[15px] w-[15px]" /> : <IconClock className="h-[15px] w-[15px]" />}
             disabled={chosen.length === 0}
-            title={reachable ? undefined : fromThisPc(friend.displayName)}
+            title={reachable ? undefined : fromThisPc(nameInLine(friend.displayName, hidden))}
             onClick={send}
           >
             {!reachable ? "Send when online" : chosen.length > 0 ? `Send ${chosen.length}` : "Send"}
@@ -621,12 +627,13 @@ function TransferCard({ transfer: t }: { transfer: Transfer }) {
   const queued = useSendQueue((s) => retrying(s.queue, t.id));
   // Offline or busy, Retry puts it into the outbox.
   const reachable = useFriends((s) => canReceive(s.presence[t.friendId]));
+  const hidden = useNamesHidden();
 
   return (
     <div className="rounded-card border border-line bg-surface/95 p-4 shadow-2xl backdrop-blur">
       <div className="flex items-start gap-3">
         <div className="min-w-0 flex-1">
-          <p className="truncate text-sm font-medium">{headline(t)}</p>
+          <p className="truncate text-sm font-medium">{headline(t, hidden)}</p>
           <p className="truncate text-xs text-ink-muted">
             {t.name} · {megabytes(t.size)}
             {t.game && ` · ${t.game}`}
@@ -678,7 +685,7 @@ function TransferCard({ transfer: t }: { transfer: Transfer }) {
               className="ml-auto"
               icon={<IconRetry className="h-3.5 w-3.5" />}
               disabled={queued}
-              title={reachable ? undefined : fromThisPc(t.friendName)}
+              title={reachable ? undefined : fromThisPc(nameInLine(t.friendName, hidden))}
               onClick={() => retryTransfers([t])}
             >
               Retry
@@ -701,8 +708,13 @@ function TransferCard({ transfer: t }: { transfer: Transfer }) {
   );
 }
 
-function headline(t: Transfer): string {
-  const who = t.friendName;
+/** The card's line; with names hidden, "a friend" stands in — up front as "A friend". */
+function headline(t: Transfer, hidden: boolean): string {
+  const line = headlineFor(t, nameInLine(t.friendName, hidden));
+  return hidden ? sentence(line) : line;
+}
+
+function headlineFor(t: Transfer, who: string): string {
   const what = noun(t);
   const What = what[0].toUpperCase() + what.slice(1);
   if (t.direction === "in") {
