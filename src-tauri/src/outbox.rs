@@ -332,7 +332,7 @@ pub fn queue(app: &AppHandle, clip_ids: &[String], friend_id: &str) -> Result<u3
                 id: uuid::Uuid::new_v4().simple().to_string(),
                 friend_id: friend_id.to_owned(),
                 clip_id: clip_id.clone(),
-                queued_at: now_ms(),
+                queued_at: crate::model::now_ms(),
                 attempts: 0,
             };
             match add(&mut entries, entry) {
@@ -457,7 +457,7 @@ fn tick(app: &AppHandle) {
             let mut entries = outbox.entries.lock();
             let gone = prune(
                 &mut entries,
-                now_ms(),
+                crate::model::now_ms(),
                 |clip| !missing.contains(clip),
                 known.as_ref(),
                 &sending,
@@ -467,7 +467,7 @@ fn tick(app: &AppHandle) {
             }
             gone
         };
-        let wall = now_ms();
+        let wall = crate::model::now_ms();
         for entry in &gone {
             log::info!(
                 "outbox: the clip {} for {} no longer waits",
@@ -723,13 +723,6 @@ fn save(entries: &[Entry]) {
     if let Err(err) = crate::config::write_synced(&file, &text) {
         log::warn!("outbox: could not save outbox.json: {err}");
     }
-}
-
-fn now_ms() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as i64)
-        .unwrap_or(0)
 }
 
 #[cfg(test)]

@@ -43,7 +43,7 @@ pub fn run(app: &AppHandle) {
     if days == 0 {
         return;
     }
-    let now = crate::trash::now_ms();
+    let now = crate::model::now_ms();
     let Some(Ok((clips, kept))) = crate::clips::with_library(&state.library, |lib| {
         Ok::<_, rusqlite::Error>((lib.list()?, lib.kept_since()?))
     }) else {

@@ -2135,10 +2135,7 @@ impl AppState {
             Clip {
                 id,
                 path: result.path.to_string_lossy().to_string(),
-                created_at: std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .map(|d| d.as_millis() as i64)
-                    .unwrap_or(0),
+                created_at: crate::model::now_ms(),
                 duration_ms: result.duration_ms,
                 game,
                 width,
@@ -2248,10 +2245,7 @@ impl AppState {
         Ok(Clip {
             id,
             path: path.to_string_lossy().to_string(),
-            created_at: std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_millis() as i64)
-                .unwrap_or(0),
+            created_at: crate::model::now_ms(),
             duration_ms: 0,
             game,
             width: shot.width,
@@ -2309,7 +2303,7 @@ impl AppState {
         }
         let marker = crate::markers::Marker {
             at_100ns: crate::audio::capture::now_100ns(),
-            wall_ms: now_ms(),
+            wall_ms: crate::model::now_ms(),
         };
         let keep_from = self.markers_keep_from();
         let mut markers = self.markers.lock();
@@ -2451,7 +2445,7 @@ impl AppState {
         };
         let meta = recorder::Meta {
             id: uuid::Uuid::new_v4().to_string(),
-            created_at: now_ms(),
+            created_at: crate::model::now_ms(),
             // The running pipeline's, which `lifecycle` keeps the one below.
             fps: shared.fps,
             width: recording.width,
@@ -2527,7 +2521,9 @@ impl AppState {
         // Ein Spiel, das während der Aufnahme lief, gehört zu ihr — eins, das
         // schon vor ihrem Beginn geschlossen wurde, nicht.
         let length = std::time::Duration::from_millis(
-            now_ms().saturating_sub(recorder.started_at()).max(0) as u64,
+            crate::model::now_ms()
+                .saturating_sub(recorder.started_at())
+                .max(0) as u64,
         );
         let game = self.game_for(length);
         // Whatever `finish` could persist: capture and the REC state end here
@@ -2789,13 +2785,6 @@ fn assigned_game(
         Some(ago) if ago >= window => None,
         _ => buffering,
     }
-}
-
-fn now_ms() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as i64)
-        .unwrap_or(0)
 }
 
 /// Where a new file goes and what it is called.

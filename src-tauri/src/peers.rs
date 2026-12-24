@@ -144,20 +144,13 @@ pub fn pin(app: &AppHandle, friend: &str, node: &str) {
     let Some(path) = path(app) else { return };
     let _guard = FILE.lock();
     let mut pins = read(&path);
-    add_pin(&mut pins, friend, node, now_ms());
+    add_pin(&mut pins, friend, node, crate::model::now_ms());
     let written = serde_json::to_vec_pretty(&pins)
         .map_err(std::io::Error::other)
         .and_then(|bytes| crate::secret::write_file(&path, &bytes));
     if let Err(err) = written {
         log::warn!("peers: could not keep a device: {err}");
     }
-}
-
-fn now_ms() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|elapsed| elapsed.as_millis() as i64)
-        .unwrap_or(0)
 }
 
 #[cfg(test)]

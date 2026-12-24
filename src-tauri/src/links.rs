@@ -196,13 +196,6 @@ fn path() -> PathBuf {
     crate::config::data_dir().join("links.json")
 }
 
-fn now_ms() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|elapsed| elapsed.as_millis() as i64)
-        .unwrap_or(0)
-}
-
 /// The live links, by clip id. Run-out ones drop off on the way.
 fn load() -> HashMap<String, Link> {
     let _guard = FILE.lock();
@@ -214,7 +207,7 @@ fn read_file() -> HashMap<String, Link> {
         .ok()
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
         .unwrap_or_default();
-    let now = now_ms();
+    let now = crate::model::now_ms();
     links.retain(|_, link| link.expires_at > now);
     links
 }
@@ -300,7 +293,7 @@ async fn read(
 }
 
 fn quota_message(resets_at: Option<i64>) -> String {
-    let when = match resets_at.map(|at| (at - now_ms()).max(0) / 3_600_000) {
+    let when = match resets_at.map(|at| (at - crate::model::now_ms()).max(0) / 3_600_000) {
         Some(hours) if hours >= 24 => plural((hours + 23) / 24, "day"),
         Some(hours) if hours >= 1 => plural(hours, "hour"),
         _ => return "All links for this week are used — the next one is free shortly.".into(),
@@ -975,14 +968,14 @@ mod tests {
 
     #[test]
     fn the_quota_message_counts_in_days_then_hours() {
-        let in_days = quota_message(Some(now_ms() + 50 * 3_600_000));
+        let in_days = quota_message(Some(crate::model::now_ms() + 50 * 3_600_000));
         assert!(in_days.contains("in 3 days"), "{in_days}");
-        let in_hours = quota_message(Some(now_ms() + 5 * 3_600_000 + 60_000));
+        let in_hours = quota_message(Some(crate::model::now_ms() + 5 * 3_600_000 + 60_000));
         assert!(in_hours.contains("in 5 hours"), "{in_hours}");
         assert!(quota_message(None).contains("shortly"));
-        let one_day = quota_message(Some(now_ms() + 24 * 3_600_000 + 60_000));
+        let one_day = quota_message(Some(crate::model::now_ms() + 24 * 3_600_000 + 60_000));
         assert!(one_day.contains("in 1 day."), "{one_day}");
-        let one_hour = quota_message(Some(now_ms() + 3_600_000 + 60_000));
+        let one_hour = quota_message(Some(crate::model::now_ms() + 3_600_000 + 60_000));
         assert!(one_hour.contains("in 1 hour."), "{one_hour}");
         assert_eq!(plural(1, "day"), "1 day");
     }

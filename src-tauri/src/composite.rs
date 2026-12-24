@@ -857,13 +857,6 @@ fn run_lane(
     }
 }
 
-fn now_ms() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as i64)
-        .unwrap_or(0)
-}
-
 pub(crate) fn file_size(path: &Path) -> Option<u64> {
     std::fs::metadata(path).ok().map(|m| m.len())
 }
@@ -1106,10 +1099,10 @@ fn job(app: &tauri::AppHandle, id: &str) -> Option<Instant> {
     }
     // A player holds the file. Wait for it without holding the clip.
     if facts.swap_failing_since_ms.is_none() {
-        facts.swap_failing_since_ms = Some(now_ms());
+        facts.swap_failing_since_ms = Some(crate::model::now_ms());
         let _ = crate::facecam::write_facts(id, &facts);
     }
-    if swap_given_up(facts.swap_failing_since_ms, now_ms()) {
+    if swap_given_up(facts.swap_failing_since_ms, crate::model::now_ms()) {
         let _ = std::fs::remove_file(&temp);
         fail(
             app,

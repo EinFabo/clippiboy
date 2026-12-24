@@ -500,7 +500,7 @@ pub async fn offer(
             .ok_or("That clip is gone.")?;
         // Which clip this offer is, for a reaction to it later on — kept
         // whether it arrives or not: a reaction only comes if it did.
-        if let Err(err) = library.note_sent(&id, &clip.id, &friend_id, now_ms()) {
+        if let Err(err) = library.note_sent(&id, &clip.id, &friend_id, crate::model::now_ms()) {
             log::warn!("share: could not note the offer {id}: {err}");
         }
         clip
@@ -1425,7 +1425,7 @@ fn offered(app: &AppHandle, from: &str, offer: Offer, arrived: std::time::Instan
         unconfirmed: false,
         refusal: None,
         expires_at: Some(deadline_ms(
-            now_ms(),
+            crate::model::now_ms(),
             arrived,
             std::time::Instant::now(),
             window,
@@ -2066,7 +2066,7 @@ fn file_clip(
     let clip = Clip {
         id: id.clone(),
         path: path.to_string_lossy().into_owned(),
-        created_at: now_ms(),
+        created_at: crate::model::now_ms(),
         duration_ms: meta.duration_ms,
         game: meta.game.clone(),
         width,
@@ -3232,13 +3232,6 @@ fn megabytes(size: u64) -> String {
     } else {
         format!("{mb:.0} MB")
     }
-}
-
-fn now_ms() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|elapsed| elapsed.as_millis() as i64)
-        .unwrap_or(0)
 }
 
 #[cfg(test)]

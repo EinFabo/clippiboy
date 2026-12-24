@@ -431,7 +431,7 @@ fn show_banner(
         BannerKind::FriendGame => 4500,
         _ => config.duration_ms,
     };
-    let now = now_ms();
+    let now = crate::model::now_ms() as u64;
     if kind.is_notice() {
         if now < IMPORTANT_UNTIL.load(Ordering::SeqCst) {
             return;
@@ -584,11 +584,4 @@ fn place(window: &tauri::WebviewWindow, config: &OverlayConfig) -> tauri::Result
     };
     window.set_size(PhysicalSize::new(width, height))?;
     window.set_position(PhysicalPosition::new(origin.x + x, origin.y + y))
-}
-
-fn now_ms() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|elapsed| elapsed.as_millis() as u64)
-        .unwrap_or(0)
 }

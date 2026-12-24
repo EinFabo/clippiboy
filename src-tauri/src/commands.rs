@@ -1646,7 +1646,7 @@ pub(crate) fn trash_clip(
         let mut gone = clip.clone();
         gone.path = target.to_string_lossy().to_string();
         let trashed = with_library(state, |lib| {
-            lib.trash(&gone, &clip.path, crate::trash::now_ms())
+            lib.trash(&gone, &clip.path, crate::model::now_ms())
                 .map_err(|e| e.to_string())
         });
         if let Err(err) = trashed {
@@ -1830,7 +1830,7 @@ pub async fn empty_trash(app: tauri::AppHandle) -> Result<u32> {
 /// goes for good.
 pub fn purge_expired(app: &tauri::AppHandle) {
     let state = app.state::<AppState>();
-    let now = crate::trash::now_ms();
+    let now = crate::model::now_ms();
     let all = crate::clips::with_library(&state.library, |lib| lib.trashed())
         .and_then(std::result::Result::ok)
         .unwrap_or_default();
