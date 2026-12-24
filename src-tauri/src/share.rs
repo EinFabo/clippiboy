@@ -254,6 +254,46 @@ struct TrackOffer {
 
 /// More would be a strange clip, or not a clip at all.
 const MAX_TRACKS: usize = 16;
+/// What of a title, a game and a track's name goes into an offer, in
+/// characters: the friends server passes on an offer of at most
+/// `friends::RELAY_MAX`, and a title can be any text pasted in.
+const TITLE_MAX: usize = 200;
+const GAME_MAX: usize = 100;
+const LABEL_MAX: usize = 40;
+/// An offer the friends server would not pass on ("too big").
+const TOO_BIG: &str =
+    "This clip's details are too long to send — shorten its title or the names of its tracks.";
+
+/// `text` trimmed and cut to `max` characters.
+fn capped(text: &str, max: usize) -> String {
+    text.trim()
+        .chars()
+        .take(max)
+        .collect::<String>()
+        .trim_end()
+        .to_string()
+}
+
+/// Makes an offer fit what the friends server passes on: past the limit the
+/// title and game go (the friend sees the file name), and if that is not
+/// enough, the offer fails here with a reason — sent anyway, it failed with
+/// "did not pass the offer on", or, larger still, waited a minute for an
+/// answer that could not come.
+fn fit_offer(offer: &mut Signal) -> Result<(), String> {
+    use crate::friends::{relay_size, RELAY_MAX};
+    if relay_size(offer) <= RELAY_MAX {
+        return Ok(());
+    }
+    if let Signal::ShareOffer { meta, .. } = offer {
+        meta.title = None;
+        meta.game = None;
+    }
+    if relay_size(offer) <= RELAY_MAX {
+        Ok(())
+    } else {
+        Err(TOO_BIG.to_string())
+    }
+}
 /// Largest clip or recording an offer may announce. Recordings have no length
 /// limit, and at the highest bitrate (100 Mbit/s) 64 GiB were reached after an
 /// hour and a half; 2 TiB is some 44 hours of that. The limit is not what keeps
@@ -485,8 +525,8 @@ pub async fn offer(
         .unwrap_or_else(|| "clip.mp4".into());
     let mut meta = Meta {
         file_name: file_name.clone(),
-        title: clip.title.clone(),
-        game: clip.game.clone(),
+        title: clip.title.as_deref().map(|title| capped(title, TITLE_MAX)),
+        game: clip.game.as_deref().map(|game| capped(game, GAME_MAX)),
         duration_ms: clip.duration_ms,
         width: clip.width,
         height: clip.height,
@@ -616,7 +656,7 @@ pub async fn offer(
         meta.tracks = tracks
             .iter()
             .map(|cut| TrackOffer {
-                label: cut.label.clone(),
+                label: capped(&cut.label, LABEL_MAX),
                 size: cut.size,
                 sha256: cut.sha256.clone(),
             })
@@ -634,7 +674,7 @@ pub async fn offer(
     }
     emit(app);
     let stable = identity(app).stable;
-    let offer = Signal::ShareOffer {
+    let mut offer = Signal::ShareOffer {
         id: id.clone(),
         size,
         sha256,
@@ -644,6 +684,11 @@ pub async fn offer(
         stable,
         queued,
     };
+    if let Err(err) = fit_offer(&mut offer) {
+        set_out(app, &id, |t| fail(t, &err));
+        drop_cuts(&id);
+        return Err(err);
+    }
     if !crate::friends::send_relay(app, &friend_id, &offer) {
         let err = "Not connected to the friends server.".to_string();
         set_out(app, &id, |t| fail(t, &err));
@@ -1070,6 +1115,7 @@ pub fn relay_failed(app: &AppHandle, reference: Option<&str>, reason: &str) {
     let message = match reason {
         "offline" => "They went offline.",
         "not a friend" => "You are no longer friends.",
+        "too big" => TOO_BIG,
         _ => "The friends server did not pass the offer on.",
     };
     let mut failed = false;
@@ -4512,5 +4558,91 @@ mod tests {
         )
         .unwrap();
         assert!(meta.tracks.is_empty() && meta.mix.is_empty());
+    }
+
+    /// An offer as large as a real clip makes it: every track with a long
+    /// name, the sender's levels, a few direct addresses.
+    fn heavy_offer(tracks: usize, title: &str) -> Signal {
+        let mut addr = EndpointAddr::new(SecretKey::from_bytes(&[8; 32]).public())
+            .with_relay_url("https://euc1-1.relay.n0.iroh-canary.iroh.link./".parse().unwrap());
+        for n in 0..6u8 {
+            addr = addr.with_ip_addr(format!("192.168.{n}.123:54321").parse().unwrap());
+        }
+        addr = addr.with_ip_addr("[2001:db8:85a3:8d3:1319:8a2e:370:7348]:54321".parse().unwrap());
+        let mut meta = test_meta();
+        meta.file_name = format!("{}.mp4", "c".repeat(120));
+        meta.title = Some(capped(title, TITLE_MAX));
+        meta.game = Some(capped(&"g".repeat(500), GAME_MAX));
+        meta.tracks = (0..tracks)
+            .map(|n| TrackOffer {
+                label: capped(&format!("{n} {}", "Discord voice chat ".repeat(5)), LABEL_MAX),
+                size: 2 << 30,
+                sha256: "f".repeat(64),
+            })
+            .collect();
+        meta.mix = (0..tracks as u32)
+            .map(|index| crate::model::TrackMix {
+                index,
+                gain_db: -12.5,
+                muted: false,
+            })
+            .collect();
+        Signal::ShareOffer {
+            id: uuid::Uuid::new_v4().to_string(),
+            size: 2 << 40,
+            sha256: "e".repeat(64),
+            secret: uuid::Uuid::new_v4().to_string(),
+            addr,
+            meta,
+            stable: true,
+            queued: true,
+        }
+    }
+
+    /// The friends server passes on at most `RELAY_MAX` characters
+    /// (server/src/hub.ts) and answers "too big" otherwise. A pasted title
+    /// is cut, so a clip with eight long-named tracks still goes.
+    #[test]
+    fn a_heavy_offer_with_a_pasted_title_fits_the_relay() {
+        let mut offer = heavy_offer(8, &"Ace on Bind ".repeat(400));
+        assert!(fit_offer(&mut offer).is_ok());
+        assert!(crate::friends::relay_size(&offer) <= crate::friends::RELAY_MAX);
+        let Signal::ShareOffer { meta, .. } = &offer else {
+            unreachable!()
+        };
+        assert_eq!(meta.title.as_deref().map(|t| t.chars().count()), Some(TITLE_MAX));
+    }
+
+    /// Past the limit even so, the title and game go before the offer
+    /// fails — and then it fails here, with a reason, not after a minute.
+    #[test]
+    fn an_offer_too_big_for_the_relay_is_told_at_once() {
+        let mut offer = heavy_offer(16, &"€".repeat(TITLE_MAX));
+        let before = crate::friends::relay_size(&offer);
+        match fit_offer(&mut offer) {
+            Ok(()) => {
+                assert!(before > crate::friends::RELAY_MAX, "only fitted by dropping");
+                let Signal::ShareOffer { meta, .. } = &offer else {
+                    unreachable!()
+                };
+                assert!(meta.title.is_none() && meta.game.is_none());
+                assert!(crate::friends::relay_size(&offer) <= crate::friends::RELAY_MAX);
+            }
+            Err(err) => assert_eq!(err, TOO_BIG),
+        }
+        let mut huge = heavy_offer(16, "x");
+        if let Signal::ShareOffer { meta, .. } = &mut huge {
+            meta.file_name = "f".repeat(4096);
+        }
+        assert_eq!(fit_offer(&mut huge), Err(TOO_BIG.to_string()));
+    }
+
+    /// The server counts UTF-16 units of JSON, as `JSON.stringify` makes it.
+    #[test]
+    fn the_relay_size_counts_as_the_server_does() {
+        assert_eq!(crate::friends::relay_size(&"a€😀"), 6);
+        assert_eq!(crate::friends::relay_size(&"\"\n"), 6);
+        assert_eq!(capped("ab😀cd", 3), "ab😀");
+        assert_eq!(capped("  ab  ", 10), "ab");
     }
 }
