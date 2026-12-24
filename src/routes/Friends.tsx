@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type MouseEvent, type ReactNode, type RefObject } from "react";
 import { cn } from "@/lib/cn";
+import { useNow } from "@/lib/useNow";
 import {
   canReceive,
   cancelSignIn,
@@ -1712,16 +1713,6 @@ function useAfter(active: boolean, ms: number): boolean {
     return () => window.clearTimeout(timer);
   }, [active, ms]);
   return active && late;
-}
-
-/** The clock for "42 min" — a minute is fine enough. */
-function useNow(): number {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), 30_000);
-    return () => window.clearInterval(timer);
-  }, []);
-  return now;
 }
 
 function DiscordGlyph({ className }: { className?: string }) {

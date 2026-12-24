@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { cn } from "@/lib/cn";
+import { useNow } from "@/lib/useNow";
 import { canReceive, friendsApi, presenceText, useFriends } from "@/lib/friends";
 import { groupFriends } from "@/lib/friendsList";
 import { friendPickRows } from "@/lib/sendPicker";
@@ -391,14 +392,4 @@ function useFriendsConfig(): { favorites: string[]; muted: string[]; setMuted: (
       .catch(() => {});
   };
   return { favorites, muted, setMuted };
-}
-
-/** Die Uhr für „42 min" — eine halbe Minute genügt. */
-function useNow(): number {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), 30_000);
-    return () => window.clearInterval(timer);
-  }, []);
-  return now;
 }
