@@ -618,6 +618,35 @@ pub(crate) fn write_synced_bytes(path: &Path, bytes: &[u8]) -> io::Result<()> {
     crate::secret::write_file(path, bytes)
 }
 
+/// A small JSON file of the app's own in the data folder (`outbox.json`,
+/// `reactions.json`), read; missing or unreadable is the default, never a
+/// crash.
+pub(crate) fn load_json<T: serde::de::DeserializeOwned + Default>(file: &str) -> T {
+    match std::fs::read_to_string(data_dir().join(file)) {
+        Ok(text) => parse_json(&text, file),
+        Err(_) => T::default(),
+    }
+}
+
+/// [`load_json`]'s reading: unreadable text is the default, and said in the log.
+pub(crate) fn parse_json<T: serde::de::DeserializeOwned + Default>(text: &str, file: &str) -> T {
+    serde_json::from_str(text).unwrap_or_else(|err| {
+        log::warn!("{file} could not be read: {err}");
+        T::default()
+    })
+}
+
+/// Writes such a file whole or not at all ([`write_synced`]); a failure is
+/// only logged.
+pub(crate) fn save_json<T: serde::Serialize>(file: &str, value: &T) {
+    let written = serde_json::to_string_pretty(value)
+        .map_err(io::Error::other)
+        .and_then(|text| write_synced(&data_dir().join(file), &text));
+    if let Err(err) = written {
+        log::warn!("could not save {file}: {err}");
+    }
+}
+
 /// Flags the app sets on its own ("shown once") only ever go from false to
 /// true. A settings page still holding the config it loaded at start sends the
 /// old false with its next change, and would bring the notice back.

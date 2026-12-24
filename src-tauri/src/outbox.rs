@@ -17,7 +17,6 @@
 //! waits again ([`put_back`]).
 
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use parking_lot::Mutex;
@@ -683,46 +682,22 @@ fn clip_exists(app: &AppHandle, clip_id: &str) -> bool {
     }
 }
 
-fn path() -> PathBuf {
-    crate::config::data_dir().join("outbox.json")
-}
+const FILE: &str = "outbox.json";
 
 fn load() -> Vec<Entry> {
-    let Ok(text) = std::fs::read_to_string(path()) else {
-        return Vec::new();
-    };
-    parse(&text)
+    crate::config::load_json::<Stored>(FILE).entries
 }
 
 /// The file as written; anything unreadable is an empty list, never a crash.
 fn parse(text: &str) -> Vec<Entry> {
-    match serde_json::from_str::<Stored>(text) {
-        Ok(stored) => stored.entries,
-        Err(err) => {
-            log::warn!("outbox: outbox.json could not be read: {err}");
-            Vec::new()
-        }
-    }
+    crate::config::parse_json::<Stored>(text, FILE).entries
 }
 
 fn save(entries: &[Entry]) {
     let stored = Stored {
         entries: entries.to_vec(),
     };
-    let text = match serde_json::to_string_pretty(&stored) {
-        Ok(text) => text,
-        Err(err) => {
-            log::warn!("outbox: could not write the list: {err}");
-            return;
-        }
-    };
-    let file = path();
-    if let Some(dir) = file.parent() {
-        let _ = std::fs::create_dir_all(dir);
-    }
-    if let Err(err) = crate::config::write_synced(&file, &text) {
-        log::warn!("outbox: could not save outbox.json: {err}");
-    }
+    crate::config::save_json(FILE, &stored);
 }
 
 #[cfg(test)]

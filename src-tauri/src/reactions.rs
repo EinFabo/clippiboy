@@ -374,46 +374,22 @@ fn tick(app: &AppHandle) {
     }
 }
 
-fn path() -> std::path::PathBuf {
-    crate::config::data_dir().join("reactions.json")
-}
+const FILE: &str = "reactions.json";
 
 fn load() -> Vec<Pending> {
-    let Ok(text) = std::fs::read_to_string(path()) else {
-        return Vec::new();
-    };
-    parse(&text)
+    crate::config::load_json::<Stored>(FILE).pending
 }
 
 /// The file as written; anything unreadable is an empty list, never a crash.
 fn parse(text: &str) -> Vec<Pending> {
-    match serde_json::from_str::<Stored>(text) {
-        Ok(stored) => stored.pending,
-        Err(err) => {
-            log::warn!("reactions: reactions.json could not be read: {err}");
-            Vec::new()
-        }
-    }
+    crate::config::parse_json::<Stored>(text, FILE).pending
 }
 
 fn save(list: &[Pending]) {
     let stored = Stored {
         pending: list.to_vec(),
     };
-    let text = match serde_json::to_string_pretty(&stored) {
-        Ok(text) => text,
-        Err(err) => {
-            log::warn!("reactions: could not write the list: {err}");
-            return;
-        }
-    };
-    let file = path();
-    if let Some(dir) = file.parent() {
-        let _ = std::fs::create_dir_all(dir);
-    }
-    if let Err(err) = crate::config::write_synced(&file, &text) {
-        log::warn!("reactions: could not save reactions.json: {err}");
-    }
+    crate::config::save_json(FILE, &stored);
 }
 
 #[cfg(test)]
