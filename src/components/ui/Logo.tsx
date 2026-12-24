@@ -1,10 +1,19 @@
-import { useId } from "react";
+import { useId, type RefObject } from "react";
 
 /** The C, as it is drawn in assets/logo.svg. */
 const C = "M177.03 86.86 A64 64 0 1 0 177.03 169.14";
-/** The same arc backwards, so a dash along it starts at the lower end. */
-export const ARC = "M177.03 169.14 A64 64 0 1 1 177.03 86.86";
 const PLAY = "M111.6 102.1 L143.2 128 L111.6 153.9 Z";
+
+/** The parts of the logo that move while the app works — see `LogoLoader`. */
+export interface MarkParts {
+  /** Around the C; it turns about the middle of the logo. */
+  turn: RefObject<SVGGElement | null>;
+  /** The C itself, 100 long whatever its size. */
+  c: RefObject<SVGPathElement | null>;
+  play: RefObject<SVGPathElement | null>;
+  /** A second rim over the logo's own, 100 long, from the top clockwise. */
+  count: RefObject<SVGCircleElement | null>;
+}
 
 /**
  * ClippiBoy's logo, inline so parts of it can be moved.
@@ -16,7 +25,7 @@ const PLAY = "M111.6 102.1 L143.2 128 L111.6 153.9 Z";
  * with the same ids would have the second one quietly borrow the first one's
  * definitions.
  */
-export function Mark({ className, arc }: { className?: string; arc?: React.ReactNode }) {
+export function Mark({ className, parts }: { className?: string; parts?: MarkParts }) {
   const unique = useId().replace(/:/g, "");
   const disc = `${unique}-disc`;
   const rim = `${unique}-rim`;
@@ -49,17 +58,34 @@ export function Mark({ className, arc }: { className?: string; arc?: React.React
 
       <circle cx="128" cy="128" r="125" fill={`url(#${disc})`} />
       <circle cx="128" cy="128" r="123.5" fill="none" stroke={`url(#${rim})`} strokeWidth="3" />
-      {/* With an arc on top the C steps back and becomes the track it runs on. */}
+      {parts && (
+        <circle
+          ref={parts.count}
+          cx="128"
+          cy="128"
+          r="122"
+          pathLength={100}
+          fill="none"
+          stroke="var(--logo-mark-1)"
+          strokeWidth="6"
+          strokeLinecap="round"
+          transform="rotate(-90 128 128)"
+          style={{ visibility: "hidden" }}
+        />
+      )}
+      <g ref={parts?.turn}>
+        <path
+          ref={parts?.c}
+          d={C}
+          pathLength={100}
+          fill="none"
+          stroke={`url(#${mark})`}
+          strokeWidth="28"
+          strokeLinecap="round"
+        />
+      </g>
       <path
-        d={C}
-        fill="none"
-        stroke={`url(#${mark})`}
-        strokeWidth="28"
-        strokeLinecap="round"
-        opacity={arc ? 0.26 : 1}
-      />
-      {arc && <g stroke={`url(#${mark})`}>{arc}</g>}
-      <path
+        ref={parts?.play}
         d={PLAY}
         fill={`url(#${play})`}
         stroke={`url(#${play})`}

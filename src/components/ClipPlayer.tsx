@@ -266,8 +266,14 @@ export function ClipPlayer({
    * finished would put a black frame between the still and the new video.
    */
   const [settling, setSettling] = useState(false);
+  /** The last write did not get through. */
+  const [writeFailed, setWriteFailed] = useState(false);
+  /** The still of a save stands over the picture. */
+  const [covered, setCovered] = useState(false);
   /** Where to jump back to after reloading. */
   const resumeAt = useRef<{ time: number; playing: boolean; shift: number } | null>(null);
+  /** Playback goes on once the still is gone — nothing of it runs unseen. */
+  const playOnReveal = useRef(false);
   /** A save failed: the file is unchanged, so the trim stays as the user left it. */
   const keepTrim = useRef(false);
   /**
@@ -464,6 +470,8 @@ export function ClipPlayer({
     () =>
       onHidden(() => {
         if (resumeAt.current) resumeAt.current.playing = false;
+        playOnReveal.current = false;
+        if (veil.current?.covers()) setPlaying(false);
       }),
     [],
   );
@@ -473,6 +481,8 @@ export function ClipPlayer({
     setBroken(false);
     // Otherwise the next clip would jump to where the previous one stood.
     resumeAt.current = null;
+    playOnReveal.current = false;
+    setCovered(false);
     keepTrim.current = false;
     loadFailures.current = 0;
     setTime(0);
@@ -545,12 +555,22 @@ export function ClipPlayer({
     }
   }, []);
 
-  const { scrub, held } = useScrub({
+  const { scrub: drag, held } = useScrub({
     video,
     followers: () => [stageElements.current.clean, stageElements.current.cam],
     paint,
     settle: setTime,
   });
+  const scrub = useCallback<typeof drag>(
+    (ratio, phase) => {
+      drag(ratio, phase);
+      // The still went while the hand was on the timeline: only now.
+      if (phase !== "end" || !playOnReveal.current || veil.current?.covers()) return;
+      playOnReveal.current = false;
+      void video.current?.play();
+    },
+    [drag],
+  );
 
   // `timeupdate` fires only about four times a second — the bar would visibly
   // jump. While playing, a frame loop reads the position straight off the
@@ -583,6 +603,17 @@ export function ClipPlayer({
   const toggle = useCallback(() => {
     const element = video.current;
     if (!element) return;
+    // Under the still the video waits, paused, whatever it did before: what
+    // changes is only how it goes on.
+    if (veil.current?.covers()) {
+      const waiting = resumeAt.current;
+      const next = !(waiting ? waiting.playing : playOnReveal.current);
+      if (waiting) waiting.playing = next;
+      else playOnReveal.current = next;
+      setPlaying(next);
+      return;
+    }
+    playOnReveal.current = false;
     if (!element.paused) {
       element.pause();
       return;
@@ -845,12 +876,16 @@ export function ClipPlayer({
     keepTrim.current = false;
     resumeAt.current = {
       time: element?.currentTime ?? 0,
-      playing: element ? !element.paused : false,
+      // Right after the last save it may still wait under that one's still.
+      playing: playOnReveal.current || (element ? !element.paused : false),
       shift: 0,
     };
+    playOnReveal.current = false;
+    setCovered(true);
 
     setSaving(true);
     setWriteProgress(0);
+    setWriteFailed(false);
     setJustSaved(false);
     // Take the picture first — a moment later there is nothing left to take.
     // With a movable camera: the clean picture with the camera where it is
@@ -897,6 +932,7 @@ export function ClipPlayer({
       // unchanged, so selection and playhead stay as they were; the player gets
       // a playable element back below.
       keepTrim.current = true;
+      setWriteFailed(true);
       return false;
     } finally {
       setSaving(false);
@@ -967,9 +1003,12 @@ export function ClipPlayer({
       playing: false,
       shift: 0,
     };
+    playOnReveal.current = false;
+    setCovered(true);
 
     setRestoring(true);
     setWriteProgress(0);
+    setWriteFailed(false);
     setJustSaved(false);
     veil.current?.freeze(element);
     element?.pause();
@@ -979,6 +1018,7 @@ export function ClipPlayer({
       await restoreClipOriginal(clip.id);
       ok = true;
     } catch {
+      setWriteFailed(true);
       // The notice is already in the store.
     } finally {
       setRestoring(false);
@@ -1224,8 +1264,13 @@ export function ClipPlayer({
                 if (resume) {
                   resumeAt.current = null;
                   element.currentTime = Math.max(0, resume.time - resume.shift);
-                  if (resume.playing) void element.play();
-                  else element.pause();
+                  if (resume.playing && !veil.current?.covers()) void element.play();
+                  else {
+                    element.pause();
+                    playOnReveal.current = resume.playing;
+                  }
+                  // The element let go of its file without a word of a pause.
+                  setPlaying(resume.playing);
                 } else if (startOnce.current !== null) {
                   // Aus der Konsole über dem Spiel herübergereicht: dort stand
                   // der Clip an dieser Stelle, und hier steht er weiter.
@@ -1290,7 +1335,7 @@ export function ClipPlayer({
               }
             />
           )}
-          {(!isFull || camOpen) && camView && clip && camDraft?.layout.visible && !portraitOn && source && !broken && !saving && !restoring && (
+          {(!isFull || camOpen) && camView && clip && camDraft?.layout.visible && !portraitOn && source && !broken && !covered && (
             <RectLayer
               mode="box"
               stage={frame}
@@ -1313,14 +1358,32 @@ export function ClipPlayer({
           )}
 
           {/* Sits over the picture, inside the frame that goes fullscreen, so
-              it stays centred there too. The canvases underneath it are always
-              mounted: `freeze` has to find them in the document before React
-              has heard that anything is being saved at all. */}
+              it stays centred there too. Always mounted: `freeze` has to find
+              its canvas in the document before React has heard that anything is
+              being saved at all. */}
           <SaveVeil
             ref={veil}
-            active={saving || restoring || settling}
+            // Another clip never sees the still of the last one.
+            key={clip?.id}
+            writing={saving || restoring}
+            failed={writeFailed}
+            holding={settling}
             progress={writeProgress}
             label={restoring ? "Restoring" : "Saving"}
+            ready={() => {
+              if (broken || !camView) return broken || (video.current?.readyState ?? 0) >= 2;
+              const { clean, cam } = stageElements.current;
+              return [clean, camDraft?.layout.visible ? cam : null].every(
+                (shown) => !shown || shown.readyState >= 2,
+              );
+            }}
+            onReveal={() => {
+              setCovered(false);
+              // A hand on the timeline: letting go plays on.
+              if (!playOnReveal.current || held.current) return;
+              playOnReveal.current = false;
+              void video.current?.play();
+            }}
           />
 
           {isFull && camOpen && editorCam && !editorCam.baked && (
