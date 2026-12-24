@@ -155,10 +155,7 @@ export function canReceive(presence: FriendPresence | null | undefined): boolean
   return !!presence && !presence.busy;
 }
 
-/** Someone's own invite link: "Add <name> as friend" on clippiboy.com. */
-export function inviteLink(code: string): string {
-  return `https://clippiboy.com/i/${code}`;
-}
+export { inviteLink } from "./friendsPage";
 
 /** "XXXX-XXXX" — readable over voice chat. */
 export function formatCode(code: string): string {

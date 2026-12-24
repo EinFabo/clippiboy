@@ -101,9 +101,14 @@ export function newcomer(before: ReadonlySet<string>, users: readonly FriendUser
   return users.find((user) => !before.has(user.id)) ?? null;
 }
 
+/** Someone's own invite link: "Add <name> as friend" on clippiboy.com. */
+export function inviteLink(code: string): string {
+  return `https://clippiboy.com/i/${code}`;
+}
+
 /** "clippiboy.com/i/K7Q2M9XD" — the invite link without its scheme, for the screen. */
 export function shortLink(code: string): string {
-  return `clippiboy.com/i/${code}`;
+  return inviteLink(code).replace(/^https:\/\//, "");
 }
 
 /** The code's shape without the code, for streamer mode: "••••-••••". */

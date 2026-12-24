@@ -1,4 +1,5 @@
 import type { Clip, FriendUser, ShareCard } from "./types.ts";
+import { sender } from "./inbox.ts";
 
 /**
  * Friends from a cold start, apart from the screen: when the invite card
@@ -48,7 +49,7 @@ export interface ShareCardStep {
 
 /** A clip one saved oneself — not a still, a recording or one a friend sent. */
 function ownClip(clip: Clip): boolean {
-  return !clip.screenshot && !clip.recording && clip.unseen !== true && !clip.tags.some((t) => t.toLowerCase().startsWith("from "));
+  return !clip.screenshot && !clip.recording && clip.unseen !== true && sender(clip) === null;
 }
 
 /**

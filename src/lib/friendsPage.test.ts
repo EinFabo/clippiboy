@@ -10,6 +10,7 @@ import {
   nextDrop,
   requestsSummary,
   seenWhileAway,
+  inviteLink,
   shortLink,
   SIGN_IN_REASON_MS,
   signInFailed,
@@ -76,6 +77,7 @@ test("newcomer is the first user not seen before", () => {
 
 test("code and link as the screen shows them", () => {
   assert.equal(shortLink("K7Q2M9XD"), "clippiboy.com/i/K7Q2M9XD");
+  assert.equal(inviteLink("K7Q2M9XD"), "https://clippiboy.com/i/K7Q2M9XD");
   assert.equal(maskedCode("K7Q2M9XD"), "••••-••••");
   assert.equal(maskedCode("ABC"), "•••");
 });
