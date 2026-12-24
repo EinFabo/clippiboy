@@ -1056,6 +1056,17 @@ pub fn friend_name(app: &AppHandle, id: &str) -> Option<String> {
         .map(|user| user.display_name.clone())
 }
 
+/// The most a relayed message's body may be, in characters of its JSON —
+/// the friends server answers "too big" past it (`RELAY_MAX` in
+/// server/src/hub.ts).
+pub const RELAY_MAX: usize = 4096;
+
+/// A body's size as the server measures it: the length of its JSON in
+/// UTF-16 units, as `JSON.stringify(body).length` gives it.
+pub fn relay_size(body: &impl Serialize) -> usize {
+    serde_json::to_string(body).map_or(usize::MAX, |text| text.encode_utf16().count())
+}
+
 /// Hands a friend's app a message through the server. False when there is no
 /// connection to send it on.
 pub fn send_relay(app: &AppHandle, to: &str, body: &impl Serialize) -> bool {
