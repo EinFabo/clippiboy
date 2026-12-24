@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { ago, foldedRows, friendStatus, groupFriends, pendingCount, pendingRows } from "./friendsList.ts";
+import { ago, foldedRows, friendStatus, groupFriends, pendingCount, pendingRows, presenceText } from "./friendsList.ts";
 import type { FriendPending, FriendPresence, FriendUser, Transfer } from "./types.ts";
 
 const user = (id: string, displayName: string): FriendUser => ({
@@ -93,4 +93,25 @@ test("a folded group still shows the rows with a transfer line", () => {
   assert.deepEqual(foldedRows(rows, true).map((r) => r.id), ["a", "b", "c"]);
   assert.deepEqual(foldedRows(rows, false).map((r) => r.id), ["b"]);
   assert.deepEqual(foldedRows([{ id: "a", transfer: null }], false), []);
+});
+
+const T0 = Date.UTC(2026, 11, 23, 20, 0);
+const seen = (p: Partial<FriendPresence>): FriendPresence => ({ game: null, since: null, status: null, busy: false, ...p });
+
+test("a busy friend in a game says so after the game, with or without the time", () => {
+  const p = seen({ game: "Valorant", since: T0 - 42 * 60_000, busy: true });
+  assert.deepEqual(presenceText(p, undefined, T0, true), { game: "Valorant", time: "42 min", busy: true, text: "Valorant · 42 min · Busy" });
+  assert.equal(presenceText(p, undefined, T0).text, "Valorant · Busy");
+  assert.equal(presenceText(seen({ game: "Valorant", since: T0 - 5 * 60_000 }), undefined, T0, true).text, "Valorant · 5 min");
+});
+
+test("busy alone, a status, or plain online", () => {
+  assert.equal(presenceText(seen({ busy: true, status: "brb" }), undefined, T0).text, "Busy");
+  assert.equal(presenceText(seen({ status: "brb" }), undefined, T0).text, "brb");
+  assert.equal(presenceText(seen({}), undefined, T0).text, "Online");
+});
+
+test("offline reads when they were last seen", () => {
+  assert.equal(presenceText(null, T0 - 3 * 3_600_000, T0).text, "Last seen 3 h ago");
+  assert.equal(presenceText(undefined, undefined, T0).text, "Offline");
 });

@@ -6,8 +6,7 @@ import {
   formatCode,
   friendsApi,
   inviteLink,
-  lastSeenText,
-  playingFor,
+  presenceText,
   showSignInCard,
   startSignIn,
   useFriends,
@@ -1386,7 +1385,7 @@ function FriendRow({
   const favorite = config.favorites.includes(friend.id);
   const muted = (config.muted ?? []).includes(friend.id);
   const status: Status = friendStatus(presence);
-  const duration = presence?.game ? playingFor(presence.since, now) : null;
+  const shown = presenceText(presence, lastSeen, now, true);
   /** Remove and Block each ask once, in the row, like Delete on a clip. */
   const [confirm, setConfirm] = useState<"remove" | "block" | null>(null);
 
@@ -1525,16 +1524,17 @@ function FriendRow({
             </p>
           ) : transfer ? (
             <TransferLine transfer={transfer} now={now} />
-          ) : presence?.game ? (
+          ) : shown.game ? (
             <p className="mt-0.5 flex min-w-0 items-center gap-1.5 text-xs text-accent-bright">
               <IconGamepad className="h-3.5 w-3.5 shrink-0" />
-              <span className="truncate">{presence.game}</span>
-              {duration && <span className="shrink-0 text-ink-muted">· {duration}</span>}
-              {presence.busy && <span className="shrink-0 text-live">· Busy</span>}
+              <span className="truncate">{shown.game}</span>
+              {shown.time && <span className="shrink-0 text-ink-muted">· {shown.time}</span>}
+              {shown.busy && <span className="shrink-0 text-live">· Busy</span>}
             </p>
           ) : (
+            // The status stands beside the name here, so the line says "Online".
             <p className={cn("mt-0.5 truncate text-xs", status === "busy" ? "text-live" : "text-ink-muted")}>
-              {status === "busy" ? "Busy" : status === "online" ? "Online" : lastSeenText(lastSeen, now)}
+              {status === "online" ? "Online" : shown.text}
             </p>
           )}
         </div>

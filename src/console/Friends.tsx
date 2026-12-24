@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { cn } from "@/lib/cn";
-import { canReceive, friendsApi, lastSeenText, playingFor, useFriends } from "@/lib/friends";
+import { canReceive, friendsApi, presenceText, useFriends } from "@/lib/friends";
 import { groupFriends } from "@/lib/friendsList";
 import { clipName } from "@/lib/format";
 import { newClipsLine } from "@/lib/inbox";
@@ -175,14 +175,7 @@ function Row({
   const streamer = useStreamer((s) => s.active);
   /** The friend's menu, folded out in the row: the console has no pop-up menus. */
   const [menu, setMenu] = useState(false);
-  const duration = presence?.game ? playingFor(presence.since, now) : null;
-  const line = !presence
-    ? lastSeenText(lastSeen, now)
-    : presence.game
-      ? `${presence.game}${duration ? ` · ${duration}` : ""}`
-      : presence.busy
-        ? "Busy"
-        : (presence.status ?? "Online");
+  const line = presenceText(presence, lastSeen, now, true).text;
   return (
     <div className={cn("flex items-center gap-3 rounded-[14px] px-2 py-2", !presence && "opacity-60")}>
       <Face user={friend} status={!presence ? "off" : presence.busy ? "busy" : presence.game ? "game" : "on"} />
