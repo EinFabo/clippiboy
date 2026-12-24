@@ -3,7 +3,7 @@ import { cn } from "@/lib/cn";
 import { useFriends } from "@/lib/friends";
 import { inTauri } from "@/lib/ipc";
 import { REACTIONS, canReact, nextReaction, reactionsApi, reactionsBadge, reactionsTitle } from "@/lib/reactions";
-import { useStreamer } from "@/lib/streamer";
+import { useNamesHidden } from "@/lib/streamer";
 import { toast } from "@/lib/toastBus";
 import type { Clip } from "@/lib/types";
 import { Pill } from "@/components/ui/Card";
@@ -57,7 +57,7 @@ export function ReactionBar({ clip, className }: { clip: Clip; className?: strin
 
 /** Friends' reactions on one's own clip: the emoji, and who on hover. */
 export function ReactionsPill({ clip, className }: { clip: Clip; className?: string }) {
-  const streamer = useStreamer((s) => s.active);
+  const streamer = useNamesHidden();
   const friends = useFriends((s) => s.lists.friends);
   // The name on the list now, before the one kept when it came.
   const reactions = (clip.reactions ?? []).map((r) => ({

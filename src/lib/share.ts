@@ -5,6 +5,7 @@ import { inTauri } from "./ipc";
 import { clipName } from "./format";
 import { canReceive, useFriends } from "./friends";
 import { toast } from "./toastBus";
+import { useStreamer } from "./streamer";
 import { queuedNote } from "./waiting";
 import { mockFriends } from "./mock";
 import { noteEnded, noun, toDismiss, type Ended } from "./transferRows";
@@ -200,7 +201,10 @@ function handOver(friendId: string): void {
   else toast("ok", queuedNote(friendName(friendId), 1));
 }
 
+/** For a toast: "your friend" in streamer mode — a toast outlasts a moment's
+ *  look at the names. */
 function friendName(friendId: string): string {
+  if (useStreamer.getState().active) return "your friend";
   return useFriends.getState().lists.friends.find((f) => f.id === friendId)?.displayName ?? "your friend";
 }
 
