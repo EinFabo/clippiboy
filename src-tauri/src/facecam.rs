@@ -404,9 +404,7 @@ pub fn write_facts(clip_id: &str, facts: &FacecamFacts) -> std::io::Result<()> {
     std::fs::create_dir_all(crate::edit::dir(clip_id))?;
     let text = serde_json::to_string_pretty(facts)
         .map_err(|err| std::io::Error::new(std::io::ErrorKind::InvalidData, err))?;
-    let temp = facts_path(clip_id).with_extension("part");
-    std::fs::write(&temp, text)?;
-    std::fs::rename(&temp, facts_path(clip_id))
+    crate::config::write_synced(&facts_path(clip_id), &text)
 }
 
 #[cfg(test)]

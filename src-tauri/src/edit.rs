@@ -172,7 +172,8 @@ fn read_note(clip_id: &str) -> Option<ClipOriginal> {
 fn write_note(clip_id: &str, original: &ClipOriginal) -> Result<(), String> {
     std::fs::create_dir_all(dir(clip_id)).map_err(|err| err.to_string())?;
     let text = serde_json::to_string_pretty(original).map_err(|err| err.to_string())?;
-    std::fs::write(note_path(clip_id), text).map_err(|err| err.to_string())
+    // Whole or not at all, like every side file (`config::write_synced`).
+    crate::config::write_synced(&note_path(clip_id), &text).map_err(|err| err.to_string())
 }
 
 /// What a cut in place leaves beside the clip until the database has its
@@ -205,7 +206,7 @@ fn read_in_place(clip_id: &str) -> Option<InPlace> {
 fn write_in_place(clip_id: &str, marker: &InPlace) -> Result<(), String> {
     std::fs::create_dir_all(dir(clip_id)).map_err(|err| err.to_string())?;
     let text = serde_json::to_string_pretty(marker).map_err(|err| err.to_string())?;
-    std::fs::write(in_place_path(clip_id), text).map_err(|err| err.to_string())
+    crate::config::write_synced(&in_place_path(clip_id), &text).map_err(|err| err.to_string())
 }
 
 /// The database describes the clip's file again: an in-place cut's marker
