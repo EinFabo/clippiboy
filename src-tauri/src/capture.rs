@@ -87,11 +87,7 @@ mod win {
         pub path: String,
     }
 
-    /// Fixed-length wide field → String, stopping at the first NUL.
-    fn wide_to_string(field: &[u16]) -> String {
-        let len = field.iter().position(|c| *c == 0).unwrap_or(field.len());
-        String::from_utf16_lossy(&field[..len])
-    }
+    use crate::winutil::from_wide_field as wide_to_string;
 
     /// Everything Windows will say about the monitors, keyed by GDI device name.
     ///
@@ -240,9 +236,7 @@ mod win {
             let rect = info.monitorInfo.rcMonitor;
             let width = (rect.right - rect.left) as u32;
             let height = (rect.bottom - rect.top) as u32;
-            let device = String::from_utf16_lossy(&info.szDevice)
-                .trim_end_matches('\0')
-                .to_string();
+            let device = crate::winutil::from_wide_field(&info.szDevice);
             let is_primary = info.monitorInfo.dwFlags & PRIMARY_FLAG != 0;
             let refresh_hz = refresh_of_device(&info.szDevice);
             let index = state.out.len() + 1;
@@ -360,6 +354,13 @@ mod win {
         targets.extend(windows);
         targets
     }
+}
+
+/// The window handle in a window target's id (`0x1A2B`, as the list writes
+/// it); `None` for an id that is not one.
+pub fn parse_window_id(id: &str) -> Option<usize> {
+    let raw = id.trim_start_matches("0x").trim_start_matches("0X");
+    usize::from_str_radix(raw, 16).ok()
 }
 
 #[cfg(windows)]
@@ -1089,6 +1090,15 @@ pub fn fit_to_target(recording: &mut crate::model::RecordingConfig) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_window_id_reads_back() {
+        assert_eq!(parse_window_id("0x1A2B"), Some(0x1A2B));
+        assert_eq!(parse_window_id("0X1a2b"), Some(0x1A2B));
+        assert_eq!(parse_window_id("1A2B"), Some(0x1A2B));
+        assert_eq!(parse_window_id("0x"), None);
+        assert_eq!(parse_window_id("window"), None);
+    }
 
     #[test]
     fn the_shell_s_own_windows_are_left_out_of_the_list() {

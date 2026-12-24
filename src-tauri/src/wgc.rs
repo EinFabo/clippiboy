@@ -97,9 +97,7 @@ fn find_monitor(device_name: &str) -> Result<HMONITOR, String> {
         if !GetMonitorInfoW(monitor, &mut info.monitorInfo as *mut _).as_bool() {
             return TRUE;
         }
-        let name = String::from_utf16_lossy(&info.szDevice)
-            .trim_end_matches('\0')
-            .to_string();
+        let name = crate::winutil::from_wide_field(&info.szDevice);
         if name == search.wanted {
             search.hit = Some(monitor);
         }
@@ -168,9 +166,8 @@ fn capture_item(
         }
         TargetKind::Window => {
             let id = id.ok_or_else(|| "no window selected".to_string())?;
-            let raw = id.trim_start_matches("0x").trim_start_matches("0X");
-            let handle =
-                usize::from_str_radix(raw, 16).map_err(|_| format!("unusable window id: {id}"))?;
+            let handle = crate::capture::parse_window_id(&id)
+                .ok_or_else(|| format!("unusable window id: {id}"))?;
             if handle == 0 {
                 return Err("The selected window is no longer open.".into());
             }

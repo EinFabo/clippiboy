@@ -35,6 +35,13 @@ pub(crate) fn wide(text: impl AsRef<std::ffi::OsStr>) -> Vec<u16> {
         .collect()
 }
 
+/// A fixed-length wide field of a Win32 struct (`szDevice`, a GDI device
+/// name) as text, up to its first NUL.
+pub(crate) fn from_wide_field(field: &[u16]) -> String {
+    let len = field.iter().position(|c| *c == 0).unwrap_or(field.len());
+    String::from_utf16_lossy(&field[..len])
+}
+
 /// The full path of a process's exe, by pid. Needs only
 /// `PROCESS_QUERY_LIMITED_INFORMATION`, so it works for games running as
 /// administrator too.
@@ -111,6 +118,13 @@ mod tests {
             file_name(&path),
             own.file_name().unwrap().to_string_lossy().as_ref()
         );
+    }
+
+    #[test]
+    fn a_wide_field_ends_at_its_nul() {
+        assert_eq!(from_wide_field(&[0x5c, 0x5c, 0, 0x41]), "\\\\");
+        assert_eq!(from_wide_field(&[0x41, 0x42]), "AB");
+        assert_eq!(from_wide_field(&[0; 4]), "");
     }
 
     #[test]

@@ -518,12 +518,7 @@ mod win {
             if !GetMonitorInfoW(monitor, &mut info.monitorInfo as *mut _).as_bool() {
                 return None;
             }
-            let end = info
-                .szDevice
-                .iter()
-                .position(|c| *c == 0)
-                .unwrap_or(info.szDevice.len());
-            Some(String::from_utf16_lossy(&info.szDevice[..end]))
+            Some(crate::winutil::from_wide_field(&info.szDevice))
         }
     }
 

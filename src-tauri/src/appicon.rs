@@ -360,7 +360,7 @@ mod win {
     /// The process behind a window id (`0x1A2B`, see `capture::window_proc`)
     /// and, if it lets itself be asked, the full path of its exe.
     pub fn process_of(id: &str) -> Option<super::Process> {
-        let raw = usize::from_str_radix(id.trim_start_matches("0x"), 16).ok()?;
+        let raw = crate::capture::parse_window_id(id)?;
         let hwnd = HWND(raw as *mut _);
         let mut pid = 0u32;
         unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
