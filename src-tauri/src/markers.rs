@@ -156,17 +156,9 @@ pub fn recording_offsets(
         .filter(|marker| marker.at_100ns >= start_100ns)
         .map(|marker| {
             let real_us = (marker.at_100ns - start_100ns) / 10;
-            let mut closed_us = 0;
-            let mut on_us = real_us;
-            for gap in gaps {
-                if gap.at_us + gap.len_us <= real_us {
-                    closed_us += gap.len_us;
-                } else if gap.at_us < real_us {
-                    // Inside the hole: where it was closed up.
-                    on_us = gap.at_us;
-                }
-            }
-            let mut ms = ((on_us - closed_us).max(0) / 1000) as u64;
+            // As the recording's cam goes (`reccam::recording_time`).
+            let file_us = crate::reccam::recording_time(real_us, gaps);
+            let mut ms = (file_us.max(0) / 1000) as u64;
             if let Some(span_us) = span_us {
                 ms = ms.min(span_us / 1000);
             }
@@ -223,6 +215,35 @@ mod tests {
         Marker {
             at_100ns: seconds * S,
             wall_ms: seconds * 1000,
+        }
+    }
+
+    /// The markers and the recording's cam lie on the file by one rule: a
+    /// moment after a hole moves back by its length, one inside it lands
+    /// where it was closed up.
+    #[test]
+    fn markers_and_the_cam_close_the_holes_alike() {
+        let gaps = [
+            VideoGap {
+                at_us: 10_000_000,
+                len_us: 5_000_000,
+            },
+            VideoGap {
+                at_us: 60_000_000,
+                len_us: 600_000_000,
+            },
+        ];
+        let real = [0, 10, 12, 15, 30, 300, 662];
+        let file = [0, 10, 10, 10, 25, 55, 57];
+        for (real, file) in real.iter().zip(file) {
+            assert_eq!(
+                crate::reccam::recording_time(real * 1_000_000, &gaps),
+                file * 1_000_000
+            );
+            assert_eq!(
+                recording_offsets(&[at(*real)], 0, &gaps, None),
+                vec![file as u64 * 1000]
+            );
         }
     }
 
