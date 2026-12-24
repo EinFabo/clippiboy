@@ -1,9 +1,9 @@
 //! Persistent configuration, stored as JSON next to the app database.
 
 use std::collections::VecDeque;
-use std::io::{self, ErrorKind, Write};
+use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use serde_json::{Map, Value};
@@ -611,33 +611,14 @@ fn save_in(dir: &Path, config: &AppConfig) -> io::Result<()> {
 
 /// Write `text` to `path` so that the file is either the old one or the whole
 /// new one, even after a crash or a power cut: a temp name no other writer
-/// shares, flushed to disk, then renamed over it.
+/// shares, flushed to disk, then renamed over it — and what a write cut short
+/// left beside it swept away (`secret::write_file`, the one writer).
 pub(crate) fn write_synced(path: &Path, text: &str) -> io::Result<()> {
     write_synced_bytes(path, text.as_bytes())
 }
 
-fn write_synced_bytes(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    static COUNTER: AtomicU64 = AtomicU64::new(0);
-    let name = path
-        .file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let tmp = path.with_file_name(format!(
-        "{name}.{}-{}.tmp",
-        std::process::id(),
-        COUNTER.fetch_add(1, Ordering::Relaxed)
-    ));
-    let written = (|| {
-        let mut file = std::fs::File::create(&tmp)?;
-        file.write_all(bytes)?;
-        file.sync_all()?;
-        drop(file);
-        std::fs::rename(&tmp, path)
-    })();
-    if written.is_err() {
-        let _ = std::fs::remove_file(&tmp);
-    }
-    written
+pub(crate) fn write_synced_bytes(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    crate::secret::write_file(path, bytes)
 }
 
 /// Flags the app sets on its own ("shown once") only ever go from false to
@@ -1627,9 +1608,32 @@ mod tests {
         let temps = std::fs::read_dir(&dir)
             .unwrap()
             .flatten()
-            .filter(|entry| entry.file_name().to_string_lossy().ends_with(".tmp"))
+            .filter(|entry| {
+                let name = entry.file_name().to_string_lossy().into_owned();
+                name.ends_with(".tmp") || name.ends_with(".part")
+            })
             .count();
         assert_eq!(temps, 0);
+    }
+
+    /// What a save cut short by a crash or a power cut left beside the config
+    /// goes with the next save — under the old name and the new one.
+    #[test]
+    fn a_save_sweeps_what_a_crashed_save_left() {
+        let dir = config_dir();
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(120);
+        let left = ["config.json.99999-1.tmp", "config.json.99999-2.part"];
+        for name in left {
+            let file = std::fs::File::create(dir.join(name)).unwrap();
+            file.set_modified(old).unwrap();
+        }
+        save_in(&dir, &default_config()).unwrap();
+        for name in left {
+            assert!(!dir.join(name).exists(), "{name} stayed");
+        }
+        let text = std::fs::read_to_string(dir.join("config.json")).unwrap();
+        assert!(serde_json::from_str::<AppConfig>(&text).is_ok());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     fn revision(mut config: AppConfig, revision: u64) -> AppConfig {
