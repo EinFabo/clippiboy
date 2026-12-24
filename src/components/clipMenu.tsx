@@ -20,9 +20,8 @@ import { useMenu, type MenuEntry, type MenuTrigger } from "@/components/ui/Menu"
 import { useEngine } from "@/store";
 import { api, inTauri } from "@/lib/ipc";
 import { useShare } from "@/lib/share";
-import { discordMb } from "@/lib/discord";
+import { discordMb, discordTooLong } from "@/lib/discord";
 import { toast } from "@/lib/toastBus";
-import { planExport } from "@/lib/exportPlan";
 import { isDiscordBusy, setDiscordBusy } from "@/lib/discordCopies";
 import { leaveOutEntries } from "@/lib/leaveOutEntry";
 import { timeLeft, useLinks } from "@/lib/links";
@@ -43,8 +42,7 @@ export function discordTarget(): number {
 /** Whether "Copy for Discord" can run for a clip: now, not yet (shrinking), or never (too long). */
 export function discordCopyState(clip: Clip): "ok" | "busy" | "tooLong" {
   if (isDiscordBusy(clip.id)) return "busy";
-  const mb = discordTarget();
-  return planExport(clip, mb * 1024 * 1024).tooLong ? "tooLong" : "ok";
+  return discordTooLong(clip, discordTarget()) ? "tooLong" : "ok";
 }
 
 /** Shrinks a clip to the Discord limit and copies it; the shrinking shows as busy meanwhile. */

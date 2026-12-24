@@ -54,7 +54,7 @@ import { Offers } from "./Offers";
 import { FriendsPanel, SendTo } from "./Friends";
 import { shareApi } from "@/lib/share";
 import { useScrub } from "@/lib/useScrub";
-import { discordMb } from "@/lib/discord";
+import { discordMb, discordTooLong } from "@/lib/discord";
 import { useFriends } from "@/lib/friends";
 import { shownName, useStreamer } from "@/lib/streamer";
 import { postLabel, useWebhook, webhookApi } from "@/lib/webhook";
@@ -898,8 +898,11 @@ export function Console() {
                         label={
                           clip.screenshot
                             ? `Under ${discordTarget} MB and copy`
-                            : `Shrink to ${discordTarget} MB and copy`
+                            : discordTooLong(clip, discordTarget)
+                              ? `Too long for ${discordTarget} MB`
+                              : `Shrink to ${discordTarget} MB and copy`
                         }
+                        disabled={discordTooLong(clip, discordTarget)}
                         busy={busy === `discord-${clip.id}`}
                         onClick={() =>
                           run(`discord-${clip.id}`, async () => {
@@ -1764,6 +1767,7 @@ function Tool({
   onClick,
   danger,
   busy,
+  disabled,
   keys,
   navId,
 }: {
@@ -1772,6 +1776,8 @@ function Tool({
   onClick: () => void;
   danger?: boolean;
   busy?: boolean;
+  /** Can't run for this clip; unlike `busy` it keeps its sign. */
+  disabled?: boolean;
   /** Leads to typing — the controller's ring skips it without the focus. */
   keys?: boolean;
   /** For the controller's ring to come back to it once what it opened
@@ -1785,7 +1791,7 @@ function Tool({
       data-nav-id={navId}
       title={label}
       aria-label={label}
-      disabled={busy}
+      disabled={busy || disabled}
       className={cn(
         "cb-tool grid h-7 w-7 place-items-center rounded-inner border border-line bg-elevated text-ink-muted",
         // Entweder oder, nie beides: zwei Hover-Regeln auf derselben
@@ -1793,7 +1799,7 @@ function Tool({
         danger
           ? "hover:border-live hover:bg-live/15 hover:text-live"
           : "hover:border-accent hover:bg-accent/10 hover:text-accent-bright",
-        busy && "cursor-default opacity-50",
+        (busy || disabled) && "cursor-default opacity-50",
       )}
     >
       {busy ? "…" : children}
