@@ -1699,20 +1699,24 @@ async fn receive(app: &AppHandle, id: &str) -> Result<Clip, String> {
                 let _ = tokio::time::timeout(Duration::from_secs(5), connection.closed()).await;
                 // Chosen only now: two offers of one name no longer pick the
                 // same free name while both are still on their way.
-                let target = crate::filing::free_name(&dir, &name);
-                // With every numbered name taken as well, `free_name` hands
-                // back the name itself — and `rename` would replace that file.
-                if target.exists() {
-                    let _ = std::fs::remove_file(&part);
-                    crate::stems::remove(&clip_id);
-                    return Err(format!(
-                        "There is no free name for this {what} in its folder."
-                    ));
-                }
-                if let Err(err) = std::fs::rename(&part, &target) {
-                    crate::stems::remove(&clip_id);
-                    return Err(format!("Could not keep the {what}: {err}"));
-                }
+                // Under the lock `claim_free` holds: two received copies of
+                // one clip finishing together each keep their own.
+                let target = match crate::filing::claim_free(&dir, &name, |target| {
+                    std::fs::rename(&part, target)
+                }) {
+                    Ok(target) => target,
+                    Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
+                        let _ = std::fs::remove_file(&part);
+                        crate::stems::remove(&clip_id);
+                        return Err(format!(
+                            "There is no free name for this {what} in its folder."
+                        ));
+                    }
+                    Err(err) => {
+                        crate::stems::remove(&clip_id);
+                        return Err(format!("Could not keep the {what}: {err}"));
+                    }
+                };
                 // ffmpeg makes the thumbnail: seconds, not for an async worker.
                 let app = app.clone();
                 // What a reaction to it will name (`reactions.rs`).

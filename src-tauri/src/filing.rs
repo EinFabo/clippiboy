@@ -144,8 +144,7 @@ pub fn place(clip: &Clip, clip_dir: &str) -> Result<Option<PathBuf>, String> {
 
     std::fs::create_dir_all(&dir)
         .map_err(|err| format!("could not create folder '{}': {err}", dir.display()))?;
-    let target = free_name(&dir, name.to_string_lossy().as_ref());
-    move_file(&file, &target)?;
+    let target = move_file(&file, &dir, name.to_string_lossy().as_ref())?;
     // A cam composite waiting for its swap beside the old place is made again
     // beside the new one.
     crate::composite::drop_temps(&file);
@@ -287,11 +286,13 @@ pub fn prune(dir: &Path, clip_dir: &Path) {
 }
 
 /// A free file name in the target folder. The names carry milliseconds, so a
-/// collision is the exception — but nothing gets overwritten regardless.
-pub(crate) fn free_name(dir: &Path, name: &str) -> PathBuf {
+/// collision is the exception — but nothing gets overwritten regardless:
+/// `None` when the name and every numbered one are taken. Taken through
+/// [`claim_free`], which keeps two files of one name apart.
+fn free_name(dir: &Path, name: &str) -> Option<PathBuf> {
     let target = dir.join(name);
     if !target.exists() {
-        return target;
+        return Some(target);
     }
     let path = Path::new(name);
     let stem = path
@@ -306,30 +307,72 @@ pub(crate) fn free_name(dir: &Path, name: &str) -> PathBuf {
             None => dir.join(format!("{stem} ({n})")),
         };
         if !candidate.exists() {
-            return candidate;
+            return Some(candidate);
         }
     }
-    target
+    None
 }
 
-/// Moving with a few attempts: the player can hold the file open for another
-/// blink of an eye, and Windows will not let go of it then.
-fn move_file(from: &Path, to: &Path) -> Result<(), String> {
-    let mut last = None;
-    for attempt in 0..5 {
-        match std::fs::rename(from, to) {
-            Ok(()) => return Ok(()),
-            Err(err) => {
-                last = Some(err);
-                std::thread::sleep(std::time::Duration::from_millis(40 * (attempt + 1)));
+/// Held while a free name is picked and taken. Two files of one name put in
+/// one folder at once (deletes run four at a time, two received copies of
+/// one clip) picked the same free name, and the second rename replaced the
+/// first file. Held for one try at a time, never across the waits between.
+static NAMES: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
+
+/// Puts a file into `dir` under `name`, or a numbered one when that is taken:
+/// picks the free name and runs `put` onto it under one lock. Returns where
+/// it went; `AlreadyExists` when there is no free name.
+pub(crate) fn claim_free(
+    dir: &Path,
+    name: &str,
+    put: impl FnOnce(&Path) -> std::io::Result<()>,
+) -> std::io::Result<PathBuf> {
+    let _names = NAMES.lock();
+    let target = free_name(dir, name).ok_or_else(|| {
+        std::io::Error::new(
+            std::io::ErrorKind::AlreadyExists,
+            "there is no free name for it in its folder",
+        )
+    })?;
+    put(&target).map(|()| target)
+}
+
+/// Runs `op` until it works, `attempts` times at most (once at least),
+/// waiting `step_ms` longer after each failed try and not after the last:
+/// a player or a scanner can hold a file for a blink of an eye, and Windows
+/// will not let go of it then.
+pub(crate) fn patiently<T>(
+    attempts: u32,
+    step_ms: u64,
+    mut op: impl FnMut() -> std::io::Result<T>,
+) -> std::io::Result<T> {
+    let attempts = attempts.max(1);
+    let mut attempt = 0;
+    loop {
+        match op() {
+            Ok(done) => return Ok(done),
+            Err(err) if attempt + 1 >= attempts => return Err(err),
+            Err(_) => {
+                attempt += 1;
+                std::thread::sleep(std::time::Duration::from_millis(step_ms * attempt as u64));
             }
         }
     }
-    Err(format!(
-        "Could not move the file to '{}' ({}). Is it open right now?",
-        to.display(),
-        last.map(|err| err.to_string()).unwrap_or_default()
-    ))
+}
+
+/// Moves a clip into `dir` under a free name, with a few attempts, across
+/// drives too (a game folder that is a link to another disk). Returns where
+/// it went.
+fn move_file(from: &Path, dir: &Path, name: &str) -> Result<PathBuf, String> {
+    patiently(5, 40, || {
+        claim_free(dir, name, |target| crate::edit::move_across(from, target))
+    })
+    .map_err(|err| {
+        format!(
+            "Could not move the file to '{}' ({err}). Is it open right now?",
+            dir.join(name).display()
+        )
+    })
 }
 
 #[cfg(test)]
@@ -574,5 +617,82 @@ mod tests {
         prune(&dir, &dir);
         assert!(dir.is_dir());
         let _ = std::fs::remove_dir(&dir);
+    }
+
+    fn scratch(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("clippiboy-{tag}-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// With the name and every numbered one taken there is no free name —
+    /// not the taken one, which a rename would replace.
+    #[test]
+    fn every_name_taken_is_no_free_name() {
+        let dir = scratch("names");
+        std::fs::write(dir.join("x.mp4"), b"").unwrap();
+        assert_eq!(free_name(&dir, "x.mp4"), Some(dir.join("x (2).mp4")));
+        for n in 2..1000 {
+            std::fs::write(dir.join(format!("x ({n}).mp4")), b"").unwrap();
+        }
+        assert_eq!(free_name(&dir, "x.mp4"), None);
+        let err = claim_free(&dir, "x.mp4", |_| Ok(())).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::AlreadyExists);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Two files of one name put in one folder at once each get a name of
+    /// their own: the second rename replaced the first file.
+    #[test]
+    fn names_claimed_at_once_are_all_different() {
+        let dir = scratch("claim");
+        let threads: Vec<_> = (0..8)
+            .map(|n| {
+                let dir = dir.clone();
+                std::thread::spawn(move || {
+                    let source = dir.join(format!("source-{n}"));
+                    std::fs::write(&source, n.to_string()).unwrap();
+                    claim_free(&dir, "a.mp4", |target| std::fs::rename(&source, target)).unwrap()
+                })
+            })
+            .collect();
+        let mut targets: Vec<PathBuf> = threads.into_iter().map(|t| t.join().unwrap()).collect();
+        targets.sort();
+        targets.dedup();
+        assert_eq!(targets.len(), 8);
+        let mut contents: Vec<String> = targets
+            .iter()
+            .map(|t| std::fs::read_to_string(t).unwrap())
+            .collect();
+        contents.sort();
+        assert_eq!(contents, (0..8).map(|n| n.to_string()).collect::<Vec<_>>());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn patiently_tries_again_and_gives_up_in_time() {
+        let mut calls = 0;
+        let got = patiently(3, 1, || {
+            calls += 1;
+            if calls < 2 {
+                Err(std::io::Error::other("held"))
+            } else {
+                Ok(calls)
+            }
+        });
+        assert_eq!(got.unwrap(), 2);
+        let mut calls = 0;
+        let failed: std::io::Result<()> = patiently(3, 1, || {
+            calls += 1;
+            Err(std::io::Error::other("held"))
+        });
+        assert!(failed.is_err());
+        assert_eq!(calls, 3);
+        let mut calls = 0;
+        let _ = patiently(0, 1, || -> std::io::Result<()> {
+            calls += 1;
+            Err(std::io::Error::other("held"))
+        });
+        assert_eq!(calls, 1, "at least once");
     }
 }

@@ -668,20 +668,10 @@ fn decode_original(raw: Option<String>) -> Option<ClipOriginal> {
 /// Deletes a file, trying again for a while when something holds it (a player,
 /// a scanner). A file that is not there counts as gone.
 pub fn remove_file_patiently(path: &Path, attempts: u32) -> std::io::Result<()> {
-    let mut last = None;
-    for attempt in 0..attempts.max(1) {
-        match std::fs::remove_file(path) {
-            Ok(()) => return Ok(()),
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-            Err(err) => {
-                last = Some(err);
-                if attempt + 1 < attempts {
-                    std::thread::sleep(std::time::Duration::from_millis(50 * (attempt as u64 + 1)));
-                }
-            }
-        }
-    }
-    Err(last.expect("at least one attempt ran"))
+    crate::filing::patiently(attempts, 50, || match std::fs::remove_file(path) {
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        other => other,
+    })
 }
 
 const CLIP_COLUMNS: &str = "SELECT id, path, created_at, duration_ms, game, width, height,
