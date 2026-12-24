@@ -83,6 +83,18 @@ pub enum SourceKind {
     },
 }
 
+impl SourceKind {
+    /// The device a device source is pinned to (empty: the Windows default)
+    /// and its kind; `None` for the other kinds.
+    pub fn device(&self) -> Option<(&str, DeviceKind)> {
+        match self {
+            SourceKind::OutputDevice { device_id } => Some((device_id, DeviceKind::Output)),
+            SourceKind::InputDevice { device_id } => Some((device_id, DeviceKind::Input)),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AudioSource {

@@ -1211,10 +1211,9 @@ pub fn configuration_warnings(
 
     let mut out = HashMap::new();
     for source in sources.iter().filter(|s| s.enabled) {
-        let (device_id, kind) = match &source.kind {
-            SourceKind::OutputDevice { device_id } => (device_id.as_str(), DeviceKind::Output),
-            SourceKind::InputDevice { device_id } => (device_id.as_str(), DeviceKind::Input),
-            SourceKind::Game if !game_detected && buffering => {
+        let (device_id, kind) = match source.kind.device() {
+            Some(pinned) => pinned,
+            None if matches!(source.kind, SourceKind::Game) && !game_detected && buffering => {
                 // Not an error: no game running is an ordinary state. But the
                 // track is written regardless and it will be silence, and that
                 // is worth knowing *before* the clip is saved rather than after.
@@ -1227,7 +1226,7 @@ pub fn configuration_warnings(
                 );
                 continue;
             }
-            _ => continue,
+            None => continue,
         };
 
         let here = devices.iter().filter(|d| d.kind == kind);
@@ -1246,7 +1245,7 @@ pub fn configuration_warnings(
             let default_name = here.clone().find(|d| d.is_default).map(|d| d.name.as_str());
             let names_another = here
                 .clone()
-                .any(|d| !d.is_default && !d.name.is_empty() && source.label.contains(&d.name))
+                .any(|d| !d.is_default && names_device(&source.label, &d.name))
                 || source.device_name.as_deref().is_some_and(|stored| {
                     !stored.is_empty()
                         && default_name
@@ -1254,7 +1253,7 @@ pub fn configuration_warnings(
                 })
                 || names_a_device(&source.label);
             match default_name {
-                Some(name) if names_another && !source.label.contains(name) => {
+                Some(name) if names_another && !names_device(&source.label, name) => {
                     out.insert(
                         source.id.clone(),
                         format!(
@@ -1269,13 +1268,18 @@ pub fn configuration_warnings(
             continue;
         }
 
-        if !here.clone().any(|d| d.id == device_id) {
-            out.insert(
-                source.id.clone(),
-                "this device is not connected — the track stays silent until it is back"
-                    .to_string(),
-            );
-            continue;
+        match device_state(&source.kind, devices) {
+            DeviceState::Gone => {
+                out.insert(
+                    source.id.clone(),
+                    "this device is not connected — the track stays silent until it is back"
+                        .to_string(),
+                );
+                continue;
+            }
+            DeviceState::Present(_) => {}
+            // Nothing of its kind listed: nothing known to say.
+            _ => continue,
         }
 
         // The one output source, pinned to a device Windows has moved away
@@ -1364,6 +1368,49 @@ fn adapter(name: &str) -> Option<String> {
     (!adapter.is_empty()).then(|| adapter.to_string())
 }
 
+/// Does `text` (a label) name the device called `device_name` — also under
+/// its second instance ("2- …") or in other letter case?
+fn names_device(text: &str, device_name: &str) -> bool {
+    let device = plain_device_name(device_name);
+    !device.is_empty() && plain_device_name(text).contains(&device)
+}
+
+/// Where a source's device stands in the devices Windows lists.
+#[derive(Debug, Clone, Copy)]
+pub enum DeviceState<'a> {
+    /// Not a device source: the game, an application.
+    NotADevice,
+    /// Follows the Windows default device, whichever that is.
+    FollowsDefault,
+    Present(&'a crate::model::AudioDevice),
+    /// Devices of its kind are listed, its own is not: unplugged, switched off.
+    Gone,
+    /// No device of its kind is listed at all: a failed enumeration
+    /// (`list_devices` swallows its errors), not a machine without any —
+    /// nothing is known to be gone then.
+    Unknown,
+}
+
+/// The one answer to "is this source's device here?" for the mixer's
+/// warnings, the health banner, rebinding and the stored names.
+pub fn device_state<'a>(
+    kind: &SourceKind,
+    devices: &'a [crate::model::AudioDevice],
+) -> DeviceState<'a> {
+    let Some((device_id, kind)) = kind.device() else {
+        return DeviceState::NotADevice;
+    };
+    if device_id.is_empty() {
+        return DeviceState::FollowsDefault;
+    }
+    let mut here = devices.iter().filter(|d| d.kind == kind).peekable();
+    if here.peek().is_none() {
+        return DeviceState::Unknown;
+    }
+    here.find(|d| d.id == device_id)
+        .map_or(DeviceState::Gone, DeviceState::Present)
+}
+
 /// Is `label` shaped like a device name Windows gives, "Name (Adapter)"?
 fn names_a_device(label: &str) -> bool {
     adapter(label).is_some()
@@ -1382,20 +1429,17 @@ pub fn device_rebinds(
     sources: &[AudioSource],
     devices: &[crate::model::AudioDevice],
 ) -> Vec<(String, String)> {
-    use crate::model::DeviceKind;
     let mut out = Vec::new();
     for source in sources {
-        let (device_id, kind) = match &source.kind {
-            SourceKind::OutputDevice { device_id } => (device_id, DeviceKind::Output),
-            SourceKind::InputDevice { device_id } => (device_id, DeviceKind::Input),
-            _ => continue,
-        };
-        let here: Vec<_> = devices.iter().filter(|d| d.kind == kind).collect();
         // Following Windows, still there, or nothing listed (a failed
         // enumeration): nothing to find.
-        if device_id.is_empty() || here.is_empty() || here.iter().any(|d| &d.id == device_id) {
+        if !matches!(device_state(&source.kind, devices), DeviceState::Gone) {
             continue;
         }
+        let Some((_, kind)) = source.kind.device() else {
+            continue;
+        };
+        let here: Vec<_> = devices.iter().filter(|d| d.kind == kind).collect();
         let wanted = plain_device_name(source.device_name.as_deref().unwrap_or(&source.label));
         if wanted.is_empty() {
             continue;
@@ -1404,12 +1448,9 @@ pub fn device_rebinds(
         let (Some(found), None) = (matching.next(), matching.next()) else {
             continue;
         };
-        let taken = sources.iter().any(|other| match &other.kind {
-            SourceKind::OutputDevice { device_id } | SourceKind::InputDevice { device_id } => {
-                device_id == &found.id
-            }
-            _ => false,
-        });
+        let taken = sources
+            .iter()
+            .any(|other| other.kind.device().is_some_and(|(id, _)| id == found.id));
         if !taken {
             out.push((source.id.clone(), found.id.clone()));
         }
@@ -1423,21 +1464,12 @@ pub fn device_names(
     sources: &[AudioSource],
     devices: &[crate::model::AudioDevice],
 ) -> Vec<(String, String)> {
-    use crate::model::DeviceKind;
     sources
         .iter()
         .filter_map(|source| {
-            let (device_id, kind) = match &source.kind {
-                SourceKind::OutputDevice { device_id } => (device_id, DeviceKind::Output),
-                SourceKind::InputDevice { device_id } => (device_id, DeviceKind::Input),
-                _ => return None,
-            };
-            if device_id.is_empty() {
+            let DeviceState::Present(device) = device_state(&source.kind, devices) else {
                 return None;
-            }
-            let device = devices
-                .iter()
-                .find(|d| d.kind == kind && &d.id == device_id)?;
+            };
             (!device.name.is_empty() && source.device_name.as_deref() != Some(&device.name))
                 .then(|| (source.id.clone(), device.name.clone()))
         })
@@ -1448,25 +1480,10 @@ pub fn device_names(
 /// unplugged, a headset switched off. Sources that follow the Windows default
 /// device go with whatever the default is, so they are never on this list.
 pub fn disconnected(sources: &[AudioSource], devices: &[crate::model::AudioDevice]) -> Vec<String> {
-    use crate::model::DeviceKind;
-    // A kind with no device at all is a failed enumeration (`list_devices`
-    // swallows its errors), not a machine without any: nothing is gone then.
-    let known = |kind: &DeviceKind| devices.iter().any(|device| &device.kind == kind);
     sources
         .iter()
         .filter(|source| source.enabled)
-        .filter(|source| {
-            let (device_id, kind) = match &source.kind {
-                SourceKind::OutputDevice { device_id } => (device_id, DeviceKind::Output),
-                SourceKind::InputDevice { device_id } => (device_id, DeviceKind::Input),
-                _ => return false,
-            };
-            !device_id.is_empty()
-                && known(&kind)
-                && !devices
-                    .iter()
-                    .any(|device| device.kind == kind && &device.id == device_id)
-        })
+        .filter(|source| matches!(device_state(&source.kind, devices), DeviceState::Gone))
         .map(|source| source.id.clone())
         .collect()
 }
@@ -1722,6 +1739,62 @@ mod tests {
         let notes = configuration_warnings(&sources, &devices, false, true);
         assert!(notes.contains_key("sys"), "the mismatch has to be said");
         assert!(notes["sys"].contains("Speakers (Realtek)"));
+    }
+
+    /// The same device under its second instance ("2- …", another USB port)
+    /// or in other letter case is still the device the label names.
+    #[test]
+    fn a_label_naming_the_default_under_its_second_instance_stays_quiet() {
+        let sources = vec![labelled("sys", "System (TC-HELICON GoXLR Mini)", output(""))];
+        let devices = vec![device("dev-2", "System (2- TC-HELICON GoXLR Mini)", true)];
+        assert!(configuration_warnings(&sources, &devices, false, true).is_empty());
+        let sources = vec![labelled("s", "speakers (realtek)", output(""))];
+        let devices = vec![device("d", "Speakers (Realtek)", true)];
+        assert!(configuration_warnings(&sources, &devices, false, true).is_empty());
+        // Another device named under its second instance still counts as another.
+        let sources = vec![labelled("sys", "System (TC-HELICON GoXLR Mini)", output(""))];
+        let devices = vec![
+            device("d", "Speakers (Realtek)", true),
+            device("dev-2", "System (2- TC-HELICON GoXLR Mini)", false),
+        ];
+        assert!(configuration_warnings(&sources, &devices, false, true).contains_key("sys"));
+    }
+
+    /// No device of a kind listed is a failed enumeration, not every device
+    /// unplugged: the mixer says "not connected" only where the health banner
+    /// (`disconnected`) does.
+    #[test]
+    fn not_connected_only_where_disconnected_says_so() {
+        let mic = labelled(
+            "mic",
+            "Mic",
+            SourceKind::InputDevice {
+                device_id: "in-1".into(),
+            },
+        );
+        let music = labelled("music", "Music", output("dev-1"));
+        let mut input = device("in-2", "Headset (USB)", false);
+        input.kind = crate::model::DeviceKind::Input;
+        let cases: Vec<Vec<crate::model::AudioDevice>> = vec![
+            vec![],
+            vec![device("dev-2", "Speakers", true)],
+            vec![device("dev-1", "Speakers", true)],
+            vec![device("dev-1", "Speakers", true), input.clone()],
+            vec![input],
+        ];
+        let sources = vec![mic, music];
+        for devices in cases {
+            let notes = configuration_warnings(&sources, &devices, false, true);
+            let mut warned: Vec<String> = notes
+                .iter()
+                .filter(|(_, note)| note.contains("not connected"))
+                .map(|(id, _)| id.clone())
+                .collect();
+            warned.sort();
+            let mut gone = disconnected(&sources, &devices);
+            gone.sort();
+            assert_eq!(warned, gone, "{devices:?}");
+        }
     }
 
     /// Following the default device is fine when that is plainly what it is.
