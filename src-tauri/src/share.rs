@@ -4563,19 +4563,29 @@ mod tests {
     /// An offer as large as a real clip makes it: every track with a long
     /// name, the sender's levels, a few direct addresses.
     fn heavy_offer(tracks: usize, title: &str) -> Signal {
-        let mut addr = EndpointAddr::new(SecretKey::from_bytes(&[8; 32]).public())
-            .with_relay_url("https://euc1-1.relay.n0.iroh-canary.iroh.link./".parse().unwrap());
+        let mut addr = EndpointAddr::new(SecretKey::from_bytes(&[8; 32]).public()).with_relay_url(
+            "https://euc1-1.relay.n0.iroh-canary.iroh.link./"
+                .parse()
+                .unwrap(),
+        );
         for n in 0..6u8 {
             addr = addr.with_ip_addr(format!("192.168.{n}.123:54321").parse().unwrap());
         }
-        addr = addr.with_ip_addr("[2001:db8:85a3:8d3:1319:8a2e:370:7348]:54321".parse().unwrap());
+        addr = addr.with_ip_addr(
+            "[2001:db8:85a3:8d3:1319:8a2e:370:7348]:54321"
+                .parse()
+                .unwrap(),
+        );
         let mut meta = test_meta();
         meta.file_name = format!("{}.mp4", "c".repeat(120));
         meta.title = Some(capped(title, TITLE_MAX));
         meta.game = Some(capped(&"g".repeat(500), GAME_MAX));
         meta.tracks = (0..tracks)
             .map(|n| TrackOffer {
-                label: capped(&format!("{n} {}", "Discord voice chat ".repeat(5)), LABEL_MAX),
+                label: capped(
+                    &format!("{n} {}", "Discord voice chat ".repeat(5)),
+                    LABEL_MAX,
+                ),
                 size: 2 << 30,
                 sha256: "f".repeat(64),
             })
@@ -4610,7 +4620,10 @@ mod tests {
         let Signal::ShareOffer { meta, .. } = &offer else {
             unreachable!()
         };
-        assert_eq!(meta.title.as_deref().map(|t| t.chars().count()), Some(TITLE_MAX));
+        assert_eq!(
+            meta.title.as_deref().map(|t| t.chars().count()),
+            Some(TITLE_MAX)
+        );
     }
 
     /// Past the limit even so, the title and game go before the offer
@@ -4621,7 +4634,10 @@ mod tests {
         let before = crate::friends::relay_size(&offer);
         match fit_offer(&mut offer) {
             Ok(()) => {
-                assert!(before > crate::friends::RELAY_MAX, "only fitted by dropping");
+                assert!(
+                    before > crate::friends::RELAY_MAX,
+                    "only fitted by dropping"
+                );
                 let Signal::ShareOffer { meta, .. } = &offer else {
                     unreachable!()
                 };

@@ -49,8 +49,13 @@ pub(crate) unsafe fn image_path_of(process: HANDLE) -> Option<String> {
     for size in [1024usize, 32_768] {
         let mut buf = vec![0u16; size];
         let mut len = buf.len() as u32;
-        if QueryFullProcessImageNameW(process, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut len)
-            .is_ok()
+        if QueryFullProcessImageNameW(
+            process,
+            PROCESS_NAME_WIN32,
+            PWSTR(buf.as_mut_ptr()),
+            &mut len,
+        )
+        .is_ok()
         {
             return Some(String::from_utf16_lossy(&buf[..len as usize]));
         }
