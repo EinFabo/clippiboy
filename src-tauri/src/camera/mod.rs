@@ -174,7 +174,9 @@ pub struct Rect {
     pub h: u32,
 }
 
-fn even(v: f64) -> u32 {
+/// The even number nearest `v`, never below 0 — sizes and positions in NV12
+/// and H.264 have to be even.
+pub(crate) fn even(v: f64) -> u32 {
     (2.0 * (v / 2.0).round()).max(0.0) as u32
 }
 
