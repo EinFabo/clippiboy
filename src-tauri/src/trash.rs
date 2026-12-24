@@ -62,17 +62,12 @@ pub fn ensure_folder(dir: &Path) -> std::io::Result<()> {
 
 #[cfg(windows)]
 fn hide(dir: &Path) {
-    use std::os::windows::ffi::OsStrExt;
     use windows::core::PCWSTR;
     use windows::Win32::Storage::FileSystem::{
         GetFileAttributesW, SetFileAttributesW, FILE_ATTRIBUTE_HIDDEN, FILE_FLAGS_AND_ATTRIBUTES,
         INVALID_FILE_ATTRIBUTES,
     };
-    let wide: Vec<u16> = dir
-        .as_os_str()
-        .encode_wide()
-        .chain(std::iter::once(0))
-        .collect();
+    let wide = crate::winutil::wide(dir);
     unsafe {
         let now = GetFileAttributesW(PCWSTR(wide.as_ptr()));
         if now == INVALID_FILE_ATTRIBUTES || now & FILE_ATTRIBUTE_HIDDEN.0 != 0 {

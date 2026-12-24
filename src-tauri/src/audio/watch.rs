@@ -308,7 +308,7 @@ mod platform {
             unsafe {
                 let enumerator: IMMDeviceEnumerator =
                     CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
-                let wide: Vec<u16> = id.encode_utf16().chain(std::iter::once(0)).collect();
+                let wide = crate::winutil::wide(id);
                 let device = enumerator.GetDevice(windows::core::PCWSTR(wide.as_ptr()))?;
                 let manager: IAudioSessionManager2 = device.Activate(CLSCTX_ALL, None)?;
                 // Notifications only start once the sessions were enumerated.

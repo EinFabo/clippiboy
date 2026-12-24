@@ -2734,7 +2734,7 @@ fn first_instance() -> bool {
 fn claim_name(name: &str) -> bool {
     use windows::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS};
     use windows::Win32::System::Threading::CreateMutexW;
-    let wide: Vec<u16> = name.encode_utf16().chain(Some(0)).collect();
+    let wide = crate::winutil::wide(name);
     // The handle is never closed: the name stays taken for as long as this runs.
     match unsafe { CreateMutexW(None, false, windows::core::PCWSTR(wide.as_ptr())) } {
         Ok(_) => (unsafe { GetLastError() }) != ERROR_ALREADY_EXISTS,

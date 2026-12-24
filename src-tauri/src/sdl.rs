@@ -94,7 +94,6 @@ pub use imp::{Gamepad, Sdl};
 #[cfg(windows)]
 mod imp {
     use std::ffi::{c_char, c_int, c_void, CStr, CString};
-    use std::os::windows::ffi::OsStrExt;
     use std::path::{Path, PathBuf};
     use std::ptr::NonNull;
     use std::sync::OnceLock;
@@ -380,11 +379,7 @@ mod imp {
     }
 
     fn load_from(path: &Path) -> Result<Sdl, String> {
-        let wide: Vec<u16> = path
-            .as_os_str()
-            .encode_wide()
-            .chain(std::iter::once(0))
-            .collect();
+        let wide = crate::winutil::wide(path);
         // By full path, and its own imports only from its folder and
         // System32 — never from the current directory or the PATH.
         let module = unsafe {

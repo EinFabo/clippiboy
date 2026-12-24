@@ -558,9 +558,7 @@ mod win {
         }
     }
 
-    fn wide(text: &str) -> Vec<u16> {
-        text.encode_utf16().chain(std::iter::once(0)).collect()
-    }
+    use crate::winutil::wide;
 
     /// PROPVARIANT with VT_BLOB — not directly constructible in the windows
     /// crate, so built by hand layout-compatibly (x64: 24 bytes).

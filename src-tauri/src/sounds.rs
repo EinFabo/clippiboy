@@ -230,7 +230,7 @@ mod imp {
             let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
             let enumerator: IMMDeviceEnumerator =
                 CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
-            let wide: Vec<u16> = id.encode_utf16().chain(std::iter::once(0)).collect();
+            let wide = crate::winutil::wide(id);
             let device = enumerator.GetDevice(PCWSTR(wide.as_ptr()))?;
             let client: IAudioClient = device.Activate(CLSCTX_ALL, None)?;
             client.Initialize(

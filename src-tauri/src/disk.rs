@@ -31,13 +31,11 @@ fn existing(dir: &Path) -> Option<&Path> {
 
 #[cfg(windows)]
 pub fn free_bytes(dir: &Path) -> Option<u64> {
-    use std::os::windows::ffi::OsStrExt;
     use windows::core::PCWSTR;
     use windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
 
     let path = existing(dir)?;
-    let mut wide: Vec<u16> = path.as_os_str().encode_wide().collect();
-    wide.push(0);
+    let wide = crate::winutil::wide(&path);
     let mut free: u64 = 0;
     // The first of the three numbers, not the third: what is free **to this
     // user**. On a drive with a quota the two differ, and the one that decides
@@ -56,13 +54,12 @@ pub fn free_bytes(_dir: &Path) -> Option<u64> {
 /// [`free_bytes`] on a share that is gone.
 #[cfg(windows)]
 pub fn volume_of(dir: &Path) -> Option<std::path::PathBuf> {
-    use std::os::windows::ffi::{OsStrExt, OsStringExt};
+    use std::os::windows::ffi::OsStringExt;
     use windows::core::PCWSTR;
     use windows::Win32::Storage::FileSystem::GetVolumePathNameW;
 
     let path = existing(dir)?;
-    let mut wide: Vec<u16> = path.as_os_str().encode_wide().collect();
-    wide.push(0);
+    let wide = crate::winutil::wide(&path);
     let mut root = vec![0u16; wide.len().max(4) + 1];
     unsafe { GetVolumePathNameW(PCWSTR(wide.as_ptr()), &mut root) }.ok()?;
     let len = root.iter().position(|&c| c == 0)?;
