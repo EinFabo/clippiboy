@@ -154,10 +154,7 @@ impl Usage {
         let Some(dir) = &self.dir else { return };
         let written = serde_json::to_vec(&self.file)
             .map_err(std::io::Error::other)
-            .and_then(|bytes| {
-                std::fs::create_dir_all(dir)?;
-                std::fs::write(dir.join(FILE), bytes)
-            });
+            .and_then(|bytes| crate::config::write_synced_bytes(&dir.join(FILE), &bytes));
         match written {
             Ok(()) => self.dirty = false,
             Err(err) => log::warn!("could not keep the usage counts: {err}"),

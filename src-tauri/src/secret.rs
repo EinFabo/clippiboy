@@ -259,12 +259,13 @@ pub(crate) fn write_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 const PART_STALE: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// The pid in the name of a file [`write_file`] puts next to `file`
-/// (`<file>.<pid>-<write>.part`), or `None` for any other name.
+/// (`<file>.<pid>-<write>.part`), or `None` for any other name. `.tmp` too:
+/// what `config::write_synced` named them before it used [`write_file`].
 fn part_pid(file: &str, name: &str) -> Option<u32> {
-    let rest = name
-        .strip_prefix(file)?
-        .strip_prefix('.')?
-        .strip_suffix(".part")?;
+    let rest = name.strip_prefix(file)?.strip_prefix('.')?;
+    let rest = rest
+        .strip_suffix(".part")
+        .or_else(|| rest.strip_suffix(".tmp"))?;
     let (pid, write) = rest.split_once('-')?;
     let digits = |text: &str| !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit());
     if !digits(pid) || !digits(write) {
@@ -432,6 +433,11 @@ mod tests {
     fn a_part_is_known_by_its_name() {
         assert_eq!(
             part_pid("webhook.json", "webhook.json.4242-7.part"),
+            Some(4242)
+        );
+        // The name `config::write_synced` gave its files before 1.1.4.
+        assert_eq!(
+            part_pid("config.json", "config.json.4242-7.tmp"),
             Some(4242)
         );
         assert_eq!(part_pid("webhook.json", "webhook.json.4242-7"), None);

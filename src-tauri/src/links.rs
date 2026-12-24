@@ -225,8 +225,11 @@ fn change(edit: impl FnOnce(&mut HashMap<String, Link>)) -> Result<(), String> {
     let _guard = FILE.lock();
     let mut links = read_file();
     edit(&mut links);
-    let json = serde_json::to_vec_pretty(&links).map_err(|err| err.to_string())?;
-    std::fs::write(path(), json).map_err(|err| format!("Could not remember the link: {err}"))
+    let json = serde_json::to_string_pretty(&links).map_err(|err| err.to_string())?;
+    // Whole or not at all: a file torn by a crash reads as no links, and
+    // the links on the server could no longer be taken down from here.
+    crate::config::write_synced(&path(), &json)
+        .map_err(|err| format!("Could not remember the link: {err}"))
 }
 
 // --- Talking to the server ----------------------------------------------------------
