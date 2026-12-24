@@ -44,7 +44,7 @@ export function useLevelBars(): LevelBars {
         // Clip landet nichts davon. Ein zappelnder Balken an einer
         // stummgeschalteten Quelle behauptete das Gegenteil.
         const level = bar.dataset.muted === "true" ? 0 : (e.payload[id] ?? 0);
-        // Dieselbe dB-Skala wie im Mischer: linear stünde Sprache bei 5 %.
+        // The mixer's dB scale: linear, speech would sit at 5 %.
         bar.style.width = `${levelPct(level)}%`;
       }
     }, { target: "console" });
