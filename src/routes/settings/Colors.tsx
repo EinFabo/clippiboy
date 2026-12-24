@@ -6,12 +6,9 @@ import { Button } from "@/components/ui/Button";
 import { Card, SectionTitle } from "@/components/ui/Card";
 import { ColorPicker } from "@/components/ui/ColorPicker";
 import { Segmented } from "@/components/ui/Controls";
-import { accentOf, applyAccent } from "@/lib/accent";
+import { VIOLET, accentOf, applyAccent } from "@/lib/accent";
 import type { AccentMode, AppConfig, RgbSpeed } from "@/lib/types";
 import { Row } from "./shared";
-
-/** What everything was designed in — and what "back" goes back to. */
-const VIOLET = "#8b5cf6";
 
 const SWATCHES = [VIOLET, "#3b82f6", "#06b6d4", "#22c55e", "#f59e0b", "#ef4444", "#ec4899"];
 

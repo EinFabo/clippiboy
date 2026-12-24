@@ -52,7 +52,8 @@ const SECOND: Array<[string, (color: string) => string]> = [
   ["--logo-play-2", (c) => c],
 ];
 
-const VIOLET = "#8b5cf6";
+/** What everything was designed in — and what "back" goes back to (`tint.rs` has it too). */
+export const VIOLET = "#8b5cf6";
 
 /** Only this form is set — the core keeps nothing else either. */
 const HEX = /^#[0-9a-f]{6}$/i;
