@@ -92,16 +92,9 @@ export function foldedRows<T extends { transfer: unknown }>(rows: T[], open: boo
   return open ? rows : rows.filter((row) => row.transfer !== null);
 }
 
-/** "Last seen 5 min ago", "… yesterday", "… 3 days ago". */
+/** "Last seen 5 min ago", "… yesterday", "… 3 days ago" — `ago` with the prefix. */
 export function lastSeenText(at: number | undefined, now: number): string {
-  if (at === undefined) return "Offline";
-  const minutes = Math.max(0, Math.floor((now - at) / 60_000));
-  if (minutes < 1) return "Last seen just now";
-  if (minutes < 60) return `Last seen ${minutes} min ago`;
-  const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `Last seen ${hours} h ago`;
-  const days = Math.floor(hours / 24);
-  return days === 1 ? "Last seen yesterday" : `Last seen ${days} days ago`;
+  return at === undefined ? "Offline" : `Last seen ${ago(at, now)}`;
 }
 
 /** "42 min", "1 h 5 min" since a moment in ms. */

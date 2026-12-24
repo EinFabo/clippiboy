@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { ago, foldedRows, friendStatus, groupFriends, pendingCount, pendingRows, presenceText } from "./friendsList.ts";
+import { ago, foldedRows, friendStatus, groupFriends, lastSeenText, pendingCount, pendingRows, presenceText } from "./friendsList.ts";
 import type { FriendPending, FriendPresence, FriendUser, Transfer } from "./types.ts";
 
 const user = (id: string, displayName: string): FriendUser => ({
@@ -114,4 +114,14 @@ test("busy alone, a status, or plain online", () => {
 test("offline reads when they were last seen", () => {
   assert.equal(presenceText(null, T0 - 3 * 3_600_000, T0).text, "Last seen 3 h ago");
   assert.equal(presenceText(undefined, undefined, T0).text, "Offline");
+});
+
+test("last seen reads like ago, with its prefix", () => {
+  const min = 60_000;
+  assert.equal(lastSeenText(T0 - 20_000, T0), "Last seen just now");
+  assert.equal(lastSeenText(T0 - 5 * min, T0), "Last seen 5 min ago");
+  assert.equal(lastSeenText(T0 - 2 * 60 * min, T0), "Last seen 2 h ago");
+  assert.equal(lastSeenText(T0 - 30 * 60 * min, T0), "Last seen yesterday");
+  assert.equal(lastSeenText(T0 - 3 * 24 * 60 * min, T0), "Last seen 3 days ago");
+  assert.equal(lastSeenText(undefined, T0), "Offline");
 });
