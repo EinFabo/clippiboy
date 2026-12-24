@@ -1,4 +1,5 @@
 import type { DiscordLimit } from "./types.ts";
+import { planExport } from "./exportPlan.ts";
 
 /** What Discord takes per file, by account (setting "Discord upload limit"). */
 export const DISCORD_LIMITS: Record<DiscordLimit, { label: string; mb: number }> = {
@@ -14,4 +15,17 @@ export const DISCORD_LIMITS: Record<DiscordLimit, { label: string; mb: number }>
  */
 export function discordMb(limit: DiscordLimit | undefined): number {
   return Math.floor((DISCORD_LIMITS[limit ?? "free"] ?? DISCORD_LIMITS.free).mb * 0.95);
+}
+
+/**
+ * Whether a clip cannot get under `mb` even at the export's floor — the core
+ * then encodes it anyway, larger than asked, and Discord refuses the file. A
+ * screenshot always fits (it is shrunk as a picture, not encoded).
+ */
+export function discordTooLong(
+  clip: { durationMs: number; width: number; height: number; screenshot?: boolean },
+  mb: number,
+): boolean {
+  if (clip.screenshot) return false;
+  return planExport(clip, mb * 1024 * 1024).tooLong;
 }
