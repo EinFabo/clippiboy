@@ -288,14 +288,12 @@ fn vendor_of(activate: &IMFActivate) -> Option<String> {
 }
 
 fn vendor_to_encoder(vendor: &str) -> Option<EncoderId> {
-    [
-        (crate::gpu::VENDOR_NVIDIA, EncoderId::Nvenc),
-        (crate::gpu::VENDOR_AMD, EncoderId::Amf),
-        (crate::gpu::VENDOR_INTEL, EncoderId::Qsv),
-    ]
-    .into_iter()
-    .find(|(id, _)| vendor.contains(&vendor_tag(*id)))
-    .map(|(_, encoder)| encoder)
+    // The vendor ids as `gpu::vendor_for` holds them.
+    [EncoderId::Nvenc, EncoderId::Amf, EncoderId::Qsv]
+        .into_iter()
+        .find(|encoder| {
+            crate::gpu::vendor_for(*encoder).is_some_and(|id| vendor.contains(&vendor_tag(id)))
+        })
 }
 
 /// What the driver calls this transform, for the log.
