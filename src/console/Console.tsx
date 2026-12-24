@@ -49,6 +49,7 @@ import {
   Volume,
   clock,
   jump,
+  useVolume,
 } from "@/components/ui/PlayerControls";
 import { AudioPanel, useLevelBars } from "./Audio";
 import { Offers } from "./Offers";
@@ -1427,8 +1428,7 @@ function ClipStage({
   const [playing, setPlaying] = useState(false);
   const [time, setTime] = useState(0);
   const [duration, setDuration] = useState(0);
-  const [volume, setVolume] = useState(1);
-  const [muted, setMuted] = useState(false);
+  const volume = useVolume();
   // A file refused before its folder was granted is asked for again once the
   // grant is in (`useGrants`), under a fresh address — without reopening.
   const grants = useGrants();
@@ -1479,8 +1479,8 @@ function ClipStage({
   // als im Fenster, wo `useClipMix` die getrennten Spuren mitzieht.
   useEffect(() => {
     const element = video.current;
-    if (element) element.volume = muted ? 0 : volume;
-  }, [volume, muted]);
+    if (element) element.volume = volume.value;
+  }, [volume.value]);
 
   const toggle = useCallback(() => {
     const element = video.current;
@@ -1520,7 +1520,7 @@ function ClipStage({
       if (event.key === " " || event.key.toLowerCase() === "k") toggle();
       else if (event.key === "ArrowRight") jump(element, element.currentTime + 5);
       else if (event.key === "ArrowLeft") jump(element, element.currentTime - 5);
-      else if (event.key.toLowerCase() === "m") setMuted((m) => !m);
+      else if (event.key.toLowerCase() === "m") volume.toggle();
       else return;
       event.preventDefault();
     };
@@ -1591,7 +1591,7 @@ function ClipStage({
               }}
               onLoadedMetadata={(e) => {
                 setDuration(e.currentTarget.duration);
-                e.currentTarget.volume = muted ? 0 : volume;
+                e.currentTarget.volume = volume.value;
               }}
               onEnded={(e) => {
                 setPlaying(false);
@@ -1625,12 +1625,9 @@ function ClipStage({
               <span ref={clockLabel}>{clock(time)}</span> / {clock(duration)}
             </span>
             <Volume
-              value={muted ? 0 : volume}
-              onChange={(v) => {
-                setVolume(v);
-                setMuted(v === 0);
-              }}
-              onToggleMute={() => setMuted((m) => !m)}
+              value={volume.value}
+              onChange={volume.set}
+              onToggleMute={volume.toggle}
             />
           </div>
         )}
