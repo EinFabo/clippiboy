@@ -206,21 +206,108 @@ pub struct CamChain<'a> {
     pub video_start_us: i64,
 }
 
+/// One cam input's picture, up to the pad `label`: moved to its time, cut at
+/// the clip's end, cropped for a circle, mirrored if asked, scaled to `rect`
+/// with room for the mask. The clip's and the recording's burn-in both.
+pub(crate) fn cam_chain(
+    input: usize,
+    timing: &CamTiming,
+    cam: (u32, u32),
+    layout: &CamLayout,
+    rect: Rect,
+    label: &str,
+) -> String {
+    let mut chain = format!(
+        "[{input}:v]setpts=PTS+{:.6}/TB,trim=end={:.6}",
+        timing.shift_s, timing.end_s
+    );
+    if let Some(crop) = cam_crop(cam, layout.shape) {
+        chain += &format!(",crop={}:{}:{}:{}", crop.w, crop.h, crop.x, crop.y);
+    }
+    if layout.mirror {
+        chain += ",hflip";
+    }
+    chain + &format!(",scale={}:{},format=yuva420p[{label}]", rect.w, rect.h)
+}
+
+/// How a burn-in's ffmpeg line starts: quiet, with progress, and the clean
+/// picture as input 0.
+pub(crate) fn burn_in_head(hwaccel: bool, clean: &Path) -> Vec<String> {
+    let mut args: Vec<String> = [
+        "-y",
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-progress",
+        "pipe:1",
+        "-nostats",
+    ]
+    .into_iter()
+    .map(String::from)
+    .collect();
+    if hwaccel {
+        args.extend(["-hwaccel".into(), "d3d11va".into()]);
+    }
+    args.extend([
+        "-threads".into(),
+        "4".into(),
+        "-i".into(),
+        clean.to_string_lossy().into_owned(),
+    ]);
+    args
+}
+
+/// How a burn-in's ffmpeg line ends: the `graph` (ending in `[v]`), every
+/// sound track copied, the encoder at save speed, `length_ms` long.
+pub(crate) fn burn_in_tail(
+    graph: String,
+    encoder: EncoderId,
+    quality: u32,
+    gop: u32,
+    length_ms: u64,
+    output: &Path,
+) -> Vec<String> {
+    let mut args: Vec<String> = vec![
+        "-filter_complex_threads".into(),
+        "2".into(),
+        "-filter_complex".into(),
+        graph,
+    ];
+    args.extend(
+        ["-map", "[v]", "-map", "0:a?", "-c:a", "copy"]
+            .into_iter()
+            .map(String::from),
+    );
+    args.extend(crate::edit::video_args_at(
+        encoder,
+        quality,
+        crate::edit::Speed::Save,
+    ));
+    // No `-avoid_negative_ts make_zero` (SAVE-7): it moved the picture later
+    // by the AAC priming (and by x264's B-frame delay) and dropped the sound's
+    // edit list, so the clip's track and its stored tracks no longer started
+    // together — every save after put the picture 21–66 ms behind the sound.
+    args.extend([
+        "-g".into(),
+        gop.max(1).to_string(),
+        "-t".into(),
+        format!("{:.3}", length_ms as f64 / 1000.0),
+        output.to_string_lossy().into_owned(),
+    ]);
+    args
+}
+
 /// The video graph, ending in `[v]`. Only numbers Rust worked out go in.
 pub fn cam_filter(chain: &CamChain) -> String {
     let rect = cam_rect(chain.frame, &chain.layout);
-    let mut cam = format!(
-        "[{}:v]setpts=PTS+{:.6}/TB,trim=end={:.6}",
-        chain.cam_input, chain.timing.shift_s, chain.timing.end_s
+    let mut graph = cam_chain(
+        chain.cam_input,
+        &chain.timing,
+        chain.cam,
+        &chain.layout,
+        rect,
+        "cam",
     );
-    if let Some(crop) = cam_crop(chain.cam, chain.layout.shape) {
-        cam += &format!(",crop={}:{}:{}:{}", crop.w, crop.h, crop.x, crop.y);
-    }
-    if chain.layout.mirror {
-        cam += ",hflip";
-    }
-    cam += &format!(",scale={}:{},format=yuva420p[cam]", rect.w, rect.h);
-    let mut graph = cam;
     let mut overlaid = "cam";
     if let Some(mask) = chain.mask_input {
         graph += &format!(
@@ -449,27 +536,7 @@ pub fn composite_arguments(job: &CompositeJob) -> Vec<String> {
         job.start_ms,
         job.length_ms,
     );
-    let mut args: Vec<String> = [
-        "-y",
-        "-hide_banner",
-        "-loglevel",
-        "error",
-        "-progress",
-        "pipe:1",
-        "-nostats",
-    ]
-    .into_iter()
-    .map(String::from)
-    .collect();
-    if job.hwaccel {
-        args.extend(["-hwaccel".into(), "d3d11va".into()]);
-    }
-    args.extend([
-        "-threads".into(),
-        "4".into(),
-        "-i".into(),
-        job.clip.to_string_lossy().into_owned(),
-    ]);
+    let mut args = burn_in_head(job.hwaccel, job.clip);
     if let Some(seek) = timing.seek_s {
         args.extend(["-ss".into(), format!("{seek:.6}")]);
     }
@@ -494,33 +561,14 @@ pub fn composite_arguments(job: &CompositeJob) -> Vec<String> {
         gaps_ms: job.gaps_ms,
         video_start_us: job.video_start_us,
     });
-    args.extend([
-        "-filter_complex_threads".into(),
-        "2".into(),
-        "-filter_complex".into(),
+    args.extend(burn_in_tail(
         graph,
-    ]);
-    args.extend(
-        ["-map", "[v]", "-map", "0:a?", "-c:a", "copy"]
-            .into_iter()
-            .map(String::from),
-    );
-    args.extend(crate::edit::video_args_at(
         job.encoder,
         job.quality,
-        crate::edit::Speed::Save,
+        job.gop,
+        job.length_ms,
+        job.output,
     ));
-    // No `-avoid_negative_ts make_zero` (SAVE-7): it moved the picture later
-    // by the AAC priming (and by x264's B-frame delay) and dropped the sound's
-    // edit list, so the clip's track and its stored tracks no longer started
-    // together — every save after put the picture 21–66 ms behind the sound.
-    args.extend([
-        "-g".into(),
-        job.gop.max(1).to_string(),
-        "-t".into(),
-        format!("{:.3}", job.length_ms as f64 / 1000.0),
-        job.output.to_string_lossy().into_owned(),
-    ]);
     args
 }
 

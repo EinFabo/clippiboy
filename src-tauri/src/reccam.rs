@@ -497,27 +497,7 @@ pub struct BurnIn<'a> {
 /// segment, each letting the game through once it ends, every sound track
 /// copied as it is.
 pub fn recording_arguments(job: &BurnIn) -> Vec<String> {
-    let mut args: Vec<String> = [
-        "-y",
-        "-hide_banner",
-        "-loglevel",
-        "error",
-        "-progress",
-        "pipe:1",
-        "-nostats",
-    ]
-    .into_iter()
-    .map(String::from)
-    .collect();
-    if job.hwaccel {
-        args.extend(["-hwaccel".into(), "d3d11va".into()]);
-    }
-    args.extend([
-        "-threads".into(),
-        "4".into(),
-        "-i".into(),
-        job.clean.to_string_lossy().into_owned(),
-    ]);
+    let mut args = crate::composite::burn_in_head(job.hwaccel, job.clean);
     for segment in job.segments {
         if let Some(seek) = segment.timing.seek_s {
             args.extend(["-ss".into(), format!("{seek:.6}")]);
@@ -553,20 +533,14 @@ pub fn recording_arguments(job: &BurnIn) -> Vec<String> {
     }
     let mut base = "0:v".to_string();
     for (i, segment) in job.segments.iter().enumerate() {
-        let mut cam = format!(
-            "[{}:v]setpts=PTS+{:.6}/TB,trim=end={:.6}",
+        parts.push(crate::composite::cam_chain(
             i + 1,
-            segment.timing.shift_s,
-            segment.timing.end_s
-        );
-        if let Some(crop) = crate::composite::cam_crop(segment.cam, job.layout.shape) {
-            cam += &format!(",crop={}:{}:{}:{}", crop.w, crop.h, crop.x, crop.y);
-        }
-        if job.layout.mirror {
-            cam += ",hflip";
-        }
-        cam += &format!(",scale={}:{},format=yuva420p[cam{i}]", rect.w, rect.h);
-        parts.push(cam);
+            &segment.timing,
+            segment.cam,
+            &job.layout,
+            rect,
+            &format!("cam{i}"),
+        ));
         let mut overlaid = format!("cam{i}");
         if job.mask.is_some() {
             parts.push(format!("[cam{i}][mask{i}]alphamerge[camm{i}]"));
@@ -583,33 +557,14 @@ pub fn recording_arguments(job: &BurnIn) -> Vec<String> {
         ));
         base = out;
     }
-    args.extend([
-        "-filter_complex_threads".into(),
-        "2".into(),
-        "-filter_complex".into(),
+    args.extend(crate::composite::burn_in_tail(
         parts.join(";"),
-    ]);
-    args.extend(
-        ["-map", "[v]", "-map", "0:a?", "-c:a", "copy"]
-            .into_iter()
-            .map(String::from),
-    );
-    args.extend(crate::edit::video_args_at(
         job.encoder,
         job.quality,
-        crate::edit::Speed::Save,
+        job.gop,
+        job.length_ms,
+        job.output,
     ));
-    // No `-avoid_negative_ts make_zero` (SAVE-7): it moved the picture later
-    // by the AAC priming (and by x264's B-frame delay) and dropped the sound's
-    // edit list, so the clip's track and its stored tracks no longer started
-    // together — every save after put the picture 21–66 ms behind the sound.
-    args.extend([
-        "-g".into(),
-        job.gop.max(1).to_string(),
-        "-t".into(),
-        format!("{:.3}", job.length_ms as f64 / 1000.0),
-        job.output.to_string_lossy().into_owned(),
-    ]);
     args
 }
 
