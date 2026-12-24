@@ -1068,21 +1068,68 @@ fn note_cam_applied(clip_id: &str, cam: &CamInputs, plan: &RenderPlan, target: &
 pub(crate) fn move_across(from: &Path, to: &Path) -> std::io::Result<()> {
     match std::fs::rename(from, to) {
         Err(err) if err.kind() == std::io::ErrorKind::CrossesDevices => {
-            let part = move_part(to);
-            if let Err(err) = std::fs::copy(from, &part).and_then(|_| std::fs::rename(&part, to)) {
-                let _ = std::fs::remove_file(&part);
-                return Err(err);
-            }
-            // From here on the copy is the one that counts. If the source will
-            // not go, it stays behind as a leftover — annoying, not fatal, and
-            // above all not a reason to fail the move.
-            if let Err(err) = std::fs::remove_file(from) {
-                log::warn!("'{}' stayed behind after the move: {err}", from.display());
-            }
-            Ok(())
+            copy_across(from, to, false)
         }
         other => other,
     }
+}
+
+/// [`move_across`] for a file the user sees, whose record follows the move:
+/// across drives it fails rather than leave the source behind. A clip open
+/// in a player (read shared, delete not) copied to its game folder left a
+/// full second copy nobody tracked, and an old thumbnail stayed in the clip
+/// folder for good. Failing, the file stays where its record says, and the
+/// next try may well work.
+pub(crate) fn move_strictly(from: &Path, to: &Path) -> std::io::Result<()> {
+    match std::fs::rename(from, to) {
+        Err(err) if err.kind() == std::io::ErrorKind::CrossesDevices => copy_across(from, to, true),
+        other => other,
+    }
+}
+
+/// The copy half of a move to another drive: into [`move_part`], renamed onto
+/// `to`, the source removed. `strict`: only for a source that can be
+/// removed — asked before copying, and should it still refuse afterwards,
+/// the copy goes again and the move fails.
+fn copy_across(from: &Path, to: &Path, strict: bool) -> std::io::Result<()> {
+    if strict {
+        deletable(from)?;
+    }
+    let part = move_part(to);
+    if let Err(err) = std::fs::copy(from, &part).and_then(|_| std::fs::rename(&part, to)) {
+        let _ = std::fs::remove_file(&part);
+        return Err(err);
+    }
+    if let Err(err) = std::fs::remove_file(from) {
+        if strict {
+            let _ = std::fs::remove_file(to);
+            return Err(err);
+        }
+        // From here on the copy is the one that counts. If the source will
+        // not go, it stays behind as a leftover — annoying, not fatal, and
+        // above all not a reason to fail the move.
+        log::warn!("'{}' stayed behind after the move: {err}", from.display());
+    }
+    Ok(())
+}
+
+/// May `path` be deleted right now? Opening it for deletion, sharing
+/// everything, fails while another program holds it without delete sharing.
+#[cfg(windows)]
+fn deletable(path: &Path) -> std::io::Result<()> {
+    use std::os::windows::fs::OpenOptionsExt;
+    const DELETE: u32 = 0x0001_0000;
+    const SHARE_ALL: u32 = 0x7; // read, write, delete
+    std::fs::OpenOptions::new()
+        .access_mode(DELETE)
+        .share_mode(SHARE_ALL)
+        .open(path)
+        .map(drop)
+}
+
+#[cfg(not(windows))]
+fn deletable(_path: &Path) -> std::io::Result<()> {
+    Ok(())
 }
 
 /// `<target name>.<pid>.clippiboy-move.part`: where [`move_across`] copies to.
@@ -1929,6 +1976,37 @@ pub fn repair(library: &Mutex<Option<crate::clips::Library>>) -> usize {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    /// A file held open without delete sharing (a player, Explorer's
+    /// preview) is not copied across and left behind by a strict move: the
+    /// copy branch gives up before copying, and nothing new appears.
+    #[cfg(windows)]
+    #[test]
+    fn a_strict_copy_across_leaves_a_held_file_where_it_is() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = std::env::temp_dir().join(format!("clippiboy-strict-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let from = dir.join("clip.mp4");
+        let to = dir.join("moved.mp4");
+        std::fs::write(&from, b"clip").unwrap();
+        let held = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(1) // read only: no delete
+            .open(&from)
+            .unwrap();
+        assert!(copy_across(&from, &to, true).is_err());
+        assert!(!to.exists() && from.is_file());
+        // Not strict, as the stores move: the copy counts, the source stays.
+        assert!(copy_across(&from, &to, false).is_ok());
+        assert!(to.is_file() && from.is_file());
+        std::fs::remove_file(&to).unwrap();
+        drop(held);
+        assert!(copy_across(&from, &to, true).is_ok());
+        assert_eq!(std::fs::read(&to).unwrap(), b"clip");
+        assert!(!from.exists());
+        assert!(!move_part(&to).exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     /// Facecam #9: the cam's mask goes however the save ends.
     #[test]

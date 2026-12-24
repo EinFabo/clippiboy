@@ -313,28 +313,40 @@ fn free_name(dir: &Path, name: &str) -> Option<PathBuf> {
     None
 }
 
-/// Held while a free name is picked and taken. Two files of one name put in
-/// one folder at once (deletes run four at a time, two received copies of
-/// one clip) picked the same free name, and the second rename replaced the
-/// first file. Held for one try at a time, never across the waits between.
+/// Held while a free name is picked and reserved. Two files of one name put
+/// in one folder at once (deletes run four at a time, two received copies
+/// of one clip) picked the same free name, and the second rename replaced
+/// the first file. Held only for the pick, never through a move (a copy to
+/// another drive takes minutes) nor across the waits between tries.
 static NAMES: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
 
-/// Puts a file into `dir` under `name`, or a numbered one when that is taken:
-/// picks the free name and runs `put` onto it under one lock. Returns where
-/// it went; `AlreadyExists` when there is no free name.
+/// Puts a file into `dir` under `name`, or a numbered one when that is taken.
+/// The free name is picked and reserved with an empty placeholder under one
+/// lock; `put` then moves the file onto it (a rename replaces it) outside the
+/// lock, and the placeholder goes again when `put` fails. Returns where it
+/// went; `AlreadyExists` when there is no free name.
 pub(crate) fn claim_free(
     dir: &Path,
     name: &str,
     put: impl FnOnce(&Path) -> std::io::Result<()>,
 ) -> std::io::Result<PathBuf> {
-    let _names = NAMES.lock();
-    let target = free_name(dir, name).ok_or_else(|| {
-        std::io::Error::new(
-            std::io::ErrorKind::AlreadyExists,
-            "there is no free name for it in its folder",
-        )
-    })?;
-    put(&target).map(|()| target)
+    let target = {
+        let _names = NAMES.lock();
+        let target = free_name(dir, name).ok_or_else(|| {
+            std::io::Error::new(
+                std::io::ErrorKind::AlreadyExists,
+                "there is no free name for it in its folder",
+            )
+        })?;
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&target)?;
+        target
+    };
+    put(&target).map(|()| target.clone()).inspect_err(|_| {
+        let _ = std::fs::remove_file(&target);
+    })
 }
 
 /// Runs `op` until it works, `attempts` times at most (once at least),
@@ -365,7 +377,7 @@ pub(crate) fn patiently<T>(
 /// it went.
 fn move_file(from: &Path, dir: &Path, name: &str) -> Result<PathBuf, String> {
     patiently(5, 40, || {
-        claim_free(dir, name, |target| crate::edit::move_across(from, target))
+        claim_free(dir, name, |target| crate::edit::move_strictly(from, target))
     })
     .map_err(|err| {
         format!(
@@ -638,6 +650,23 @@ mod tests {
         assert_eq!(free_name(&dir, "x.mp4"), None);
         let err = claim_free(&dir, "x.mp4", |_| Ok(())).unwrap_err();
         assert_eq!(err.kind(), std::io::ErrorKind::AlreadyExists);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The name is held by a placeholder while the file goes there, so the
+    /// lock is not held through a copy; a move that fails leaves nothing.
+    #[test]
+    fn a_failed_put_leaves_no_placeholder() {
+        let dir = scratch("placeholder");
+        let err = claim_free(&dir, "a.mp4", |target| {
+            assert!(target.is_file(), "reserved while it goes there");
+            let free = NAMES.try_lock_for(std::time::Duration::from_secs(5));
+            assert!(free.is_some(), "not under the lock");
+            Err(std::io::Error::other("held"))
+        })
+        .unwrap_err();
+        assert_eq!(err.to_string(), "held");
+        assert!(!dir.join("a.mp4").exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

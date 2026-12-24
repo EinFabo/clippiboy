@@ -139,10 +139,11 @@ pub fn migrate(library: &parking_lot::Mutex<Option<Library>>) -> usize {
 }
 
 /// Moving across drive boundaries: the clip folder likes to sit on a different
-/// disk than `%APPDATA%`, and `rename` fails there. Copies only then — a
-/// picture held open fails the move and stays where the record points.
+/// disk than `%APPDATA%`, and `rename` fails there. Copies only then, and
+/// strictly (`edit::move_strictly`) — a picture held open fails the move on
+/// either drive and stays where the record points.
 fn move_file(from: &Path, to: &Path) -> Result<(), String> {
-    crate::edit::move_across(from, to).map_err(|e| e.to_string())
+    crate::edit::move_strictly(from, to).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
