@@ -2,7 +2,9 @@ import { useEffect, useState } from "react";
 import { create } from "zustand";
 import { cn } from "@/lib/cn";
 import { megabytes, shareApi, useOutbox, useShare } from "@/lib/share";
-import { FROM_THIS_PC, waitingLine, waitingTotal } from "@/lib/waiting";
+import { FROM_THIS_PC, answerLeftText, waitingLine, waitingTotal } from "@/lib/waiting";
+import { useAnswerLeft } from "@/lib/offerClock";
+import { noun } from "@/lib/transferRows";
 import { missedDetail, missedLine, noteMissed, shownMissed } from "@/lib/missedSends";
 import { shownName, useStreamer } from "@/lib/streamer";
 import type { Transfer } from "@/lib/types";
@@ -116,6 +118,16 @@ function Missed({ transfer: t, onError }: { transfer: Transfer; onError: (text: 
   );
 }
 
+/** How long the offer still waits for an answer — as on the Friends page. */
+function AnswerLeft({ id }: { id: string }) {
+  const left = useAnswerLeft(id);
+  return (
+    <span className={cn("mr-auto text-xs tabular-nums", left <= 10 ? "text-live" : "text-ink-muted")}>
+      {answerLeftText(left)}
+    </span>
+  );
+}
+
 function Offer({ transfer: t, onError }: { transfer: Transfer; onError: (text: string) => void }) {
   const [busy, setBusy] = useState(false);
   const streamer = useStreamer((s) => s.active);
@@ -125,7 +137,7 @@ function Offer({ transfer: t, onError }: { transfer: Transfer; onError: (text: s
     action.catch((err) => onError(String(err))).finally(() => setBusy(false));
   };
   const share = t.size > 0 ? t.moved / t.size : 0;
-  const what = t.screenshot ? "a screenshot" : t.recording ? "a recording" : "a clip";
+  const what = `a ${noun(t)}`;
 
   return (
     <div className="cb-glass rounded-[18px] px-4 py-3.5">
@@ -137,7 +149,8 @@ function Offer({ transfer: t, onError }: { transfer: Transfer; onError: (text: s
         {t.game && ` · ${t.game}`}
       </p>
       {t.stage === "asking" ? (
-        <div className="mt-3 flex justify-end gap-2">
+        <div className="mt-3 flex items-center justify-end gap-2">
+          <AnswerLeft id={t.id} />
           <button
             disabled={busy}
             onClick={() => run(shareApi.decline(t.id))}
