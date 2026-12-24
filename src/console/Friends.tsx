@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { cn } from "@/lib/cn";
 import { canReceive, friendsApi, presenceText, useFriends } from "@/lib/friends";
 import { groupFriends } from "@/lib/friendsList";
+import { friendPickRows } from "@/lib/sendPicker";
 import { clipName } from "@/lib/format";
 import { newClipsLine } from "@/lib/inbox";
 import { fromThisPc } from "@/lib/waiting";
@@ -241,12 +242,16 @@ function Row({
  * outbox and leaves this PC once they are back.
  */
 export function SendTo({ clip, onSend, onClose }: { clip: Clip; onSend: (clip: Clip, friend: FriendUser) => void; onClose: () => void }) {
-  const { signedIn, lists, presence } = useFriends();
+  const { signedIn, lists, presence, lastSeen } = useFriends();
+  const { favorites } = useFriendsConfig();
   const streamer = useStreamer((s) => s.active);
   const down = useServerDown();
   const reach = friendsReach({ signedIn, down, friends: lists.friends.length });
-  const reachable = lists.friends.filter((f) => canReceive(presence[f.id]));
-  const later = lists.friends.filter((f) => !canReceive(presence[f.id]));
+  // The app picker's order: favorites first, playing before online, the busy
+  // ones after those, then the offline ones by when they were last seen.
+  const rows = friendPickRows(lists.friends, presence, lastSeen, favorites);
+  const reachable = rows.online.filter((row) => row.reachable).map((row) => row.friend);
+  const later = [...rows.online.filter((row) => !row.reachable).map((row) => row.friend), ...rows.offline];
   return (
     <div data-nav-region data-nav-trap className="absolute inset-0 z-10 flex flex-col rounded-inner bg-black/85 p-2 backdrop-blur-md">
       <div className="flex items-center justify-between px-1 pb-1">
