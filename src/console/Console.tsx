@@ -1561,7 +1561,7 @@ function ClipStage({
       {/* `min()` aus beidem: die Pixelgrenze wächst mit dem Zoom mit, der
           Prozentsatz hält die Karte trotzdem im Bild. */}
       <div className="cb-glass flex h-full w-full max-w-[min(1180px,92%)] flex-col overflow-hidden rounded-card">
-        <div data-nav-row className="grid min-h-0 flex-1 place-items-center bg-black/70 p-2">
+        <div data-nav-row className="grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)] place-items-center bg-black/70 p-2">
           {clip.screenshot ? (
             <img
               src={src}
