@@ -689,6 +689,7 @@ fn load() -> Vec<Entry> {
 }
 
 /// The file as written; anything unreadable is an empty list, never a crash.
+#[cfg(test)]
 fn parse(text: &str) -> Vec<Entry> {
     crate::config::parse_json::<Stored>(text, FILE).entries
 }

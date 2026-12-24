@@ -35,7 +35,7 @@ pub fn free_bytes(dir: &Path) -> Option<u64> {
     use windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
 
     let path = existing(dir)?;
-    let wide = crate::winutil::wide(&path);
+    let wide = crate::winutil::wide(path);
     let mut free: u64 = 0;
     // The first of the three numbers, not the third: what is free **to this
     // user**. On a drive with a quota the two differ, and the one that decides
@@ -59,7 +59,7 @@ pub fn volume_of(dir: &Path) -> Option<std::path::PathBuf> {
     use windows::Win32::Storage::FileSystem::GetVolumePathNameW;
 
     let path = existing(dir)?;
-    let wide = crate::winutil::wide(&path);
+    let wide = crate::winutil::wide(path);
     let mut root = vec![0u16; wide.len().max(4) + 1];
     unsafe { GetVolumePathNameW(PCWSTR(wide.as_ptr()), &mut root) }.ok()?;
     let len = root.iter().position(|&c| c == 0)?;

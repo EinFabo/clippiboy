@@ -166,7 +166,7 @@ fn capture_item(
         }
         TargetKind::Window => {
             let id = id.ok_or_else(|| "no window selected".to_string())?;
-            let handle = crate::capture::parse_window_id(&id)
+            let handle = crate::capture::parse_window_id(id)
                 .ok_or_else(|| format!("unusable window id: {id}"))?;
             if handle == 0 {
                 return Err("The selected window is no longer open.".into());
