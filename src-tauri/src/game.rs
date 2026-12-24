@@ -429,42 +429,23 @@ fn covers_monitor_rule(rect: [i32; 4], monitor: [i32; 4], zoomed: bool, style: u
 
 #[cfg(windows)]
 mod win {
-    use windows::Win32::Foundation::{CloseHandle, HWND, MAX_PATH, RECT};
+    use windows::Win32::Foundation::{CloseHandle, HWND, RECT};
     use windows::Win32::Graphics::Gdi::{
         GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITORINFOEXW, MONITOR_DEFAULTTONEAREST,
     };
     use windows::Win32::System::Threading::{
-        GetExitCodeProcess, OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
-        PROCESS_QUERY_LIMITED_INFORMATION,
+        GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
         GetForegroundWindow, GetWindowLongW, GetWindowRect, GetWindowTextLengthW, GetWindowTextW,
         GetWindowThreadProcessId, IsZoomed, GWL_STYLE,
     };
 
-    /// A process's full exe path, reduced to the file name.
-    ///
-    /// `QueryFullProcessImageNameW` gets by with
-    /// `PROCESS_QUERY_LIMITED_INFORMATION` and therefore works for games running
-    /// as administrator too — unlike the `GetModuleBaseNameW` route in
-    /// `audio/devices.rs`, which additionally needs `PROCESS_VM_READ`.
+    /// A process's full exe path, reduced to the file name. Works for games
+    /// running as administrator too (`winutil::image_path`).
     fn exe_name(pid: u32) -> Option<String> {
-        unsafe {
-            let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
-            let mut buf = [0u16; MAX_PATH as usize];
-            let mut len = buf.len() as u32;
-            let result = QueryFullProcessImageNameW(
-                handle,
-                PROCESS_NAME_WIN32,
-                windows::core::PWSTR(buf.as_mut_ptr()),
-                &mut len,
-            );
-            let _ = CloseHandle(handle);
-            result.ok()?;
-
-            let path = String::from_utf16_lossy(&buf[..len as usize]);
-            path.rsplit(['\\', '/']).next().map(|s| s.to_string())
-        }
+        let path = crate::winutil::image_path(pid)?;
+        Some(crate::winutil::file_name(&path).to_string())
     }
 
     fn window_title(hwnd: HWND) -> String {

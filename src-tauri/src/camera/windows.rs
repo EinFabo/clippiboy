@@ -13,13 +13,10 @@ use ::windows::Win32::Devices::DeviceAndDriverInstallation::{
     CM_NOTIFY_FILTER, CM_NOTIFY_FILTER_0, CM_NOTIFY_FILTER_0_2,
     CM_NOTIFY_FILTER_TYPE_DEVICEINTERFACE, CR_SUCCESS, HCMNOTIFICATION,
 };
-use ::windows::Win32::Foundation::{CloseHandle, BOOL, E_FAIL};
+use ::windows::Win32::Foundation::E_FAIL;
 use ::windows::Win32::Media::KernelStreaming::KSCATEGORY_VIDEO_CAMERA;
 use ::windows::Win32::Media::MediaFoundation::*;
 use ::windows::Win32::System::Com::{CoInitializeEx, CoTaskMemFree, COINIT_MULTITHREADED};
-use ::windows::Win32::System::Threading::{
-    OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
-};
 use parking_lot::Mutex;
 
 use super::{
@@ -485,18 +482,7 @@ pub fn holder(device: &CameraDevice) -> Option<String> {
 }
 
 unsafe fn process_name(pid: u32) -> Option<String> {
-    let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, BOOL(0), pid).ok()?;
-    let mut buf = [0u16; 1024];
-    let mut len = buf.len() as u32;
-    let named = QueryFullProcessImageNameW(
-        process,
-        PROCESS_NAME_WIN32,
-        PWSTR(buf.as_mut_ptr()),
-        &mut len,
-    );
-    let _ = CloseHandle(process);
-    named.ok()?;
-    let path = String::from_utf16_lossy(&buf[..len as usize]);
+    let path = crate::winutil::image_path(pid)?;
     std::path::Path::new(&path)
         .file_stem()
         .map(|s| s.to_string_lossy().into_owned())
