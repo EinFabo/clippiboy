@@ -4,6 +4,7 @@ import { Card } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
 import { cn } from "@/lib/cn";
 import { api, inTauri } from "@/lib/ipc";
+import { sourceTrouble } from "@/lib/audioRows";
 
 /** How the core's note for a microphone Windows blocks begins
  *  (`audio::MICROPHONE_BLOCKED`): the card then offers the privacy page. */
@@ -34,12 +35,7 @@ export function SourceTrouble({
     })),
   );
 
-  const broken = config.sources.filter(
-    (s) => s.enabled && sourceErrors[s.id],
-  );
-  const odd = config.sources.filter(
-    (s) => s.enabled && !sourceErrors[s.id] && sourceWarnings[s.id],
-  );
+  const { broken, odd } = sourceTrouble(config.sources, sourceErrors, sourceWarnings);
   if (broken.length === 0 && odd.length === 0) return null;
 
   const severe = broken.length > 0;

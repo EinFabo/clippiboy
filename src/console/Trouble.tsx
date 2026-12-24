@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
-import { listen } from "@tauri-apps/api/event";
-import { inTauri } from "@/lib/ipc";
+import { events, inTauri } from "@/lib/ipc";
+import { sourceTrouble } from "@/lib/audioRows";
 import { sameRecord } from "@/lib/same";
 import type { AudioSource, EngineStatus } from "@/lib/types";
 
@@ -39,12 +39,12 @@ export function useAudioTrouble() {
   useEffect(() => {
     if (!inTauri) return;
     const offs = [
-      listen<Record<string, string>>("audio-errors", (e) =>
+      events.onAudioErrors((next) =>
         // Keep the old object when nothing changed: the same warnings arrive
         // every second and a new object would re-render the whole console.
-        setErrors((prev) => (sameRecord(prev, e.payload) ? prev : e.payload)),
+        setErrors((prev) => (sameRecord(prev, next) ? prev : next)),
       ),
-      listen<Record<string, string>>("audio-warnings", (e) => setWarnings((prev) => (sameRecord(prev, e.payload) ? prev : e.payload))),
+      events.onAudioWarnings((next) => setWarnings((prev) => (sameRecord(prev, next) ? prev : next))),
     ];
     return () => {
       offs.forEach((off) => void off.then((fn) => fn()));
@@ -77,17 +77,16 @@ export function troubles({
   droppedRecently: number;
 }): Trouble[] {
   const out: Trouble[] = [];
+  const { broken, odd } = sourceTrouble(sources, errors, warnings);
 
   // Eine Quelle, deren Strom gar nicht erst anläuft. Die Spur wird trotzdem
   // geschrieben und ist dann still — das merkt man beim Anschauen, also Stunden
   // zu spät.
-  for (const source of sources) {
-    if (source.enabled && errors[source.id]) {
-      out.push({
-        severe: true,
-        text: `${source.label} is not recording — its track stays silent in the clip`,
-      });
-    }
+  for (const source of broken) {
+    out.push({
+      severe: true,
+      text: `${source.label} is not recording — its track stays silent in the clip`,
+    });
   }
 
   if (status.screenFallback) {
@@ -100,10 +99,8 @@ export function troubles({
   // Quellen, die laufen, aber nicht das aufnehmen, was ihr Name verspricht. Der
   // Satz kommt vom Kern und schließt an den Namen an — genauso setzt ihn das
   // Hauptfenster zusammen (`SourceTrouble`).
-  for (const source of sources) {
-    if (source.enabled && !errors[source.id] && warnings[source.id]) {
-      out.push({ severe: false, text: `${source.label} ${warnings[source.id]}` });
-    }
+  for (const source of odd) {
+    out.push({ severe: false, text: `${source.label} ${warnings[source.id]}` });
   }
 
   if (droppedRecently > 0) {
