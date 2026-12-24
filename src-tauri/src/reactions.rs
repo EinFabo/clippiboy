@@ -231,7 +231,7 @@ pub async fn share_react(
             &received.friend_id,
             &received.offer,
             emoji.as_deref(),
-            now_ms(),
+            crate::model::now_ms(),
         );
         save(&list);
     }
@@ -257,7 +257,13 @@ pub fn came(app: &AppHandle, from: &str, offer: &str, emoji: Option<&str>) {
     let found = crate::clips::with_library(&state.library, |library| {
         let clip_id = library.sent_clip(offer, from).ok().flatten()?;
         let mut clip = library.get(&clip_id).ok().flatten()?;
-        if !react(&mut clip.reactions, from, &name, emoji, now_ms()) {
+        if !react(
+            &mut clip.reactions,
+            from,
+            &name,
+            emoji,
+            crate::model::now_ms(),
+        ) {
             return None;
         }
         match library.set_reactions(&clip.id, &clip.reactions) {
@@ -302,7 +308,11 @@ pub fn relay_failed(app: &AppHandle, reference: &str) {
     let Some(reactions) = app.try_state::<Reactions>() else {
         return;
     };
-    failed(&mut reactions.pending.lock(), reference, now_ms());
+    failed(
+        &mut reactions.pending.lock(),
+        reference,
+        crate::model::now_ms(),
+    );
 }
 
 // --- The loop ---------------------------------------------------------------------
@@ -332,7 +342,7 @@ pub fn start(app: &AppHandle) {
 
 fn tick(app: &AppHandle) {
     let reactions = app.state::<Reactions>();
-    let now = now_ms();
+    let now = crate::model::now_ms();
     let friends: Vec<String> = {
         let mut list = reactions.pending.lock();
         if settle(&mut list, now) {
@@ -404,13 +414,6 @@ fn save(list: &[Pending]) {
     if let Err(err) = crate::config::write_synced(&file, &text) {
         log::warn!("reactions: could not save reactions.json: {err}");
     }
-}
-
-fn now_ms() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as i64)
-        .unwrap_or(0)
 }
 
 #[cfg(test)]

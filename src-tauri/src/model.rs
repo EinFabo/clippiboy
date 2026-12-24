@@ -8,6 +8,14 @@ pub enum DeviceKind {
     Input,
 }
 
+/// Now, in milliseconds since 1970 — how every stamp the app stores counts.
+pub fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_millis() as i64)
+        .unwrap_or(0)
+}
+
 /// A camera Windows lists. `id` is its symbolic link.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

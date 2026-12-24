@@ -492,10 +492,7 @@ fn clean_accents(config: &mut AppConfig) {
 
 pub fn load() -> (AppConfig, Loaded) {
     let dir = data_dir();
-    let stamp_ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|elapsed| elapsed.as_millis() as i64)
-        .unwrap_or(0);
+    let stamp_ms = crate::model::now_ms();
     let (read, loaded) = read_config(&dir, stamp_ms);
     let mut config = match read {
         Some(mut config) => {

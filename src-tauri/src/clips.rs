@@ -532,7 +532,7 @@ impl Library {
     /// Takes a clip out of Recently deleted and back into the library, tags
     /// and all, its file now at `path`. `None` when it is not in there.
     pub fn restore(&self, id: &str, path: &str) -> rusqlite::Result<Option<Clip>> {
-        self.restore_at(id, path, crate::trash::now_ms())
+        self.restore_at(id, path, crate::model::now_ms())
     }
 
     /// [`Self::restore`] at `now` (Unix ms), which the clean-up by age then

@@ -251,7 +251,7 @@ pub fn set_game(app: &AppHandle, game: Option<&str>, playing: bool) {
         if current.as_ref().map(|(name, _)| name.as_str()) == game {
             return;
         }
-        *current = game.map(|name| (name.to_owned(), now_ms()));
+        *current = game.map(|name| (name.to_owned(), crate::model::now_ms()));
     }
     send_presence(app, "presence");
 }
@@ -568,7 +568,7 @@ async fn refresh(app: &AppHandle, announce: bool) -> Result<(), String> {
             .iter()
             .map(|p| p.user.id.as_str())
             .collect();
-        let now = now_ms();
+        let now = crate::model::now_ms();
         for request in lists
             .incoming
             .iter()
@@ -1694,13 +1694,6 @@ fn met_text(names: &[&str]) -> String {
 fn emit(app: &AppHandle) {
     let view = app.state::<Friends>().view.lock().clone();
     let _ = app.emit("friends-state", view);
-}
-
-fn now_ms() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|elapsed| elapsed.as_millis() as i64)
-        .unwrap_or(0)
 }
 
 /// 244 random bits, from the same source `uuid` draws on.
