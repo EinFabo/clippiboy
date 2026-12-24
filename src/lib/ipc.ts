@@ -256,13 +256,13 @@ export const api = {
   /**
    * Write a copy of the clip that comes in under `targetBytes`. The clip itself
    * is not touched — this is a second file wherever the user puts it in the
-   * save dialog the core opens, with `suggestedName` offered. Resolves to the
-   * path written, `null` when the user cancelled.
+   * save dialog the core opens; the core names the file too, from the title
+   * or the file's name (`manual_export_name`). Resolves to the path written,
+   * `null` when the user cancelled.
    */
   exportClip: (
     id: string,
     targetBytes: number,
-    suggestedName: string,
     orientation: "landscape" | "portrait" = "landscape",
     /** The editor's unsaved cam, which a 9:16 export lays out as previewed. */
     facecam: FacecamEdit | null = null,
@@ -270,7 +270,6 @@ export const api = {
     invoke<string | null>("export_clip", {
       id,
       targetBytes: Math.floor(targetBytes),
-      suggestedName,
       orientation,
       facecam,
     }),

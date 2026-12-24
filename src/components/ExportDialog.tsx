@@ -100,7 +100,6 @@ export function ExportDialog({
       const written = await api.exportClip(
         clip.id,
         Math.floor(targetMb * MB),
-        "",
         orientation,
         portrait ? camDraft : null,
       );
