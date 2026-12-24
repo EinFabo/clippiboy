@@ -353,8 +353,7 @@ pub fn view_from(
     };
     // The inverse of `composite::cam_timing`: the composite shows cam time c
     // at clip time c - seek + shift, so c = t + e - video_start.
-    let d = facts.cam_offset_us + cam.delay_ms as i64 * 1000;
-    let e = start_ms as i64 * 1000 - d;
+    let e = crate::composite::cam_skew_us(facts.cam_offset_us, cam.delay_ms, start_ms);
     let cam_lead_ms = ((e - facts.video_start_us.unwrap_or(0)) as f64 / 1000.0).round() as i64;
     Some(FacecamView {
         clean_path,

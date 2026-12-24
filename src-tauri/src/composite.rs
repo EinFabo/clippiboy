@@ -7,9 +7,7 @@ use crate::camera::Rect;
 use crate::facecam::FacecamFacts;
 use crate::model::{CamLayout, CamShape, EncoderId};
 
-fn even(v: f64) -> u32 {
-    (2.0 * (v / 2.0).round()).max(0.0) as u32
-}
+use crate::camera::even;
 
 /// The space kept free around the cam: 2.5 % of the frame's height.
 pub fn margin(frame_height: u32) -> u32 {
@@ -50,16 +48,7 @@ pub fn cam_rect(frame: (u32, u32), layout: &CamLayout) -> Rect {
 
 /// The centred square of the cam picture for a circle.
 pub fn cam_crop(cam: (u32, u32), shape: CamShape) -> Option<Rect> {
-    if shape != CamShape::Circle {
-        return None;
-    }
-    let side = cam.0.min(cam.1) & !1;
-    Some(Rect {
-        x: ((cam.0 - side) / 2) & !1,
-        y: ((cam.1 - side) / 2) & !1,
-        w: side,
-        h: side,
-    })
+    (shape == CamShape::Circle).then(|| crate::camera::cover_crop(cam, (1, 1)))
 }
 
 /// Where the cam starts against the clip, in seconds.
@@ -85,9 +74,16 @@ pub fn mask_chain() -> String {
     format!("format=gray,setpts=PTS-{:.6}/TB", PRE_ROLL_US as f64 / 1e6)
 }
 
-/// `d` is where the cam starts against the game (its offset plus the delay),
-/// `e` how far into the cam the clip's `start` lies. The clean clip's video
-/// starts at `video_start_us`, not 0 (SAVE-7), and the cam follows it.
+/// How far into the cam the clip's `start_ms` lies: the cam starts at its
+/// offset against the game plus the delay. [`cam_timing`] seeks by it and
+/// the editor's preview (`facecam::view_from`) leads the cam by it.
+pub fn cam_skew_us(offset_us: i64, delay_ms: i32, start_ms: u64) -> i64 {
+    start_ms as i64 * 1000 - (offset_us + delay_ms as i64 * 1000)
+}
+
+/// `e` is how far into the cam the clip's `start` lies ([`cam_skew_us`]).
+/// The clean clip's video starts at `video_start_us`, not 0 (SAVE-7), and
+/// the cam follows it.
 pub fn cam_timing(
     offset_us: i64,
     delay_ms: i32,
@@ -95,8 +91,7 @@ pub fn cam_timing(
     start_ms: u64,
     length_ms: u64,
 ) -> CamTiming {
-    let d = offset_us + delay_ms as i64 * 1000;
-    let e = start_ms as i64 * 1000 - d;
+    let e = cam_skew_us(offset_us, delay_ms, start_ms);
     let start_s = video_start_us as f64 / 1e6;
     let (seek_s, shift_s) = if e > 0 {
         let pre_roll = e.min(PRE_ROLL_US);
@@ -391,19 +386,17 @@ pub fn portrait_filter(
     let mut last = "base".to_string();
     if let (Some(cam), Some(band)) = (cam, geometry.cam_at) {
         // Cut the cam to the box's shape around its middle, then fill it.
-        let (cw, ch) = (cam.size.0.max(2) as f64, cam.size.1.max(2) as f64);
-        let band_aspect = band.w as f64 / band.h as f64;
-        let (kw, kh) = if cw / ch > band_aspect {
-            (even(ch * band_aspect), cam.size.1 & !1)
-        } else {
-            (cam.size.0 & !1, even(cw / band_aspect))
-        };
-        let (kx, ky) = (even((cw - kw as f64) / 2.0), even((ch - kh as f64) / 2.0));
+        let crop =
+            crate::camera::cover_crop((cam.size.0.max(2), cam.size.1.max(2)), (band.w, band.h));
         graph += &format!(
-            ";[{}:v]setpts=PTS+{:.6}/TB,trim=end={:.6},crop={kw}:{kh}:{kx}:{ky}{},scale={}:{}[cam];[{last}][cam]overlay=x={}:y={}:eval=init:eof_action=pass{}[withcam]",
+            ";[{}:v]setpts=PTS+{:.6}/TB,trim=end={:.6},crop={}:{}:{}:{}{},scale={}:{}[cam];[{last}][cam]overlay=x={}:y={}:eval=init:eof_action=pass{}[withcam]",
             cam.input,
             cam.timing.shift_s,
             cam.timing.end_s,
+            crop.w,
+            crop.h,
+            crop.x,
+            crop.y,
             if cam.mirror { ",hflip" } else { "" },
             band.w,
             band.h,
@@ -1193,6 +1186,91 @@ pub fn recover(library: &parking_lot::Mutex<Option<crate::clips::Library>>) -> u
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The cam crops as they were before they went through
+    /// `camera::cover_crop`, for the sizes a cam track has (H.264: even).
+    #[test]
+    fn the_cam_crops_stay_as_they_were() {
+        fn old_square(cam: (u32, u32)) -> Rect {
+            let side = cam.0.min(cam.1) & !1;
+            Rect {
+                x: ((cam.0 - side) / 2) & !1,
+                y: ((cam.1 - side) / 2) & !1,
+                w: side,
+                h: side,
+            }
+        }
+        fn old_band(size: (u32, u32), band: (u32, u32)) -> Rect {
+            let (cw, ch) = (size.0.max(2) as f64, size.1.max(2) as f64);
+            let band_aspect = band.0 as f64 / band.1 as f64;
+            let (w, h) = if cw / ch > band_aspect {
+                (even(ch * band_aspect), size.1 & !1)
+            } else {
+                (size.0 & !1, even(cw / band_aspect))
+            };
+            Rect {
+                x: even((cw - w as f64) / 2.0),
+                y: even((ch - h as f64) / 2.0),
+                w,
+                h,
+            }
+        }
+        let sizes = [
+            (640, 480),
+            (1280, 720),
+            (1920, 1080),
+            (1080, 1920),
+            (2560, 1080),
+            (640, 360),
+        ];
+        let bands = [
+            (1080, 640),
+            (1080, 480),
+            (1080, 960),
+            (1280, 720),
+            (720, 720),
+        ];
+        for size in sizes {
+            assert_eq!(
+                cam_crop(size, CamShape::Circle),
+                Some(old_square(size)),
+                "{size:?}"
+            );
+            for band in bands {
+                assert_eq!(
+                    crate::camera::cover_crop(size, band),
+                    old_band(size, band),
+                    "{size:?} {band:?}"
+                );
+            }
+        }
+    }
+
+    /// The burn-in and the editor's preview (`facecam::view_from`) show the
+    /// same cam picture at every moment of the clip: the preview leads the
+    /// cam by `cam_skew_us` less the video's start, the burn-in seeks and
+    /// shifts by `cam_timing`.
+    #[test]
+    fn the_burn_in_and_the_preview_show_the_same_cam_time() {
+        for offset in [-2_000_000, -412_000, 0, 1_500_000] {
+            for delay in [-300, 0, 250] {
+                for video_start in [0, 21_333] {
+                    for start_ms in [0, 400, 14_000] {
+                        let timing = cam_timing(offset, delay, video_start, start_ms, 30_000);
+                        let lead_s =
+                            (cam_skew_us(offset, delay, start_ms) - video_start) as f64 / 1e6;
+                        for t in [0.0, 1.0, 12.5] {
+                            let burned = t - timing.shift_s + timing.seek_s.unwrap_or(0.0);
+                            assert!(
+                                (burned - (t + lead_s)).abs() < 1e-6,
+                                "{offset} {delay} {video_start} {start_ms} {t}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
     use crate::camera::Rect;
     use crate::model::{CamLayout, CamShape, EncoderId};
     use std::path::Path;
