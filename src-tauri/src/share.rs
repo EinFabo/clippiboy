@@ -275,10 +275,10 @@ fn capped(text: &str, max: usize) -> String {
 }
 
 /// Makes an offer fit what the friends server passes on: past the limit the
-/// title and game go (the friend sees the file name), and if that is not
-/// enough, the offer fails here with a reason — sent anyway, it failed with
-/// "did not pass the offer on", or, larger still, waited a minute for an
-/// answer that could not come.
+/// title and game go (the friend sees the file name), then direct addresses
+/// one by one, and if that is not enough, the offer fails here with a reason
+/// — sent anyway, it failed with "did not pass the offer on", or, larger
+/// still, waited a minute for an answer that could not come.
 fn fit_offer(offer: &mut Signal) -> Result<(), String> {
     use crate::friends::{relay_size, RELAY_MAX};
     if relay_size(offer) <= RELAY_MAX {
@@ -287,6 +287,23 @@ fn fit_offer(offer: &mut Signal) -> Result<(), String> {
     if let Signal::ShareOffer { meta, .. } = offer {
         meta.title = None;
         meta.game = None;
+    }
+    // Then direct addresses, from the back of their order (IPv6 after IPv4):
+    // a PC with many adapters has dozens, and the relay alone still connects.
+    while relay_size(offer) > RELAY_MAX {
+        let Signal::ShareOffer { addr, .. } = offer else {
+            break;
+        };
+        let Some(last) = addr
+            .addrs
+            .iter()
+            .rev()
+            .find(|a| !matches!(a, TransportAddr::Relay(_)))
+            .cloned()
+        else {
+            break;
+        };
+        addr.addrs.remove(&last);
     }
     if relay_size(offer) <= RELAY_MAX {
         Ok(())
@@ -4620,6 +4637,31 @@ mod tests {
     }
 
     /// Past the limit even so, the title and game go before the offer
+    /// fails — and then it fails here, with a reason, not after a minute.
+    /// A machine with many adapters (Hyper-V, WSL, VPNs, IPv6 privacy
+    /// addresses) sends fewer direct addresses rather than nothing: the
+    /// relay is always kept, the IPv4 ones first.
+    #[test]
+    fn an_offer_with_many_addresses_keeps_the_relay_and_some_of_them() {
+        let mut offer = heavy_offer(8, "Ace");
+        if let Signal::ShareOffer { addr, .. } = &mut offer {
+            for n in 0..60u16 {
+                let ip = format!("[2001:db8:85a3:8d3:1319:8a2e:{n:x}:7348]:54321");
+                addr.addrs.insert(TransportAddr::Ip(ip.parse().unwrap()));
+            }
+        }
+        assert!(crate::friends::relay_size(&offer) > crate::friends::RELAY_MAX);
+        assert!(fit_offer(&mut offer).is_ok());
+        assert!(crate::friends::relay_size(&offer) <= crate::friends::RELAY_MAX);
+        let Signal::ShareOffer { addr, meta, .. } = &offer else {
+            unreachable!()
+        };
+        assert_eq!(addr.relay_urls().count(), 1);
+        assert!(addr.ip_addrs().any(|ip| ip.is_ipv4()));
+        assert!(addr.ip_addrs().count() < 67);
+        assert!(meta.title.is_none(), "the title went first");
+    }
+
     /// fails — and then it fails here, with a reason, not after a minute.
     #[test]
     fn an_offer_too_big_for_the_relay_is_told_at_once() {
