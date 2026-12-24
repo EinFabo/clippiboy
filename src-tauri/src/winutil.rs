@@ -24,6 +24,17 @@ pub(crate) unsafe fn take_co_string(text: PWSTR) -> Option<String> {
     out
 }
 
+/// Text or a path as Windows takes it: UTF-16 with a closing NUL. A path
+/// goes through as it is (`encode_wide`), unpaired surrogates in a file name
+/// included.
+pub(crate) fn wide(text: impl AsRef<std::ffi::OsStr>) -> Vec<u16> {
+    use std::os::windows::ffi::OsStrExt;
+    text.as_ref()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect()
+}
+
 /// The full path of a process's exe, by pid. Needs only
 /// `PROCESS_QUERY_LIMITED_INFORMATION`, so it works for games running as
 /// administrator too.
@@ -100,6 +111,16 @@ mod tests {
             file_name(&path),
             own.file_name().unwrap().to_string_lossy().as_ref()
         );
+    }
+
+    #[test]
+    fn wide_text_ends_in_a_nul() {
+        assert_eq!(wide("a€"), vec![0x61, 0x20ac, 0]);
+        assert_eq!(
+            wide(std::path::Path::new("C:\\x")),
+            vec![67, 58, 92, 120, 0]
+        );
+        assert_eq!(wide(""), vec![0]);
     }
 
     #[test]

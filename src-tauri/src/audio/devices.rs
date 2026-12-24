@@ -179,7 +179,7 @@ mod win {
             let device = if device_id.is_empty() {
                 enumerator.GetDefaultAudioEndpoint(eRender, eMultimedia)
             } else {
-                let wide: Vec<u16> = device_id.encode_utf16().chain(std::iter::once(0)).collect();
+                let wide = crate::winutil::wide(device_id);
                 enumerator.GetDevice(windows::core::PCWSTR(wide.as_ptr()))
             };
             device

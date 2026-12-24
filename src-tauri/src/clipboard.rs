@@ -11,7 +11,6 @@
 
 #[cfg(windows)]
 mod win {
-    use std::os::windows::ffi::OsStrExt;
     use std::path::Path;
 
     use windows::Win32::Foundation::{GlobalFree, HANDLE, HGLOBAL, HWND};
@@ -82,13 +81,7 @@ mod win {
         }
     }
 
-    /// UTF-16 with a trailing null, the way Windows expects it everywhere.
-    fn wide(text: &str) -> Vec<u16> {
-        std::ffi::OsStr::new(text)
-            .encode_wide()
-            .chain(std::iter::once(0))
-            .collect()
-    }
+    use crate::winutil::wide;
 
     pub fn copy_files(paths: &[&Path]) -> Result<(), String> {
         if paths.is_empty() {
@@ -97,7 +90,7 @@ mod win {
         // Header, then all paths back to back, and a second null at the end.
         let mut names: Vec<u16> = Vec::new();
         for path in paths {
-            names.extend(wide(&path.to_string_lossy()));
+            names.extend(wide(path.to_string_lossy().as_ref()));
         }
         names.push(0);
 

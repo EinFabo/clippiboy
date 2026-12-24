@@ -430,7 +430,7 @@ mod win {
 
     fn icon_of(path: &str) -> super::Lookup {
         use super::Lookup;
-        let wide: Vec<u16> = path.encode_utf16().chain(std::iter::once(0)).collect();
+        let wide = crate::winutil::wide(path);
         unsafe {
             let Ok(factory) = SHCreateItemFromParsingName::<_, _, IShellItemImageFactory>(
                 PCWSTR(wide.as_ptr()),

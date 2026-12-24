@@ -107,7 +107,7 @@ unsafe fn native_of(t: &IMFMediaType) -> NativeType {
 }
 
 unsafe fn media_source(link: &str, mode: OpenMode) -> WinResult<IMFMediaSource> {
-    let wide: Vec<u16> = link.encode_utf16().chain(Some(0)).collect();
+    let wide = crate::winutil::wide(link);
     match mode {
         OpenMode::MfSensorShared => {
             let group = MFCreateSensorGroup(PCWSTR(wide.as_ptr()))?;
