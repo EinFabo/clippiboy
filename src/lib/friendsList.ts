@@ -91,3 +91,47 @@ export function ago(at: number, now: number): string {
 export function foldedRows<T extends { transfer: unknown }>(rows: T[], open: boolean): T[] {
   return open ? rows : rows.filter((row) => row.transfer !== null);
 }
+
+/** "Last seen 5 min ago", "… yesterday", "… 3 days ago". */
+export function lastSeenText(at: number | undefined, now: number): string {
+  if (at === undefined) return "Offline";
+  const minutes = Math.max(0, Math.floor((now - at) / 60_000));
+  if (minutes < 1) return "Last seen just now";
+  if (minutes < 60) return `Last seen ${minutes} min ago`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `Last seen ${hours} h ago`;
+  const days = Math.floor(hours / 24);
+  return days === 1 ? "Last seen yesterday" : `Last seen ${days} days ago`;
+}
+
+/** "42 min", "1 h 5 min" since a moment in ms. */
+export function playingFor(since: number | null, now: number): string | null {
+  if (since === null) return null;
+  const minutes = Math.max(0, Math.floor((now - since) / 60_000));
+  if (minutes < 1) return "just started";
+  if (minutes < 60) return `${minutes} min`;
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  return rest ? `${hours} h ${rest} min` : `${hours} h`;
+}
+
+/**
+ * What stands under a friend's name: the game (with how long, if asked) and
+ * Busy, Busy alone, their status or "Online", or when they were last seen.
+ * The parts are there for whoever draws the game in colour.
+ */
+export function presenceText(
+  presence: FriendPresence | null | undefined,
+  lastSeen: number | undefined,
+  now: number,
+  withTime = false,
+): { game: string | null; time: string | null; busy: boolean; text: string } {
+  if (!presence) return { game: null, time: null, busy: false, text: lastSeenText(lastSeen, now) };
+  const { game, busy } = presence;
+  if (game) {
+    const time = withTime ? playingFor(presence.since, now) : null;
+    const text = [game, time, busy ? "Busy" : null].filter(Boolean).join(" · ");
+    return { game, time, busy, text };
+  }
+  return { game: null, time: null, busy, text: busy ? "Busy" : (presence.status ?? "Online") };
+}

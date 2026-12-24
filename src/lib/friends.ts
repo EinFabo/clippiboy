@@ -165,25 +165,4 @@ export function formatCode(code: string): string {
   return code.length === 8 ? `${code.slice(0, 4)}-${code.slice(4)}` : code;
 }
 
-/** "Last seen 5 min ago", "… yesterday", "… 3 days ago". */
-export function lastSeenText(at: number | undefined, now: number): string {
-  if (at === undefined) return "Offline";
-  const minutes = Math.max(0, Math.floor((now - at) / 60_000));
-  if (minutes < 1) return "Last seen just now";
-  if (minutes < 60) return `Last seen ${minutes} min ago`;
-  const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `Last seen ${hours} h ago`;
-  const days = Math.floor(hours / 24);
-  return days === 1 ? "Last seen yesterday" : `Last seen ${days} days ago`;
-}
-
-/** "42 min", "1 h 5 min" since a moment in ms. */
-export function playingFor(since: number | null, now: number): string | null {
-  if (since === null) return null;
-  const minutes = Math.max(0, Math.floor((now - since) / 60_000));
-  if (minutes < 1) return "just started";
-  if (minutes < 60) return `${minutes} min`;
-  const hours = Math.floor(minutes / 60);
-  const rest = minutes % 60;
-  return rest ? `${hours} h ${rest} min` : `${hours} h`;
-}
+export { lastSeenText, playingFor, presenceText } from "./friendsList";

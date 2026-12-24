@@ -5,8 +5,7 @@ import { cn } from "@/lib/cn";
 import {
   canReceive,
   cancelSignIn,
-  lastSeenText,
-  playingFor,
+  presenceText,
   showSignInCard,
   startSignIn,
   useFriends,
@@ -88,21 +87,21 @@ function PresenceLine({
   withTime?: boolean;
 }) {
   const line = "mt-0.5 flex min-w-0 items-center gap-1.5 text-xs";
-  if (presence?.game) {
-    const duration = withTime ? playingFor(presence.since, now) : null;
+  const shown = presenceText(presence, lastSeen, now, withTime);
+  if (shown.game) {
     return (
       <span className={cn(line, "text-accent-bright")}>
         <IconGamepad className="h-3.5 w-3.5 shrink-0" />
-        <span className="truncate">{presence.game}</span>
-        {duration && <span className="shrink-0 text-ink-muted">· {duration}</span>}
-        {presence.busy && <span className="shrink-0 text-live">· Busy</span>}
+        <span className="truncate">{shown.game}</span>
+        {shown.time && <span className="shrink-0 text-ink-muted">· {shown.time}</span>}
+        {shown.busy && <span className="shrink-0 text-live">· Busy</span>}
       </span>
     );
   }
-  if (presence?.busy) return <span className={cn(line, "text-live")}>Busy</span>;
+  if (shown.busy) return <span className={cn(line, "text-live")}>{shown.text}</span>;
   return (
     <span className={cn(line, "text-ink-muted")}>
-      <span className="truncate">{presence ? (presence.status ?? "Online") : lastSeenText(lastSeen, now)}</span>
+      <span className="truncate">{shown.text}</span>
     </span>
   );
 }
