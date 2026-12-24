@@ -24,6 +24,7 @@ import {
   triggerOf,
   withHold,
 } from "./hotkeyText.ts";
+import keyLabels from "./keyLabels.json" with { type: "json" };
 
 test("an old keyboard binding reads as before", () => {
   assert.deepEqual(hotkeyKeys("Ctrl+Shift+S"), ["Ctrl", "Shift", "S"]);
@@ -31,6 +32,12 @@ test("an old keyboard binding reads as before", () => {
   assert.equal(hotkeyLabel("Numpad1"), "Num 1");
   assert.equal(isHold("Ctrl+Shift+S"), false);
   assert.equal(hotkeyLabel(""), "");
+});
+
+test("keys read as the core's banners say them: one table, keyLabels.json", () => {
+  for (const [key, label] of Object.entries(keyLabels)) assert.equal(keyLabel(key), label);
+  assert.equal(hotkeyLabel("Super+ArrowUp"), "Win + ↑");
+  assert.equal(keyLabel("constructor"), "constructor");
 });
 
 test("mouse buttons get their printed names", () => {
