@@ -1745,14 +1745,22 @@ mod tests {
     /// or in other letter case is still the device the label names.
     #[test]
     fn a_label_naming_the_default_under_its_second_instance_stays_quiet() {
-        let sources = vec![labelled("sys", "System (TC-HELICON GoXLR Mini)", output(""))];
+        let sources = vec![labelled(
+            "sys",
+            "System (TC-HELICON GoXLR Mini)",
+            output(""),
+        )];
         let devices = vec![device("dev-2", "System (2- TC-HELICON GoXLR Mini)", true)];
         assert!(configuration_warnings(&sources, &devices, false, true).is_empty());
         let sources = vec![labelled("s", "speakers (realtek)", output(""))];
         let devices = vec![device("d", "Speakers (Realtek)", true)];
         assert!(configuration_warnings(&sources, &devices, false, true).is_empty());
         // Another device named under its second instance still counts as another.
-        let sources = vec![labelled("sys", "System (TC-HELICON GoXLR Mini)", output(""))];
+        let sources = vec![labelled(
+            "sys",
+            "System (TC-HELICON GoXLR Mini)",
+            output(""),
+        )];
         let devices = vec![
             device("d", "Speakers (Realtek)", true),
             device("dev-2", "System (2- TC-HELICON GoXLR Mini)", false),
