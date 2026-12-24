@@ -8,6 +8,7 @@ import type {
   PadType,
   ProfileType,
 } from "./types.ts";
+import keyLabels from "./keyLabels.json" with { type: "json" };
 
 /**
  * How a hotkey binding reads. The core stores one string per action:
@@ -21,41 +22,15 @@ import type {
 /**
  * Display name of a key. What gets stored is always the spelling the core's
  * shortcut parser understands — this only holds what is printed on the keyboard.
- * Keys whose name already matches are left out.
+ * Keys whose name already matches are left out. One table for both sides: the
+ * core's banners read it too (`bindings::key_label`).
  */
-const KEY_LABELS: Record<string, string> = {
-  Super: "Win",
-  Escape: "Esc",
-  ArrowUp: "↑",
-  ArrowDown: "↓",
-  ArrowLeft: "←",
-  ArrowRight: "→",
-  PageUp: "Page ↑",
-  PageDown: "Page ↓",
-  PrintScreen: "PrtSc",
-  Delete: "Del",
-  Insert: "Ins",
-  CapsLock: "Caps",
-  ScrollLock: "Scroll",
-  NumLock: "Num",
-  NumpadAdd: "Num +",
-  NumpadSubtract: "Num −",
-  NumpadMultiply: "Num ×",
-  NumpadDivide: "Num ÷",
-  NumpadDecimal: "Num .",
-  NumpadEnter: "Num Enter",
-  NumpadEqual: "Num =",
-  Mouse3: "Mouse 3",
-  Mouse4: "Mouse 4",
-  Mouse5: "Mouse 5",
-};
+const KEY_LABELS: Record<string, string> = keyLabels;
 
-/** What is printed on the key. The numpad follows a pattern, the rest is in
-    {@link KEY_LABELS}; everything else is already called what it is called. */
+/** What is printed on the key ({@link KEY_LABELS}); everything else is already
+    called what it is called. */
 export function keyLabel(key: string): string {
-  const numpad = /^Numpad([0-9])$/.exec(key);
-  if (numpad) return `Num ${numpad[1]}`;
-  return KEY_LABELS[key] ?? key;
+  return Object.hasOwn(KEY_LABELS, key) ? KEY_LABELS[key] : key;
 }
 
 const HOLD = /^hold:\s*/i;

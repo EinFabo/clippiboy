@@ -615,6 +615,23 @@ impl fmt::Display for Binding {
     }
 }
 
+/// What is printed on a key where the parser's spelling differs ("Super" →
+/// "Win", "ArrowUp" → "↑", "Numpad1" → "Num 1"): one table, which Settings
+/// reads too (`src/lib/hotkeyText.ts`), so a banner names a key as the
+/// settings do.
+fn key_label(key: &str) -> String {
+    static LABELS: std::sync::OnceLock<std::collections::HashMap<String, String>> =
+        std::sync::OnceLock::new();
+    LABELS
+        .get_or_init(|| {
+            serde_json::from_str(include_str!("../../src/lib/keyLabels.json"))
+                .expect("keyLabels.json is a map of strings")
+        })
+        .get(key)
+        .cloned()
+        .unwrap_or_else(|| key.to_string())
+}
+
 /// A binding as a banner says it: "Alt+C", "Mouse 4", "Hold View+A" — a
 /// controller's buttons as printed on a pad of `family` (the pad last used,
 /// `AppConfig::console_hotkey_spoken`). Text the parser does not know comes
@@ -624,7 +641,11 @@ pub fn spoken_for(text: &str, family: Family) -> String {
         return text.trim().to_string();
     };
     let trigger = match &binding.trigger {
-        Trigger::Key(combo) => combo.clone(),
+        Trigger::Key(combo) => combo
+            .split('+')
+            .map(|key| key_label(key.trim()))
+            .collect::<Vec<_>>()
+            .join("+"),
         Trigger::Mouse(..) => binding.trigger.to_string().replace("Mouse", "Mouse "),
         Trigger::Pad(mask) => pad::NAMES
             .iter()
@@ -1438,6 +1459,11 @@ mod tests {
     #[test]
     fn spoken_reads_like_a_person_would_say_it() {
         assert_eq!(spoken_for("Alt+C", Family::Xbox), "Alt+C");
+        // Keys as printed on the keyboard, as Settings shows them.
+        assert_eq!(spoken_for("Super+ArrowUp", Family::Xbox), "Win+↑");
+        assert_eq!(spoken_for("Numpad1", Family::Xbox), "Num 1");
+        assert_eq!(spoken_for("Hold:Ctrl+PrintScreen", Family::Xbox), "Hold Ctrl+PrtSc");
+        assert_eq!(spoken_for("Escape", Family::Xbox), "Esc");
         assert_eq!(spoken_for("Ctrl+Mouse4", Family::Xbox), "Ctrl+Mouse 4");
         assert_eq!(spoken_for("Hold:Pad:View+A", Family::Xbox), "Hold View+A");
         assert_eq!(spoken_for("Pad:Guide", Family::Xbox), "Xbox");
