@@ -2748,7 +2748,6 @@ fn first_instance() -> bool {
     true
 }
 
-#[cfg_attr(mobile, tauri::mobile_entry_point)]
 /// `clippiboy.exe --encoder-trial …`: try one encoder and exit, before
 /// anything of the app is started — see [`mft::trial_main`]. Returns when the
 /// arguments ask for no trial.
@@ -2761,6 +2760,7 @@ pub fn encoder_trial_or_continue() {
 #[cfg(not(windows))]
 pub fn encoder_trial_or_continue() {}
 
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let first = first_instance();
     logging::init(first);

@@ -142,10 +142,14 @@ impl EncoderStats {
             *failure = Some(why);
         }
         drop(failure);
+        // Any encoder failing — the cam's, one that had worked for an hour —
+        // may leave the driver hung for the whole process: only the first
+        // failure of a process is evidence about the encoder that failed.
+        let first_failure = !FAILED_BEFORE.swap(true, Ordering::SeqCst);
         // Once per encoder: the restart builds a new one.
         let pick = self.pick.lock().take();
         if let Some(pick) = pick {
-            pass_over(pick, self.packets_out.load(Ordering::Relaxed));
+            pass_over(pick, self.packets_out.load(Ordering::Relaxed), first_failure);
         }
     }
 
@@ -1065,6 +1069,27 @@ fn next_pick(nth: usize, of_make: usize) -> usize {
     }
 }
 
+/// The first packet of an encoder taken for want of a choice — no trial
+/// answered, or there was none: it works, so it is kept, and no start after
+/// this one tries them all out again.
+fn settle(stats: &EncoderStats) {
+    let mut pick = stats.pick.lock();
+    let Some(pick) = pick.as_mut().filter(|pick| !pick.chosen) else {
+        return;
+    };
+    pick.chosen = true;
+    log::info!(
+        "encoder ({}): #{} of {} {:?} encoders hands back frames — kept",
+        pick.name_label,
+        pick.nth,
+        pick.of_make,
+        pick.key.make
+    );
+    let mut list = picks().lock();
+    remember(&mut list, pick.key, pick.nth);
+    save_picks(&list);
+}
+
 /// Where the picks are kept between starts.
 fn picks_path() -> std::path::PathBuf {
     crate::config::data_dir().join("encoder-pick.json")
@@ -1091,6 +1116,14 @@ fn save_picks(list: &[PickEntry]) {
         log::warn!("could not keep the encoder pick in {}: {err}", path.display());
     }
 }
+
+/// Set by the first encoder failure of this process — see [`pass_over`].
+static FAILED_BEFORE: AtomicBool = AtomicBool::new(false);
+
+/// Held while the encoders are tried out, so the cam's encoder, which starts
+/// on its own, neither runs one of its own in the app meanwhile nor a second
+/// round of trials.
+static TRIAL_LOCK: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
 
 /// What to do about an encoder that failed without ever handing back a
 /// packet — see [`pass_over`].
@@ -1127,9 +1160,7 @@ fn pass_over_choice(pick: &Pick, packets: u64, first_failure: bool) -> PassOver 
 /// this was found on, all three failed in turn after the first had, the one
 /// that works included. One that has handed back a packet is never passed
 /// over: whatever stops it later is no reason to think another would do better.
-fn pass_over(pick: Pick, packets: u64) {
-    static FAILED_BEFORE: AtomicBool = AtomicBool::new(false);
-    let first_failure = packets == 0 && !FAILED_BEFORE.swap(true, Ordering::SeqCst);
+fn pass_over(pick: Pick, packets: u64, first_failure: bool) {
     let label = pick.name_label;
     let what = format!("#{} of {} {:?} encoders", pick.nth, pick.of_make, pick.key.make);
     match pass_over_choice(&pick, packets, first_failure) {
@@ -1163,6 +1194,8 @@ const TRIAL_WAIT: Duration = Duration::from_millis(2500);
 const TRIAL_FRAMES: u32 = 8;
 /// What a trial process gets, its own start included, before it is ended.
 const TRIAL_PROCESS_WAIT: Duration = Duration::from_secs(6);
+/// All trials together, well inside the 30 s `VideoEncoder::start` waits.
+const TRIAL_ALL_WAIT: Duration = Duration::from_secs(18);
 /// The argument that makes `clippiboy.exe` a trial process — see [`trial_main`].
 pub const TRIAL_FLAG: &str = "--encoder-trial";
 
@@ -1189,12 +1222,22 @@ fn trial_in_processes(settings: &EncoderSettings, of_make: usize) -> Option<usiz
             return None;
         }
     };
-    let make = serde_json::to_value(settings.requested)
+    let Some(make) = serde_json::to_value(settings.requested)
         .ok()
-        .and_then(|value| value.as_str().map(str::to_owned))?;
+        .and_then(|value| value.as_str().map(str::to_owned))
+    else {
+        log::warn!("encoder ({}): no trial — {:?} has no name", settings.label, settings.requested);
+        return None;
+    };
+    let all_started = Instant::now();
     for nth in 0..of_make {
+        // Within the 30 s the encoder thread has to report back.
+        if all_started.elapsed() > TRIAL_ALL_WAIT {
+            log::warn!("encoder ({}): trials stopped at #{nth} — out of time", settings.label);
+            break;
+        }
         let started = Instant::now();
-        let spawned = Command::new(&exe)
+        let spawned = crate::child::spawn(Command::new(&exe)
             .arg(TRIAL_FLAG)
             .args([
                 make.clone(),
@@ -1209,8 +1252,7 @@ fn trial_in_processes(settings: &EncoderSettings, of_make: usize) -> Option<usiz
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
-            .creation_flags(CREATE_NO_WINDOW)
-            .spawn();
+            .creation_flags(CREATE_NO_WINDOW));
         let mut child = match spawned {
             Ok(child) => child,
             Err(err) => {
@@ -1236,14 +1278,16 @@ fn trial_in_processes(settings: &EncoderSettings, of_make: usize) -> Option<usiz
             let _ = out.read_to_string(&mut said);
         }
         let said = said.trim();
-        let answered = status.is_some_and(|status| status.success());
+        // The line counts as much as the exit code: a process that said so and
+        // then hung on its way out has still answered.
+        let answered = status.is_some_and(|status| status.success()) || said.starts_with("answered");
         log::info!(
             "encoder ({}): #{nth} of {of_make} {:?} encoders on trial: {} after {} ms{}",
             settings.label,
             settings.requested,
             match status {
+                _ if answered => "answered",
                 None => "hung, ended",
-                Some(_) if answered => "answered",
                 Some(_) => "failed",
             },
             started.elapsed().as_millis(),
@@ -1484,9 +1528,12 @@ fn build(gpu: &GpuDevice, settings: &EncoderSettings) -> Result<Transform, Strin
         make: settings.requested,
         card: gpu.adapter.as_ref().map(|info| (info.vendor_id, info.device_id)),
     };
+    // Whoever comes first — the game's encoder or the cam's — tries them out;
+    // the other waits and finds the result remembered.
+    let _trial = (forced.is_none() && of_make > 1).then(|| TRIAL_LOCK.lock());
     let remembered = recall(&picks().lock(), key).filter(|&nth| nth < of_make);
-    // The game's encoder only, and only once: what a trial finds is kept.
-    let tried = if forced.is_none() && remembered.is_none() && of_make > 1 && settings.label == "game" {
+    // Only once: what a trial finds is kept.
+    let tried = if forced.is_none() && remembered.is_none() && of_make > 1 {
         let found = trial_in_processes(settings, of_make);
         if let Some(nth) = found {
             let mut list = picks().lock();
@@ -2283,7 +2330,9 @@ fn run<F, H>(
     let mut on_packet = {
         let stats = stats.clone();
         move |packet: EncodedPacket| {
-            stats.packets_out.fetch_add(1, Ordering::Relaxed);
+            if stats.packets_out.fetch_add(1, Ordering::Relaxed) == 0 {
+                settle(&stats);
+            }
             on_packet(packet)
         }
     };
