@@ -1,0 +1,120 @@
+/* The intro window is transparent: index.css gives the main app an opaque
+   background, and that has to go here. */
+html,
+body,
+#root {
+  background: transparent;
+  overflow: hidden;
+}
+
+/* Behind logo and name, so the white of the name holds on a light desktop:
+   evenly dark over both, its edge blurred away. */
+.cb-intro-glow {
+  border-radius: 9999px;
+  background: rgb(8 8 10 / 0.5);
+  filter: blur(90px);
+  opacity: 0;
+  transition: opacity 600ms var(--ease-exit);
+}
+
+.cb-intro-glow.is-on {
+  opacity: 1;
+  transition: opacity 700ms var(--ease-entrance);
+}
+
+/* Logo to the start cover's size while the box forms: BOX_MS in Intro.tsx. */
+.cb-intro-stage {
+  transition: transform 560ms var(--ease-entrance);
+  will-change: transform;
+}
+
+/* Ready: to the title bar's logo — FLY_DELAY_MS and FLY_MS in Intro.tsx. An
+   ease in and out, so it leaves the middle gently and settles in its place. */
+.cb-intro-stage.is-flying {
+  transition: transform 900ms cubic-bezier(0.65, 0, 0.35, 1) 120ms;
+}
+
+/* The render gives way to the flat logo early in the flight, while it is still
+   large enough for the swap to look like one logo. */
+.cb-intro-out-slow {
+  opacity: 0;
+  transition: opacity 380ms ease-in-out 140ms;
+}
+
+@keyframes cb-intro-flat {
+  from {
+    opacity: 0;
+  }
+}
+
+.cb-intro-flat {
+  animation: cb-intro-flat 380ms ease-in-out 140ms both;
+}
+
+/* The box opens from the middle outwards: a hole in it grows to the far
+   corners. OPEN_MS in Intro.tsx. */
+@property --cb-hole {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@keyframes cb-intro-open {
+  from {
+    --cb-hole: 0px;
+  }
+  to {
+    --cb-hole: var(--far);
+  }
+}
+
+.cb-intro-fill.is-open {
+  -webkit-mask-image: radial-gradient(
+    circle at 50% 50%,
+    transparent var(--cb-hole),
+    #000 calc(var(--cb-hole) + 1.5px)
+  );
+  mask-image: radial-gradient(
+    circle at 50% 50%,
+    transparent var(--cb-hole),
+    #000 calc(var(--cb-hole) + 1.5px)
+  );
+  animation: cb-intro-open 700ms cubic-bezier(0.55, 0, 0.75, 0.3) both;
+}
+
+/* The main window's box, from the logo's disc to the whole window. */
+@keyframes cb-intro-box {
+  from {
+    clip-path: inset(calc(50% - var(--from)) calc(50% - var(--from)) round var(--from));
+  }
+  to {
+    clip-path: inset(0 0 round 8px);
+  }
+}
+
+.cb-intro-box {
+  animation: cb-intro-box 560ms var(--ease-entrance) both;
+}
+
+/* Above the main window, which is there by now: FADE_MS in Intro.tsx. */
+@keyframes cb-intro-out {
+  to {
+    opacity: 0;
+  }
+}
+
+.cb-intro-out {
+  animation: cb-intro-out 360ms var(--ease-exit) both;
+}
+
+/* Into the app: the logo leaves as the start cover's does (cb-busy-logo-out). */
+@keyframes cb-intro-logo-out {
+  to {
+    opacity: 0;
+    transform: scale(1.14);
+  }
+}
+
+.cb-intro-logo-out {
+  animation: cb-intro-logo-out 360ms var(--ease-exit) both;
+}

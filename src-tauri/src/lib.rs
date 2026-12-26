@@ -30,6 +30,7 @@ pub mod gpu;
 mod grants;
 pub mod health;
 pub mod inputpoll;
+pub mod intro;
 pub mod links;
 pub mod logging;
 pub mod markers;
@@ -2869,9 +2870,13 @@ pub fn run() {
             // in the background — the buffer does not wait for them.
             tools::setup(handle);
             apply_autostart(handle, config.auto_start_with_windows);
-            if started_by_autostart() {
+            // The main window is made hidden (tauri.conf.json). The auto-start
+            // leaves it in the tray; the first start of a version opens it
+            // after the intro, every other start at once.
+            let held_back = started_by_autostart() || (intro::due(handle) && intro::start(handle));
+            if !held_back {
                 if let Some(window) = handle.get_webview_window("main") {
-                    let _ = window.hide();
+                    let _ = window.show();
                 }
             }
             overlay::create(handle);
@@ -2957,6 +2962,15 @@ pub fn run() {
                     api.prevent_close();
                 }
             }
+            // The intro lies exactly over the main window: dragged while it
+            // plays, the main window takes it along.
+            if matches!(
+                event,
+                tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_)
+            ) && window.label() == "main"
+            {
+                intro::follow(window.app_handle());
+            }
             // Recording a binding in the settings ends when the window goes
             // out of focus — the page's own blur may never come if it hung.
             if let tauri::WindowEvent::Focused(false) = event {
@@ -3015,6 +3029,11 @@ pub fn run() {
             commands::save_marked_range,
             commands::toggle_recording,
             commands::close_console,
+            intro::intro_status,
+            intro::intro_main_ready,
+            intro::intro_finish,
+            intro::intro_close,
+            intro::intro_replay,
             commands::show_clip_in_app,
             commands::export_for_discord,
             commands::export_shot_for_discord,

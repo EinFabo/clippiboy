@@ -22,6 +22,7 @@
         "transparent": false,
         "resizable": true,
         "center": true,
+        "visible": false,
         "backgroundColor": "#08080A",
         "dragDropEnabled": false,
         "additionalBrowserArgs": "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection"

@@ -1,4 +1,4 @@
-import { useId, type RefObject } from "react";
+import { useId, type CSSProperties, type RefObject } from "react";
 
 /** The C, as it is drawn in assets/logo.svg. */
 const C = "M177.03 86.86 A64 64 0 1 0 177.03 169.14";
@@ -25,7 +25,15 @@ export interface MarkParts {
  * with the same ids would have the second one quietly borrow the first one's
  * definitions.
  */
-export function Mark({ className, parts }: { className?: string; parts?: MarkParts }) {
+export function Mark({
+  className,
+  style,
+  parts,
+}: {
+  className?: string;
+  style?: CSSProperties;
+  parts?: MarkParts;
+}) {
   const unique = useId().replace(/:/g, "");
   const disc = `${unique}-disc`;
   const rim = `${unique}-rim`;
@@ -33,7 +41,7 @@ export function Mark({ className, parts }: { className?: string; parts?: MarkPar
   const play = `${unique}-play`;
 
   return (
-    <svg viewBox="0 0 256 256" className={className} aria-hidden>
+    <svg viewBox="0 0 256 256" className={className} style={style} aria-hidden>
       <defs>
         <radialGradient id={disc} cx="34%" cy="24%" r="92%">
           <stop offset="0" style={{ stopColor: "var(--logo-disc-1)" }} />

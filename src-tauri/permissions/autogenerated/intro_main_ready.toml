@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-intro-main-ready"
+description = "Enables the intro_main_ready command without any pre-configured scope."
+commands.allow = ["intro_main_ready"]
+
+[[permission]]
+identifier = "deny-intro-main-ready"
+description = "Denies the intro_main_ready command without any pre-configured scope."
+commands.deny = ["intro_main_ready"]

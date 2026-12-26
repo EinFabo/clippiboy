@@ -1,0 +1,17 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "intro",
+  "description": "The logo over the desktop on the first start of a version — asks how far the app is and hands over",
+  "windows": [
+    "intro"
+  ],
+  "permissions": [
+    "allow-ui-error",
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "allow-get-config",
+    "allow-intro-status",
+    "allow-intro-finish",
+    "allow-intro-close"
+  ]
+}
