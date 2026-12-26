@@ -2749,6 +2749,18 @@ fn first_instance() -> bool {
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
+/// `clippiboy.exe --encoder-trial …`: try one encoder and exit, before
+/// anything of the app is started — see [`mft::trial_main`]. Returns when the
+/// arguments ask for no trial.
+#[cfg(windows)]
+pub fn encoder_trial_or_continue() {
+    let args: Vec<String> = std::env::args().collect();
+    let _ = mft::trial_main(&args);
+}
+
+#[cfg(not(windows))]
+pub fn encoder_trial_or_continue() {}
+
 pub fn run() {
     let first = first_instance();
     logging::init(first);

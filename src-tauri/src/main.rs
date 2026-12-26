@@ -2,6 +2,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() {
+    // A trial process for one encoder never gets as far as the app.
+    clippiboy_lib::encoder_trial_or_continue();
     own_task_bar_identity();
     clippiboy_lib::run()
 }
