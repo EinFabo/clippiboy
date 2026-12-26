@@ -149,7 +149,11 @@ impl EncoderStats {
         // Once per encoder: the restart builds a new one.
         let pick = self.pick.lock().take();
         if let Some(pick) = pick {
-            pass_over(pick, self.packets_out.load(Ordering::Relaxed), first_failure);
+            pass_over(
+                pick,
+                self.packets_out.load(Ordering::Relaxed),
+                first_failure,
+            );
         }
     }
 
@@ -418,7 +422,9 @@ fn list(adapter: Option<i64>) -> Result<Vec<Candidate>, String> {
         Some(luid) => unsafe {
             let mut attributes: Option<IMFAttributes> = None;
             MFCreateAttributes(&mut attributes, 1).and_then(|()| {
-                let attributes = attributes.as_ref().ok_or_else(windows::core::Error::empty)?;
+                let attributes = attributes
+                    .as_ref()
+                    .ok_or_else(windows::core::Error::empty)?;
                 attributes.SetBlob(&MFT_ENUM_ADAPTER_LUID, &luid_blob(luid))?;
                 MFTEnum2(
                     MFT_CATEGORY_VIDEO_ENCODER,
@@ -454,7 +460,12 @@ fn list(adapter: Option<i64>) -> Result<Vec<Candidate>, String> {
                 let id = vendor_of(&activate).as_deref().and_then(vendor_to_encoder);
                 let name = name_of(&activate);
                 let luid = luid_of(&activate);
-                found.push(Candidate { id, name, luid, activate });
+                found.push(Candidate {
+                    id,
+                    name,
+                    luid,
+                    activate,
+                });
             }
         }
     }
@@ -951,7 +962,11 @@ fn profile(
 /// `nth` is absent or past the end), else the first hardware encoder, else the
 /// first at all.
 fn pick_candidate(ids: &[Option<EncoderId>], requested: EncoderId, nth: Option<usize>) -> usize {
-    let of_make = |wanted: EncoderId| ids.iter().enumerate().filter(move |(_, id)| **id == Some(wanted));
+    let of_make = |wanted: EncoderId| {
+        ids.iter()
+            .enumerate()
+            .filter(move |(_, id)| **id == Some(wanted))
+    };
     match requested {
         EncoderId::X264 => None,
         wanted => nth
@@ -998,7 +1013,9 @@ pub fn describe_listing(adapter: Option<i64>) -> Vec<String> {
             let mut line = format!(
                 "[{index}] {} — {}",
                 candidate.name,
-                candidate.id.map_or("software".into(), |id| format!("{id:?}"))
+                candidate
+                    .id
+                    .map_or("software".into(), |id| format!("{id:?}"))
             );
             if let Some(luid) = candidate.luid {
                 line.push_str(&format!(", luid {luid:x}"));
@@ -1052,7 +1069,9 @@ struct Pick {
 }
 
 fn recall(list: &[PickEntry], key: PickKey) -> Option<usize> {
-    list.iter().find(|entry| entry.key == key).map(|entry| entry.nth)
+    list.iter()
+        .find(|entry| entry.key == key)
+        .map(|entry| entry.nth)
 }
 
 fn remember(list: &mut Vec<PickEntry>, key: PickKey, nth: usize) {
@@ -1097,7 +1116,8 @@ fn picks_path() -> std::path::PathBuf {
 
 /// The picks, read from disk once and kept in step with it after.
 fn picks() -> &'static parking_lot::Mutex<Vec<PickEntry>> {
-    static PICKS: std::sync::OnceLock<parking_lot::Mutex<Vec<PickEntry>>> = std::sync::OnceLock::new();
+    static PICKS: std::sync::OnceLock<parking_lot::Mutex<Vec<PickEntry>>> =
+        std::sync::OnceLock::new();
     PICKS.get_or_init(|| {
         let list = std::fs::read(picks_path())
             .ok()
@@ -1113,7 +1133,10 @@ fn save_picks(list: &[PickEntry]) {
         .map_err(|err| err.to_string())
         .and_then(|bytes| std::fs::write(&path, bytes).map_err(|err| err.to_string()));
     if let Err(err) = written {
-        log::warn!("could not keep the encoder pick in {}: {err}", path.display());
+        log::warn!(
+            "could not keep the encoder pick in {}: {err}",
+            path.display()
+        );
     }
 }
 
@@ -1162,7 +1185,10 @@ fn pass_over_choice(pick: &Pick, packets: u64, first_failure: bool) -> PassOver 
 /// over: whatever stops it later is no reason to think another would do better.
 fn pass_over(pick: Pick, packets: u64, first_failure: bool) {
     let label = pick.name_label;
-    let what = format!("#{} of {} {:?} encoders", pick.nth, pick.of_make, pick.key.make);
+    let what = format!(
+        "#{} of {} {:?} encoders",
+        pick.nth, pick.of_make, pick.key.make
+    );
     match pass_over_choice(&pick, packets, first_failure) {
         PassOver::Keep => {}
         PassOver::Ignore => log::info!(
@@ -1218,7 +1244,10 @@ fn trial_in_processes(settings: &EncoderSettings, of_make: usize) -> Option<usiz
     let exe = match std::env::current_exe() {
         Ok(exe) => exe,
         Err(err) => {
-            log::warn!("encoder ({}): no trial — own path unknown: {err}", settings.label);
+            log::warn!(
+                "encoder ({}): no trial — own path unknown: {err}",
+                settings.label
+            );
             return None;
         }
     };
@@ -1226,33 +1255,42 @@ fn trial_in_processes(settings: &EncoderSettings, of_make: usize) -> Option<usiz
         .ok()
         .and_then(|value| value.as_str().map(str::to_owned))
     else {
-        log::warn!("encoder ({}): no trial — {:?} has no name", settings.label, settings.requested);
+        log::warn!(
+            "encoder ({}): no trial — {:?} has no name",
+            settings.label,
+            settings.requested
+        );
         return None;
     };
     let all_started = Instant::now();
     for nth in 0..of_make {
         // Within the 30 s the encoder thread has to report back.
         if all_started.elapsed() > TRIAL_ALL_WAIT {
-            log::warn!("encoder ({}): trials stopped at #{nth} — out of time", settings.label);
+            log::warn!(
+                "encoder ({}): trials stopped at #{nth} — out of time",
+                settings.label
+            );
             break;
         }
         let started = Instant::now();
-        let spawned = crate::child::spawn(Command::new(&exe)
-            .arg(TRIAL_FLAG)
-            .args([
-                make.clone(),
-                nth.to_string(),
-                settings.width.to_string(),
-                settings.height.to_string(),
-                settings.fps.to_string(),
-                settings.bitrate_kbps.to_string(),
-                settings.quality.to_string(),
-                settings.keyframe_seconds.to_string(),
-            ])
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .creation_flags(CREATE_NO_WINDOW));
+        let spawned = crate::child::spawn(
+            Command::new(&exe)
+                .arg(TRIAL_FLAG)
+                .args([
+                    make.clone(),
+                    nth.to_string(),
+                    settings.width.to_string(),
+                    settings.height.to_string(),
+                    settings.fps.to_string(),
+                    settings.bitrate_kbps.to_string(),
+                    settings.quality.to_string(),
+                    settings.keyframe_seconds.to_string(),
+                ])
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .creation_flags(CREATE_NO_WINDOW),
+        );
         let mut child = match spawned {
             Ok(child) => child,
             Err(err) => {
@@ -1280,7 +1318,8 @@ fn trial_in_processes(settings: &EncoderSettings, of_make: usize) -> Option<usiz
         let said = said.trim();
         // The line counts as much as the exit code: a process that said so and
         // then hung on its way out has still answered.
-        let answered = status.is_some_and(|status| status.success()) || said.starts_with("answered");
+        let answered =
+            status.is_some_and(|status| status.success()) || said.starts_with("answered");
         log::info!(
             "encoder ({}): #{nth} of {of_make} {:?} encoders on trial: {} after {} ms{}",
             settings.label,
@@ -1291,7 +1330,11 @@ fn trial_in_processes(settings: &EncoderSettings, of_make: usize) -> Option<usiz
                 Some(_) => "failed",
             },
             started.elapsed().as_millis(),
-            if said.is_empty() { String::new() } else { format!(" — {said}") }
+            if said.is_empty() {
+                String::new()
+            } else {
+                format!(" — {said}")
+            }
         );
         if answered {
             return Some(nth);
@@ -1310,7 +1353,8 @@ fn trial_in_processes(settings: &EncoderSettings, of_make: usize) -> Option<usiz
 fn trial_args(args: &[String]) -> Option<(EncoderSettings, usize)> {
     let at = args.iter().position(|arg| arg == TRIAL_FLAG)?;
     let rest = args.get(at + 1..at + 9)?;
-    let make: EncoderId = serde_json::from_value(serde_json::Value::String(rest[0].clone())).ok()?;
+    let make: EncoderId =
+        serde_json::from_value(serde_json::Value::String(rest[0].clone())).ok()?;
     let number = |index: usize| rest[index].parse::<u32>().ok();
     let settings = EncoderSettings {
         width: number(2)?,
@@ -1365,7 +1409,15 @@ fn trial_once(settings: &EncoderSettings, nth: usize) -> Result<(bool, String), 
     let frame = test_frame(&gpu, settings).ok_or("no texture for a test frame")?;
     let transform: IMFTransform = unsafe { candidate.activate.ActivateObject() }
         .map_err(|err| format!("start the encoder: {err}"))?;
-    let built = set_up(&gpu, settings, &listed, pick, chosen, &transform, &candidate.activate)?;
+    let built = set_up(
+        &gpu,
+        settings,
+        &listed,
+        pick,
+        chosen,
+        &transform,
+        &candidate.activate,
+    )?;
     let result = hands_back(&built, settings, &frame);
     // Not dropped: see `trial_main`.
     std::mem::forget(built);
@@ -1378,7 +1430,11 @@ fn trial_once(settings: &EncoderSettings, nth: usize) -> Result<(bool, String), 
 /// arrive, and one that takes its time with the first frame is not counted out
 /// for it. A changed output type is the normal first answer of some drivers,
 /// not a failure. Every outcome is logged with what led to it.
-fn hands_back(transform: &Transform, settings: &EncoderSettings, frame: &ID3D11Texture2D) -> (bool, String) {
+fn hands_back(
+    transform: &Transform,
+    settings: &EncoderSettings,
+    frame: &ID3D11Texture2D,
+) -> (bool, String) {
     // Synchronous: nothing it could fail to announce.
     let Some(events) = transform.events.as_ref() else {
         return (true, "synchronous".into());
@@ -1399,7 +1455,11 @@ fn hands_back(transform: &Transform, settings: &EncoderSettings, frame: &ID3D11T
             "{} after {} ms, {fed} frame(s) fed — {why}; events: {}",
             if answered { "answered" } else { "failed" },
             started.elapsed().as_millis(),
-            if seen.is_empty() { "none".to_string() } else { seen.join(", ") }
+            if seen.is_empty() {
+                "none".to_string()
+            } else {
+                seen.join(", ")
+            }
         );
         (answered, said)
     };
@@ -1433,7 +1493,11 @@ fn hands_back(transform: &Transform, settings: &EncoderSettings, frame: &ID3D11T
             fed += 1;
             if fed >= TRIAL_FRAMES {
                 drained = true;
-                let _ = unsafe { transform.transform.ProcessMessage(MFT_MESSAGE_COMMAND_DRAIN, 0) };
+                let _ = unsafe {
+                    transform
+                        .transform
+                        .ProcessMessage(MFT_MESSAGE_COMMAND_DRAIN, 0)
+                };
             }
         } else if kind == METransformHaveOutput.0 as u32 {
             match transform.take_output(duration) {
@@ -1453,9 +1517,17 @@ fn hands_back(transform: &Transform, settings: &EncoderSettings, frame: &ID3D11T
             return verdict(false, "drained without a packet", &seen, fed);
         } else if kind == MEError.0 as u32 {
             note(&mut seen, format!("error {:#010x}", status.0 as u32));
-            return verdict(false, &format!("MEError {:#010x}", status.0 as u32), &seen, fed);
+            return verdict(
+                false,
+                &format!("MEError {:#010x}", status.0 as u32),
+                &seen,
+                fed,
+            );
         } else {
-            note(&mut seen, format!("event {kind} status {:#010x}", status.0 as u32));
+            note(
+                &mut seen,
+                format!("event {kind} status {:#010x}", status.0 as u32),
+            );
         }
     }
     verdict(false, "timed out", &seen, fed)
@@ -1473,7 +1545,10 @@ fn test_frame(gpu: &GpuDevice, settings: &EncoderSettings) -> Option<ID3D11Textu
         MipLevels: 1,
         ArraySize: 1,
         Format: DXGI_FORMAT_NV12,
-        SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+        SampleDesc: DXGI_SAMPLE_DESC {
+            Count: 1,
+            Quality: 0,
+        },
         Usage: D3D11_USAGE_DEFAULT,
         BindFlags: D3D11_BIND_RENDER_TARGET.0 as u32,
         CPUAccessFlags: 0,
@@ -1523,10 +1598,16 @@ fn build(gpu: &GpuDevice, settings: &EncoderSettings) -> Result<Transform, Strin
     // one remembered for this make and card, if any — see [`pass_over`].
     let ids: Vec<Option<EncoderId>> = candidates.iter().map(|c| c.id).collect();
     let forced = env_opt_u32("CLIPPIBOY_ENCODER_CANDIDATE").map(|nth| nth as usize);
-    let of_make = ids.iter().filter(|id| **id == Some(settings.requested)).count();
+    let of_make = ids
+        .iter()
+        .filter(|id| **id == Some(settings.requested))
+        .count();
     let key = PickKey {
         make: settings.requested,
-        card: gpu.adapter.as_ref().map(|info| (info.vendor_id, info.device_id)),
+        card: gpu
+            .adapter
+            .as_ref()
+            .map(|info| (info.vendor_id, info.device_id)),
     };
     // Whoever comes first — the game's encoder or the cam's — tries them out;
     // the other waits and finds the result remembered.
@@ -1560,7 +1641,10 @@ fn build(gpu: &GpuDevice, settings: &EncoderSettings) -> Result<Transform, Strin
     // takes the first again rather than fail for good.
     let forget_remembered = || {
         if let (None, Some(nth)) = (forced, remembered) {
-            log::warn!("encoder ({}): the remembered #{nth} would not start — forgotten", settings.label);
+            log::warn!(
+                "encoder ({}): the remembered #{nth} would not start — forgotten",
+                settings.label
+            );
             let mut list = picks().lock();
             list.retain(|entry| entry.key != key);
             save_picks(&list);
@@ -1588,13 +1672,14 @@ fn build(gpu: &GpuDevice, settings: &EncoderSettings) -> Result<Transform, Strin
         Ok(mut built) => {
             // The game's encoder only: the cam's is a second session on the
             // same hardware, and what stops it says nothing about the game's.
-            built.pick = (forced.is_none() && of_make > 1 && settings.label == "game").then(|| Pick {
-                key,
-                nth: nth.unwrap_or(0).min(of_make - 1),
-                of_make,
-                name_label: settings.label,
-                chosen: remembered.is_some() || tried.is_some(),
-            });
+            built.pick =
+                (forced.is_none() && of_make > 1 && settings.label == "game").then(|| Pick {
+                    key,
+                    nth: nth.unwrap_or(0).min(of_make - 1),
+                    of_make,
+                    name_label: settings.label,
+                    chosen: remembered.is_some() || tried.is_some(),
+                });
             Ok(built)
         }
         Err(err) => {
@@ -1922,7 +2007,10 @@ fn event_failure(kind: u32, status: windows::core::HRESULT) -> Option<String> {
     Some(if status.is_ok() {
         "the encoder reported an error".into()
     } else {
-        format!("the encoder reported an error: {}", windows::core::Error::from(status))
+        format!(
+            "the encoder reported an error: {}",
+            windows::core::Error::from(status)
+        )
     })
 }
 
@@ -2442,8 +2530,8 @@ fn run<F, H>(
                         finished = true;
                         break;
                     } else {
-                        let status = unsafe { event.GetStatus() }
-                            .unwrap_or(windows::core::HRESULT(0));
+                        let status =
+                            unsafe { event.GetStatus() }.unwrap_or(windows::core::HRESULT(0));
                         if let Some(why) = event_failure(kind, status) {
                             // Nothing more comes after it: the buffer restarts
                             // on the reason it gave, not 5 s later on a guess.
@@ -2671,7 +2759,11 @@ mod tests {
         // `SetBlob(&luid, sizeof(LUID))` hands over.
         let luid: i64 = (0x0000_0001_i64 << 32) | 0x0000_d3a7;
         assert_eq!(luid_blob(luid), [0xa7, 0xd3, 0, 0, 1, 0, 0, 0]);
-        assert_eq!(luid_blob(-1), [0xff; 8], "the high part is signed in the LUID");
+        assert_eq!(
+            luid_blob(-1),
+            [0xff; 8],
+            "the high part is signed in the LUID"
+        );
     }
 
     #[test]
@@ -2685,16 +2777,35 @@ mod tests {
 
     #[test]
     fn a_pick_is_remembered_per_make_and_card() {
-        let amf = PickKey { make: EncoderId::Amf, card: RX_7800_XT };
+        let amf = PickKey {
+            make: EncoderId::Amf,
+            card: RX_7800_XT,
+        };
         let mut list = Vec::new();
         remember(&mut list, amf, 1);
         assert_eq!(recall(&list, amf), Some(1));
         assert_eq!(
-            recall(&list, PickKey { make: EncoderId::Amf, card: Some((0x1002, 0x164e)) }),
+            recall(
+                &list,
+                PickKey {
+                    make: EncoderId::Amf,
+                    card: Some((0x1002, 0x164e))
+                }
+            ),
             None,
             "another card"
         );
-        assert_eq!(recall(&list, PickKey { make: EncoderId::Qsv, card: RX_7800_XT }), None, "another make");
+        assert_eq!(
+            recall(
+                &list,
+                PickKey {
+                    make: EncoderId::Qsv,
+                    card: RX_7800_XT
+                }
+            ),
+            None,
+            "another make"
+        );
         remember(&mut list, amf, 2);
         assert_eq!(recall(&list, amf), Some(2), "replaced, not added");
         assert_eq!(list.len(), 1);
@@ -2702,7 +2813,10 @@ mod tests {
 
     fn amd_pick(nth: usize, chosen: bool) -> Pick {
         Pick {
-            key: PickKey { make: EncoderId::Amf, card: RX_7800_XT },
+            key: PickKey {
+                make: EncoderId::Amf,
+                card: RX_7800_XT,
+            },
             nth,
             of_make: 3,
             name_label: "game",
@@ -2712,32 +2826,83 @@ mod tests {
 
     #[test]
     fn only_the_first_silent_encoder_of_a_process_teaches_anything() {
-        assert_eq!(pass_over_choice(&amd_pick(0, false), 0, true), PassOver::Next(1), "Matti's #0");
-        assert_eq!(pass_over_choice(&amd_pick(2, false), 0, false), PassOver::Ignore, "after #0 hung");
-        assert_eq!(pass_over_choice(&amd_pick(2, true), 0, true), PassOver::Forget, "a choice that was wrong");
-        assert_eq!(pass_over_choice(&amd_pick(0, false), 5, true), PassOver::Keep, "it worked once");
-        let single = Pick { of_make: 1, ..amd_pick(0, false) };
-        assert_eq!(pass_over_choice(&single, 0, true), PassOver::Keep, "nothing to choose between");
+        assert_eq!(
+            pass_over_choice(&amd_pick(0, false), 0, true),
+            PassOver::Next(1),
+            "Matti's #0"
+        );
+        assert_eq!(
+            pass_over_choice(&amd_pick(2, false), 0, false),
+            PassOver::Ignore,
+            "after #0 hung"
+        );
+        assert_eq!(
+            pass_over_choice(&amd_pick(2, true), 0, true),
+            PassOver::Forget,
+            "a choice that was wrong"
+        );
+        assert_eq!(
+            pass_over_choice(&amd_pick(0, false), 5, true),
+            PassOver::Keep,
+            "it worked once"
+        );
+        let single = Pick {
+            of_make: 1,
+            ..amd_pick(0, false)
+        };
+        assert_eq!(
+            pass_over_choice(&single, 0, true),
+            PassOver::Keep,
+            "nothing to choose between"
+        );
     }
 
     #[test]
     fn a_trial_process_reads_its_arguments() {
-        let args: Vec<String> = ["clippiboy.exe", TRIAL_FLAG, "amf", "2", "1920", "1080", "30", "9000", "70", "2"]
-            .iter()
-            .map(|s| s.to_string())
-            .collect();
+        let args: Vec<String> = [
+            "clippiboy.exe",
+            TRIAL_FLAG,
+            "amf",
+            "2",
+            "1920",
+            "1080",
+            "30",
+            "9000",
+            "70",
+            "2",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
         let (settings, nth) = trial_args(&args).expect("a trial");
         assert_eq!(nth, 2);
         assert_eq!(settings.requested, EncoderId::Amf);
-        assert_eq!((settings.width, settings.height, settings.fps), (1920, 1080, 30));
-        assert_eq!((settings.bitrate_kbps, settings.quality, settings.keyframe_seconds), (9000, 70, 2));
-        assert!(trial_args(&["clippiboy.exe".to_string()]).is_none(), "the app itself");
+        assert_eq!(
+            (settings.width, settings.height, settings.fps),
+            (1920, 1080, 30)
+        );
+        assert_eq!(
+            (
+                settings.bitrate_kbps,
+                settings.quality,
+                settings.keyframe_seconds
+            ),
+            (9000, 70, 2)
+        );
+        assert!(
+            trial_args(&["clippiboy.exe".to_string()]).is_none(),
+            "the app itself"
+        );
         assert!(trial_args(&args[..5]).is_none(), "arguments missing");
     }
 
     #[test]
     fn a_silent_encoder_hands_over_to_the_next_and_round_again() {
-        assert_eq!(next_pick(0, 3), 1, "Matti's first AMD encoder never answers");
+        assert_eq!(
+            next_pick(0, 3),
+            1,
+            "Matti's first AMD encoder never answers"
+        );
         assert_eq!(next_pick(1, 3), 2);
         assert_eq!(next_pick(2, 3), 0, "after the last, the first again");
         assert_eq!(next_pick(0, 0), 0);
@@ -2745,23 +2910,62 @@ mod tests {
 
     #[test]
     fn the_picks_survive_the_file() {
-        let list = vec![PickEntry { key: PickKey { make: EncoderId::Amf, card: RX_7800_XT }, nth: 2 }];
+        let list = vec![PickEntry {
+            key: PickKey {
+                make: EncoderId::Amf,
+                card: RX_7800_XT,
+            },
+            nth: 2,
+        }];
         let bytes = serde_json::to_vec(&list).unwrap();
-        assert_eq!(serde_json::from_slice::<Vec<PickEntry>>(&bytes).unwrap(), list);
-        let none = vec![PickEntry { key: PickKey { make: EncoderId::Qsv, card: None }, nth: 1 }];
+        assert_eq!(
+            serde_json::from_slice::<Vec<PickEntry>>(&bytes).unwrap(),
+            list
+        );
+        let none = vec![PickEntry {
+            key: PickKey {
+                make: EncoderId::Qsv,
+                card: None,
+            },
+            nth: 1,
+        }];
         let bytes = serde_json::to_vec(&none).unwrap();
-        assert_eq!(serde_json::from_slice::<Vec<PickEntry>>(&bytes).unwrap(), none);
+        assert_eq!(
+            serde_json::from_slice::<Vec<PickEntry>>(&bytes).unwrap(),
+            none
+        );
     }
 
     #[test]
     fn the_nth_encoder_of_a_make_can_be_asked_for() {
-        let ids = [Some(EncoderId::Nvenc), Some(EncoderId::Amf), Some(EncoderId::Amf), None];
-        assert_eq!(pick_candidate(&ids, EncoderId::Amf, None), 1, "the first of the make");
+        let ids = [
+            Some(EncoderId::Nvenc),
+            Some(EncoderId::Amf),
+            Some(EncoderId::Amf),
+            None,
+        ];
+        assert_eq!(
+            pick_candidate(&ids, EncoderId::Amf, None),
+            1,
+            "the first of the make"
+        );
         assert_eq!(pick_candidate(&ids, EncoderId::Amf, Some(1)), 2);
-        assert_eq!(pick_candidate(&ids, EncoderId::Amf, Some(5)), 1, "past the end: the first");
-        assert_eq!(pick_candidate(&ids, EncoderId::Qsv, None), 0, "none of it: first hardware");
+        assert_eq!(
+            pick_candidate(&ids, EncoderId::Amf, Some(5)),
+            1,
+            "past the end: the first"
+        );
+        assert_eq!(
+            pick_candidate(&ids, EncoderId::Qsv, None),
+            0,
+            "none of it: first hardware"
+        );
         assert_eq!(pick_candidate(&ids, EncoderId::X264, None), 0);
-        assert_eq!(pick_candidate(&[None], EncoderId::Amf, None), 0, "software alone");
+        assert_eq!(
+            pick_candidate(&[None], EncoderId::Amf, None),
+            0,
+            "software alone"
+        );
     }
 
     #[test]

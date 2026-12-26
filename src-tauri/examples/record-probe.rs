@@ -195,7 +195,12 @@ fn variant_env(name: &str) -> Vec<(String, String)> {
     VARIANTS
         .iter()
         .find(|v| v.name == name)
-        .map(|v| v.env.iter().map(|(k, v)| ((*k).into(), (*v).into())).collect())
+        .map(|v| {
+            v.env
+                .iter()
+                .map(|(k, v)| ((*k).into(), (*v).into()))
+                .collect()
+        })
         .unwrap_or_default()
 }
 
@@ -207,7 +212,11 @@ fn runs_for(id: EncoderId) -> Vec<Run> {
         why: v.why.into(),
         env: variant_env(v.name),
     };
-    let mut runs: Vec<Run> = VARIANTS.iter().filter(|v| v.name != BASELINE_REPEAT).map(fixed).collect();
+    let mut runs: Vec<Run> = VARIANTS
+        .iter()
+        .filter(|v| v.name != BASELINE_REPEAT)
+        .map(fixed)
+        .collect();
     #[cfg(not(windows))]
     let _ = id;
     #[cfg(windows)]
@@ -218,9 +227,15 @@ fn runs_for(id: EncoderId) -> Vec<Run> {
                 let name = format!("{ALL_CARDS}{nth}");
                 runs.push(Run {
                     why: if nth == 0 {
-                        format!("the first {} encoder of every card's listing — what 0.8.4 took", tag(id))
+                        format!(
+                            "the first {} encoder of every card's listing — what 0.8.4 took",
+                            tag(id)
+                        )
                     } else {
-                        format!("{} encoder #{nth} of every card's listing on its own", tag(id))
+                        format!(
+                            "{} encoder #{nth} of every card's listing on its own",
+                            tag(id)
+                        )
                     },
                     env: variant_env(&name),
                     name,
@@ -228,7 +243,12 @@ fn runs_for(id: EncoderId) -> Vec<Run> {
             }
         }
     }
-    runs.extend(VARIANTS.iter().filter(|v| v.name == BASELINE_REPEAT).map(fixed));
+    runs.extend(
+        VARIANTS
+            .iter()
+            .filter(|v| v.name == BASELINE_REPEAT)
+            .map(fixed),
+    );
     runs
 }
 
@@ -593,8 +613,14 @@ fn system() -> String {
     lines.push(String::new());
     lines.push("recording settings (AMD Software, Xbox Game Bar)".into());
     lines.push(reg_query(&[r"HKCU\Software\AMD\DVR"]));
-    lines.push(reg_query(&[r"HKCU\Software\Microsoft\Windows\CurrentVersion\GameDVR"]));
-    lines.push(reg_query(&[r"HKCU\System\GameConfigStore", "/v", "GameDVR_Enabled"]));
+    lines.push(reg_query(&[
+        r"HKCU\Software\Microsoft\Windows\CurrentVersion\GameDVR",
+    ]));
+    lines.push(reg_query(&[
+        r"HKCU\System\GameConfigStore",
+        "/v",
+        "GameDVR_Enabled",
+    ]));
     lines.join("\n")
 }
 
@@ -859,7 +885,10 @@ fn summary(encoder: &str, outcomes: &[Outcome], seconds: u64) -> String {
             }
         ));
     }
-    if mine.iter().any(|o| o.variant == BASELINE && !o.produced_video()) {
+    if mine
+        .iter()
+        .any(|o| o.variant == BASELINE && !o.produced_video())
+    {
         out.push_str(
             "\nas-is produced no video, so the timings above mean nothing. The rows that\n\
              say yes are the settings or the encoder that work on this machine; the\n\
