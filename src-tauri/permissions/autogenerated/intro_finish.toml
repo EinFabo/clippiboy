@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-intro-finish"
+description = "Enables the intro_finish command without any pre-configured scope."
+commands.allow = ["intro_finish"]
+
+[[permission]]
+identifier = "deny-intro-finish"
+description = "Denies the intro_finish command without any pre-configured scope."
+commands.deny = ["intro_finish"]

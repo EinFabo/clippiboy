@@ -126,6 +126,17 @@ export const api = {
   toggleRecording: () => invoke<boolean>("toggle_recording"),
   /** Close the console over the game and give the focus back to it. */
   closeConsole: () => invoke<void>("close_console"),
+  /** The intro on the first start of a version: how far the main window is. */
+  introStatus: () =>
+    invoke<{ mainReady: boolean; glow: boolean; slow: boolean }>("intro_status"),
+  /** The main window has its settings, clips and devices, or gave up on them. */
+  introMainReady: () => invoke<void>("intro_main_ready"),
+  /** The intro is over: the main window comes up under it. */
+  introFinish: () => invoke<void>("intro_finish"),
+  /** The intro has faded out above the main window: its window goes. */
+  introClose: () => invoke<void>("intro_close"),
+  /** Debug build only. */
+  introReplay: () => invoke<void>("intro_replay"),
   /** Bring the app window up on this clip and close the console. `at` is the
       second the console stood at, so the app carries on there. */
   showClipInApp: (id: string, at: number) =>

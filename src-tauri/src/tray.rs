@@ -283,6 +283,7 @@ fn big_icon(_window: &tauri::WebviewWindow, _logo: &Image<'_>) {}
 /// bar is in front then, not a game, and without its fallback the window
 /// would often stay behind the browser that opened the link.
 pub fn show_main_window(app: &tauri::AppHandle) {
+    crate::intro::cut(app);
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.show();
         let _ = window.unminimize();
@@ -295,6 +296,7 @@ pub fn show_main_window(app: &tauri::AppHandle) {
 /// into the game when Windows refuses (`focus`); refused here, the window
 /// stays behind and its task bar button blinks.
 pub fn bring_main_window_over_game(app: &tauri::AppHandle) {
+    crate::intro::cut(app);
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.show();
         let _ = window.unminimize();
