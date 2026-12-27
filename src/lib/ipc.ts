@@ -128,7 +128,9 @@ export const api = {
   closeConsole: () => invoke<void>("close_console"),
   /** The intro on the first start of a version: how far the main window is. */
   introStatus: () =>
-    invoke<{ mainReady: boolean; glow: boolean; slow: boolean }>("intro_status"),
+    invoke<{ mainReady: boolean; glow: boolean; slow: boolean; running: boolean }>("intro_status"),
+  /** The intro's video has started playing. */
+  introPlaying: () => invoke<void>("intro_playing"),
   /** The main window has its settings, clips and devices, or gave up on them. */
   introMainReady: () => invoke<void>("intro_main_ready"),
   /** The intro is over: the main window comes up under it. */

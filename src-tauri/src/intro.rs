@@ -17,7 +17,7 @@
 //! - `CLIPPIBOY_INTRO_GLOW=0` leaves out the dark glow behind the logo.
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use tauri::{Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
@@ -27,8 +27,18 @@ pub const LABEL: &str = "intro";
 /// Holds the version whose intro was played last.
 const SEEN_FILE: &str = "intro-seen";
 
-/// The page ends the intro itself; this is for a page that never does.
-pub const LONGEST: Duration = Duration::from_secs(20);
+/// The page ends the intro itself; this is for a page that never does. Counted
+/// from when its video started playing: the whole run is about eleven seconds.
+const PLAY_LONGEST: Duration = Duration::from_secs(15);
+
+/// For a page whose video never starts. Generous: a first start that an
+/// antivirus is scanning, or the debug build's dev server compiling, can take
+/// many seconds to bring the page up, and the intro must not be cut off
+/// halfway for it.
+const PAGE_LATEST: Duration = Duration::from_secs(15);
+
+/// Everything the buffer's auto-start waits for the intro at most.
+pub const LONGEST: Duration = Duration::from_secs(PAGE_LATEST.as_secs() + PLAY_LONGEST.as_secs());
 
 /// The page opens up in about a second (`SHOW_MS` + `OPEN_MS` in
 /// src/intro/Intro.tsx) and then asks to be closed; this is for one that does
@@ -50,6 +60,8 @@ static MAIN_READY: AtomicBool = AtomicBool::new(false);
 static RUNNING: AtomicBool = AtomicBool::new(false);
 /// Counts the runs, so the safety finish of one run leaves a later run alone.
 static RUN: AtomicU32 = AtomicU32::new(0);
+/// When this run's video started playing, if it has.
+static PLAYING_AT: parking_lot::Mutex<Option<Instant>> = parking_lot::Mutex::new(None);
 
 fn forced() -> Option<String> {
     std::env::var("CLIPPIBOY_INTRO")
@@ -116,14 +128,28 @@ pub fn start(app: &tauri::AppHandle) -> bool {
         log::warn!("intro: stays clickable: {err}");
     }
     RUNNING.store(true, Ordering::SeqCst);
+    *PLAYING_AT.lock() = None;
     let run = RUN.fetch_add(1, Ordering::SeqCst) + 1;
     let _ = window.show();
     log::info!("intro: started");
     let app = app.clone();
-    std::thread::spawn(move || {
-        std::thread::sleep(LONGEST);
-        if RUN.load(Ordering::SeqCst) == run {
-            finish(&app);
+    let made = Instant::now();
+    std::thread::spawn(move || loop {
+        std::thread::sleep(Duration::from_millis(100));
+        if RUN.load(Ordering::SeqCst) != run || !RUNNING.load(Ordering::SeqCst) {
+            return;
+        }
+        let (limit, why) = match *PLAYING_AT.lock() {
+            Some(at) => (at + PLAY_LONGEST, "its page never ended it"),
+            None => (made + PAGE_LATEST, "its video never started"),
+        };
+        if Instant::now() >= limit {
+            log::warn!("intro: {why} — the main window comes up without it");
+            // `cut`, not `finish`: nothing of a page that is this late may
+            // still play over the main window.
+            cut(&app);
+            crate::tray::bring_main_window_over_game(&app);
+            return;
         }
     });
     true
@@ -239,6 +265,9 @@ pub struct IntroStatus {
     glow: bool,
     /// The main window keeps its start cover up a little after it is shown.
     slow: bool,
+    /// The intro still has the start to itself. False once the main window
+    /// has come up without it: the page then plays nothing more and goes.
+    running: bool,
 }
 
 #[tauri::command]
@@ -248,6 +277,17 @@ pub fn intro_status() -> IntroStatus {
         main_ready: MAIN_READY.load(Ordering::SeqCst) && !slow,
         glow: glow(),
         slow,
+        running: RUNNING.load(Ordering::SeqCst),
+    }
+}
+
+/// The page's video has started: from here it has [`PLAY_LONGEST`].
+#[tauri::command]
+pub fn intro_playing() {
+    let mut at = PLAYING_AT.lock();
+    if at.is_none() {
+        *at = Some(Instant::now());
+        log::info!("intro: playing");
     }
 }
 

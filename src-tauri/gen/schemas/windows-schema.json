@@ -669,6 +669,12 @@
           "markdownDescription": "Enables the intro_main_ready command without any pre-configured scope."
         },
         {
+          "description": "Enables the intro_playing command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-intro-playing",
+          "markdownDescription": "Enables the intro_playing command without any pre-configured scope."
+        },
+        {
           "description": "Enables the intro_status command without any pre-configured scope.",
           "type": "string",
           "const": "allow-intro-status",
@@ -1435,6 +1441,12 @@
           "type": "string",
           "const": "deny-intro-main-ready",
           "markdownDescription": "Denies the intro_main_ready command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the intro_playing command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-intro-playing",
+          "markdownDescription": "Denies the intro_playing command without any pre-configured scope."
         },
         {
           "description": "Denies the intro_status command without any pre-configured scope.",

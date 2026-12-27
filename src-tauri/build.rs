@@ -59,6 +59,7 @@ fn main() {
         "intro_main_ready",
         "intro_finish",
         "intro_close",
+        "intro_playing",
         "show_clip_in_app",
         "export_for_discord",
         "export_shot_for_discord",

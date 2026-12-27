@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-intro-playing"
+description = "Enables the intro_playing command without any pre-configured scope."
+commands.allow = ["intro_playing"]
+
+[[permission]]
+identifier = "deny-intro-playing"
+description = "Denies the intro_playing command without any pre-configured scope."
+commands.deny = ["intro_playing"]
