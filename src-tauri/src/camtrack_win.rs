@@ -86,10 +86,21 @@ pub(super) fn spawn(shared: Arc<CamShared>, plans: Receiver<CamPlan>, sender: Pl
     let (ask, asks) = crossbeam_channel::unbounded::<Ask>();
     let (answer, answers) = crossbeam_channel::unbounded::<Answer>();
     let for_helper = shared.clone();
+    shared
+        .helpers
+        .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     let helper = std::thread::Builder::new()
         .name("clippiboy-cam-ctl".into())
-        .spawn(move || helper(for_helper, asks, answer));
+        .spawn(move || {
+            helper(for_helper.clone(), asks, answer);
+            for_helper
+                .helpers
+                .fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+        });
     if let Err(err) = helper {
+        shared
+            .helpers
+            .fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
         log::error!("cam helper thread: {err}");
         *sender.lock() = None;
         return;

@@ -6,15 +6,22 @@
 ; After an update from inside the app, the old ClippiBoy is still on its way
 ; out: the updater starts this installer first and only then ends the process,
 ; and taking down capture, audio and the GPU encoder takes a moment. The app
-; check that follows can miss a process in that state, and copying over
-; clippiboy.exe then fails with "Error opening file for writing".
+; check that follows (Restart Manager) misses a process in that state, and
+; copying over clippiboy.exe then fails with "Error opening file for writing".
 ;
-; So wait here until the file can be opened for writing again - at most 20 s.
-; Past that, the usual check takes over and shuts down whatever still holds it.
+; So wait here until the file can be opened for writing again - 20 s. In an
+; update, a process still holding it then is stuck on its way out (seen with
+; 1.1.4 on an AMD machine): end it and wait another 20 s. By name alone, not
+; with its tree - this installer is its child. A setup started by hand leaves
+; a running ClippiBoy to the usual check, which asks before it ends it. Past
+; that, the usual check takes over.
 !macro NSIS_HOOK_PREINSTALL
   ${If} ${FileExists} "$INSTDIR\${MAINBINARYNAME}.exe"
+    Push $R7
     Push $R8
     Push $R9
+    ; R7: 1 once the old process was ended, R9: tries in this round.
+    StrCpy $R7 0
     StrCpy $R9 0
     clippiboy_wait_for_exe:
       ClearErrors
@@ -24,12 +31,23 @@
         Goto clippiboy_exe_free
       ${EndIf}
       IntOp $R9 $R9 + 1
-      IntCmp $R9 80 clippiboy_exe_free
+      ${If} $R9 >= 80
+        ${If} $R7 = 1
+        ${OrIf} $UpdateMode <> 1
+          Goto clippiboy_exe_free
+        ${EndIf}
+        StrCpy $R7 1
+        StrCpy $R9 0
+        DetailPrint "Ending the old ${MAINBINARYNAME}.exe, still closing after 20 s"
+        nsExec::Exec 'taskkill /F /IM "${MAINBINARYNAME}.exe"'
+        Pop $R8
+      ${EndIf}
       Sleep 250
       Goto clippiboy_wait_for_exe
     clippiboy_exe_free:
     Pop $R9
     Pop $R8
+    Pop $R7
   ${EndIf}
 !macroend
 

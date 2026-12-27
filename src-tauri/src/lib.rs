@@ -391,6 +391,7 @@ pub fn quit(app: &tauri::AppHandle) {
         let state = app.state::<AppState>();
         state.abandon_recording();
         state.stop_pipeline();
+        state.stop_cam_for_exit();
         app.exit(0);
     });
 }

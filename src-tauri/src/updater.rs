@@ -112,6 +112,7 @@ pub async fn check(app: &tauri::AppHandle) -> Result<Option<UpdateInfo>, String>
                 crate::wait_for_saves(&app);
                 state.abandon_recording();
                 state.stop_pipeline();
+                state.stop_cam_for_exit();
                 // The installer runs next: the handshake must not outlive the app.
                 crate::control::stop();
             }
@@ -199,9 +200,13 @@ pub async fn install(app: &tauri::AppHandle) -> Result<(), String> {
             // restart a failed encoder. The buffer the hook stopped stays
             // stopped until it is started again (or auto start does it).
             if QUIT_FOR_UPDATE.swap(false, std::sync::atomic::Ordering::SeqCst) {
-                app.state::<AppState>()
+                let state = app.state::<AppState>();
+                state
                     .quitting
                     .store(false, std::sync::atomic::Ordering::SeqCst);
+                // The hook closed the cam for the exit; the next reconcile
+                // brings it back as the settings want it.
+                state.reopen_cam();
                 // The wait for saves told the start-up passes over the
                 // library to stop. ClippiBoy goes on, so one still under way
                 // goes on too instead of ending at its next clip.
