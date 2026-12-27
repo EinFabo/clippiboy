@@ -11,6 +11,7 @@
     "preview": "vite preview",
     "tauri": "tauri",
     "app": "tauri dev",
+    "banner-lab": "vite --config tools/banner-lab/vite.config.mjs --configLoader native",
     "ffmpeg": "node scripts/fetch-ffmpeg.mjs",
     "sdl": "node scripts/fetch-sdl.mjs",
     "probe": "node scripts/make-probe.mjs",

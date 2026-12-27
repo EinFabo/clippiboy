@@ -29,7 +29,7 @@ use std::time::Duration;
 
 use tauri::{Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindowBuilder};
 
-use crate::overlay::{self, BannerKind};
+use crate::overlay::{self, Banner, BannerEvent};
 use crate::state::AppState;
 
 pub const LABEL: &str = "console";
@@ -299,9 +299,8 @@ pub fn open(app: &tauri::AppHandle, opener: Opener) {
         log::info!("console not opened — the game is in exclusive fullscreen");
         overlay::show(
             app,
-            BannerKind::Info,
-            "The console cannot open here",
-            Some("The game runs in exclusive fullscreen. Borderless works.".into()),
+            Banner::new(BannerEvent::ConsoleBlocked, "The console cannot open here")
+                .detail("The game runs in exclusive fullscreen. Borderless works."),
         );
         return;
     }

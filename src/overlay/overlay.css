@@ -7,334 +7,394 @@ body,
   overflow: hidden;
 }
 
-/* The fade-in runs entirely on compositor properties (opacity, transform,
-   stroke-dashoffset). No layout, no repaint of the content — otherwise the
-   banner stutters exactly when the game needs the GPU. */
+/* What moves on a banner is drawn by `show.ts` and the files beside it; here is
+   only what the parts look like. Two things keep it cheap — this window paints
+   without the GPU, next to a game: no filter and no mask on anything that
+   moves, and `will-change` only on the picture, which moves for as long as a
+   banner stands, and on the ground, whose shadow is dear to paint. */
 
-/* The friend notices (f01, f02 from the friends lab): the card's ground, but
-   they slide in from the screen edge they stand on and leave the same way —
-   quieter than the clip banner's zoom. Their ground and outline rules come
-   after `.cb-card` further down; these are only the moves. */
-@keyframes cb-notice-in-right {
-  from {
-    opacity: 0;
-    transform: translateX(24px);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
+/* The yellow of a warning over the game: a little lighter than the app's, on a
+   card that is darker than its pages. */
+:root {
+  --cb-warn: #fbbf24;
 }
 
-@keyframes cb-notice-in-left {
-  from {
-    opacity: 0;
-    transform: translateX(-24px);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
+.cb-stage {
+  position: relative;
+  width: 416px;
+  height: 128px;
+  overflow: hidden;
+  contain: strict;
+  pointer-events: none;
 }
 
-@keyframes cb-notice-out-right {
-  to {
-    opacity: 0;
-    transform: translateX(24px);
-  }
-}
-
-@keyframes cb-notice-out-left {
-  to {
-    opacity: 0;
-    transform: translateX(-24px);
-  }
-}
-
-.cb-notice {
-  background: linear-gradient(180deg, var(--hud-top) 0%, var(--hud-bottom) 100%);
-  box-shadow:
-    0 3px 8px rgba(0, 0, 0, 0.5),
-    0 1px 2px rgba(0, 0, 0, 0.6),
-    inset 0 1px 0 var(--hud-sheen);
-  will-change: transform, opacity;
-  animation: cb-notice-in-right 320ms cubic-bezier(0.16, 1, 0.3, 1) both;
-}
-
-.cb-notice[data-side="left"] {
-  animation-name: cb-notice-in-left;
-}
-
-.cb-notice[data-leaving="true"] {
-  animation: cb-notice-out-right 240ms cubic-bezier(0.4, 0, 1, 1) both;
-}
-
-.cb-notice[data-leaving="true"][data-side="left"] {
-  animation-name: cb-notice-out-left;
-}
-
-/* The half-height card is less round than the clip banner; more specific than
-   `.cb-outline rect` below, so the order does not matter. */
-.cb-notice .cb-outline rect {
-  rx: 15px;
-}
-
-@keyframes cb-card-in {
-  from {
-    opacity: 0;
-    transform: scale(0.92);
-  }
-  to {
-    opacity: 1;
-    transform: scale(1);
-  }
-}
-
-@keyframes cb-card-out {
-  from {
-    opacity: 1;
-    transform: scale(1);
-  }
-  to {
-    opacity: 0;
-    transform: scale(0.97);
-  }
-}
-
-/* The line draws itself once all the way around. `pathLength="100"` makes the
-   arithmetic independent of the actual edge length. */
-@keyframes cb-trace {
-  from {
-    stroke-dashoffset: 100;
-  }
-  to {
-    stroke-dashoffset: 0;
-  }
-}
-
-/* "Buffer off": the same line backwards — it retreats to where it set off when
-   switching on, losing its colour along the way. */
-@keyframes cb-untrace {
-  from {
-    stroke-dashoffset: 0;
-    stroke: var(--cb-stroke);
-  }
-  to {
-    stroke-dashoffset: 100;
-    stroke: var(--color-ink-muted);
-  }
-}
-
-/* Then it glows up briefly and stays as a quiet border. */
-@keyframes cb-glow {
-  0% {
-    opacity: 0;
-  }
-  70% {
-    opacity: 0.95;
-  }
-  100% {
-    opacity: 0.35;
-  }
-}
-
-/* Mirror image of `cb-glow`: flare briefly, then gone entirely. */
-@keyframes cb-unglow {
-  0% {
-    opacity: 0.35;
-  }
-  30% {
-    opacity: 0.95;
-  }
-  100% {
-    opacity: 0;
-  }
-}
-
-/* Der Grund der Karte. Stand einmal auf `--glass` plus `backdrop-blur`, und
-   genau das war der graue Kasten: das Fenster ist durchsichtig, hinter ihm
-   steht das Spiel — aber `backdrop-filter` sieht nur, was im Fenster selbst
-   liegt, und das ist nichts. Geblieben ist eine graue Scheibe, die obendrein
-   jedes Bild neu gefiltert werden musste, während das Spiel die GPU braucht.
-   Jetzt trägt die Karte ihren Grund selbst, in denselben Farben wie das Dock. */
-.cb-card {
-  animation: cb-card-in 300ms cubic-bezier(0.16, 1, 0.3, 1) both;
-  will-change: transform, opacity;
-  background: linear-gradient(180deg, var(--hud-top) 0%, var(--hud-bottom) 100%);
-  /* Der Schatten muss in den durchsichtigen Rand passen, der um die Karte herum
-     noch im Fenster liegt — 12 px an den Seiten, 16 px oben und unten (Fenster
-     416 x 128 aus `overlay.rs`, Karte `w-full` in `p-3`). Alles, was weiter
-     reicht, schneidet der Fensterrand mitten in der Schwärze ab, und dann steht
-     nicht ein Schatten um die Karte, sondern ein schwarzer Kasten mit Kante.
-     Vorher waren es `0 16px 48px` — die reichten 64 px weit. Die Karte hält sich
-     ohnehin an ihrer gezeichneten Linie fest, nicht am Schatten. */
-  box-shadow:
-    0 3px 8px rgba(0, 0, 0, 0.5),
-    0 1px 2px rgba(0, 0, 0, 0.6),
-    inset 0 1px 0 var(--hud-sheen);
-}
-
-/* Ein Fehler färbt den Grund, statt ihn aufzuhellen. */
-.cb-card-error {
-  background: linear-gradient(
-    180deg,
-    color-mix(in oklab, var(--color-live) 22%, var(--hud-top)) 0%,
-    color-mix(in oklab, var(--color-live) 10%, var(--hud-bottom)) 100%
-  );
-}
-
-.cb-card[data-leaving="true"] {
-  animation: cb-card-out 240ms cubic-bezier(0.4, 0, 1, 1) both;
-}
-
-/* Geometry as CSS rather than as an attribute: that way the rectangle follows
-   the card's size without JS having to measure it. */
-.cb-outline rect {
-  x: 1px;
-  y: 1px;
-  width: calc(100% - 2px);
-  height: calc(100% - 2px);
-  rx: 19px;
-  fill: none;
-  stroke: var(--cb-stroke);
-  stroke-linecap: round;
-  stroke-dasharray: 100;
-}
-
-.cb-outline .cb-line {
-  stroke-width: 1.5;
-  animation: cb-trace 760ms cubic-bezier(0.33, 0, 0.15, 1) both;
-}
-
-.cb-outline .cb-halo {
-  stroke-width: 3;
-  filter: blur(5px);
-  opacity: 0;
-  animation:
-    cb-trace 760ms cubic-bezier(0.33, 0, 0.15, 1) both,
-    cb-glow 900ms ease-out 200ms both;
-}
-
-/* Backwards: mirrored curve (a,b,c,d) -> (1-c,1-d,1-a,1-b), so the pacing is
-   exactly the reverse of switching on. */
-.cb-outline-rewind .cb-line {
-  animation: cb-untrace 760ms cubic-bezier(0.85, 0, 0.67, 1) both;
-}
-
-.cb-outline-rewind .cb-halo {
-  animation:
-    cb-untrace 760ms cubic-bezier(0.85, 0, 0.67, 1) both,
-    cb-unglow 900ms ease-out both;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .cb-card,
-  .cb-card[data-leaving="true"] {
-    animation-duration: 1ms;
-  }
-  .cb-outline .cb-line,
-  .cb-outline .cb-halo {
-    animation: none;
-    stroke-dashoffset: 0;
-    opacity: 0.5;
-  }
-  .cb-outline-rewind .cb-line,
-  .cb-outline-rewind .cb-halo {
-    stroke: var(--color-ink-muted);
-    stroke-dashoffset: 100;
-  }
-}
-
-/* The light that circles the card, once the line has finished drawing itself.
-   From the overlay lab, variant 15.
-
-   A conic gradient spinning behind the card, masked down to the border: the
-   `exclude` composite punches the inside out, so only the 1.5 px frame shows
-   and the glass behind it stays glass. */
-@keyframes cb-rim-spin {
-  to {
-    transform: rotate(1turn);
-  }
-}
-
-@keyframes cb-rim-in {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
-  }
-}
-
-.cb-rim {
+.cb-layer,
+.cb-light,
+.cb-svg {
   position: absolute;
   inset: 0;
-  padding: 1.5px;
-  border-radius: var(--radius-card);
-  overflow: hidden;
-  pointer-events: none;
-  -webkit-mask:
-    linear-gradient(#000 0 0) content-box,
-    linear-gradient(#000 0 0);
-  -webkit-mask-composite: xor;
-  mask:
-    linear-gradient(#000 0 0) content-box,
-    linear-gradient(#000 0 0);
-  mask-composite: exclude;
-  /* Waits for the drawn line — the two must not run at once. */
-  animation: cb-rim-in 500ms ease-out 760ms both;
+  width: 416px;
+  height: 128px;
 }
 
-.cb-rim::before {
+/* What turns or winds back while a banner stands. By itself, or every step of it
+   would paint the words and the sign again that lie in the same place. */
+.cb-svg {
+  will-change: transform;
+}
+
+/* The ground of a card. Behind a transparent window there is nothing for a
+   `backdrop-filter` to see but the window itself, so the card carries its own
+   ground, in the same colours as the dock.
+
+   The shadow has to fit into the transparent margin that is left around the
+   card inside the window — 12 px at the sides, 16 px above and below. Whatever
+   reaches further is cut off by the window's edge in mid-black, and then what
+   surrounds the card is not a shadow but a black box. */
+.cb-ground,
+.cb-clip {
+  position: absolute;
+}
+
+.cb-ground {
+  background: linear-gradient(180deg, var(--hud-top), var(--hud-bottom));
+  will-change: transform;
+  box-shadow:
+    0 3px 8px rgba(0, 0, 0, 0.5),
+    0 1px 2px rgba(0, 0, 0, 0.6),
+    inset 0 0 0 1px var(--cb-edge);
+}
+
+/* On each of them, not on the stage: a banner brings its own accent (`dress` in
+   colours.ts), and a variable is mixed where it is declared. */
+.cb-ground,
+.cb-act {
+  --cb-edge: color-mix(in srgb, var(--color-accent-bright) 22%, transparent);
+}
+
+/* The next banner on the same card may have the next hue. */
+.cb-ground {
+  transition: box-shadow 160ms linear;
+}
+
+.cb-clip {
+  overflow: hidden;
+}
+
+/* A warning colours the ground instead of brightening it. */
+.cb-tint {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    180deg,
+    color-mix(in oklab, var(--color-live) 22%, var(--hud-top)),
+    color-mix(in oklab, var(--color-live) 10%, var(--hud-bottom))
+  );
+}
+
+.cb-tint-warn {
+  background: linear-gradient(
+    180deg,
+    color-mix(in oklab, var(--cb-warn) 14%, var(--hud-top)),
+    color-mix(in oklab, var(--cb-warn) 6%, var(--hud-bottom))
+  );
+}
+
+/* The still on the right. The card's own ground lies once more beneath it, or
+   a bright game would shine through beside the picture and not through it. */
+.cb-pic,
+.cb-pic-ground {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+}
+
+.cb-pic-ground {
+  background: linear-gradient(180deg, var(--hud-top), var(--hud-bottom)), #121018;
+}
+
+.cb-pic::after {
   content: "";
   position: absolute;
-  left: 50%;
-  top: 50%;
-  width: 150%;
-  aspect-ratio: 1;
-  translate: -50% -50%;
-  background: conic-gradient(
-    from 0deg,
-    transparent 0 58%,
-    var(--cb-stroke) 78%,
-    #fff 86%,
-    transparent 94%
-  );
-  animation: cb-rim-spin 2.6s linear infinite;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 1px var(--cb-edge);
 }
 
-/* The badge that stands while a recording runs — variant 39 from the lab. It
-   lives in the same window as the banner and steps aside while one is up. */
+.cb-still {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 236px;
+  height: 96px;
+  will-change: transform;
+}
+
+.cb-frame {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+}
+
+.cb-still-half {
+  width: 200px;
+  height: 64px;
+}
+
+.cb-image {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  will-change: transform;
+}
+
+.cb-flash {
+  position: absolute;
+  inset: 0;
+  background: #fff;
+}
+
+/* The card's ground over the picture, thinning out to the right: painted once,
+   where a mask would be applied to every frame. */
+.cb-cover {
+  --shift: 0px;
+  position: absolute;
+  /* A little wider than the picture, or on a screen at 125 % its edge would
+     show through as a hairline. */
+  inset: 0 0 0 -2px;
+  background: linear-gradient(180deg, var(--hud-top), var(--hud-bottom)), #121018;
+  mask-image: linear-gradient(
+    90deg,
+    #000 var(--shift),
+    rgba(0, 0, 0, 0.685) calc(var(--shift) + 90px),
+    rgba(0, 0, 0, 0.1) min(236px, calc(var(--shift) + 208px))
+  );
+}
+
+.cb-cover-half {
+  mask-image: linear-gradient(
+    90deg,
+    #000,
+    rgba(0, 0, 0, 0.972) 8%,
+    rgba(0, 0, 0, 0.89) 19%,
+    rgba(0, 0, 0, 0.678) 38%,
+    rgba(0, 0, 0, 0.338) 63%,
+    rgba(0, 0, 0, 0.08) 90%
+  );
+}
+
+.cb-veil {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 280px;
+  height: 100%;
+  background: linear-gradient(180deg, var(--hud-top), var(--hud-bottom)), #121018;
+  mask-image: linear-gradient(
+    90deg,
+    transparent,
+    rgba(0, 0, 0, 0.2) 24px,
+    rgba(0, 0, 0, 0.8) 66px,
+    #000 90px
+  );
+}
+
+/* What is left of the time. */
+.cb-rest {
+  stroke: var(--color-accent-bright);
+  stroke-linecap: butt;
+}
+
+/* Text */
+.cb-cut {
+  position: absolute;
+  top: 0;
+  height: 128px;
+  overflow: hidden;
+}
+
+.cb-line {
+  position: absolute;
+  white-space: pre;
+  line-height: 1;
+}
+
+/* The descenders reach below a line of its own height. */
+.cb-line span {
+  display: inline-block;
+}
+
+.cb-title {
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.cb-smallTitle {
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.cb-detail {
+  font-size: 12.5px;
+  font-weight: 450;
+}
+
+.cb-warnTitle {
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.cb-warnDetail,
+.cb-note {
+  font-size: 12px;
+  font-weight: 450;
+}
+
+.cb-name {
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: -0.005em;
+}
+
+.cb-line .cb-strong {
+  font-weight: 600;
+}
+
+.cb-percent,
+.cb-clock,
+.cb-badge-clock,
+.cb-number,
+.cb-count,
+.cb-tag {
+  font-variant-numeric: tabular-nums;
+}
+
+.cb-clock {
+  font-weight: 600;
+  color: var(--color-ink);
+}
+
+.cb-badge-clock {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-ink);
+}
+
 .cb-rec {
-  animation: cb-card-in 240ms cubic-bezier(0.16, 1, 0.3, 1) both;
-  /* Derselbe Grund wie bei der Karte, nur dichter: die Plakette steht dauerhaft
-     im Bild und soll auch über einer hellen Stelle zu lesen sein. */
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.025em;
+  color: var(--color-live);
+}
+
+/* The seconds in the buffer's ring. */
+.cb-number {
+  left: 40px;
+  top: 54px;
+  width: 40px;
+  line-height: 20px;
+  text-align: center;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--color-ink);
+}
+
+/* A friend */
+.cb-face {
+  position: absolute;
+  width: 40px;
+  height: 40px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--color-accent-deep);
+}
+
+.cb-face-bare {
+  background: none;
+}
+
+.cb-face-fill {
+  position: absolute;
+  inset: 0;
+  fill: color-mix(in oklab, var(--color-accent-bright), white 35%);
+}
+
+/* One more behind them, only its edge showing. */
+.cb-face-second {
+  background: color-mix(in oklab, var(--color-accent-deep) 55%, #131119);
+  box-shadow: inset 0 0 0 1.5px var(--cb-edge);
+}
+
+.cb-portrait {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.cb-emoji,
+.cb-count {
+  display: grid;
+  width: 100%;
+  height: 100%;
+  place-items: center;
+  line-height: 1;
+}
+
+.cb-emoji {
+  font-size: 24px;
+}
+
+.cb-count {
+  font-size: 17px;
+  font-weight: 600;
+  color: var(--color-ink);
+}
+
+/* How many, on the badge at their face. */
+.cb-tag {
+  width: 24px;
+  height: 12px;
+  text-align: center;
+  font-size: 10px;
+  line-height: 12px;
+  font-weight: 700;
+  color: var(--color-ink);
+}
+
+/* The REC badge, and what a card folds up into on its way there: the two look
+   exactly alike. It is denser than a card — it stands in the picture for hours
+   and has to be read over a bright spot too. */
+.cb-dark {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
   background: var(--hud-bottom);
-  /* Auch hier nur so weit, wie der Rand hergibt: die Plakette steht 12 px vom
-     oberen und rechten Fensterrand entfernt — siehe `.cb-card`. */
+  box-shadow: inset 0 0 0 1px var(--hud-line);
+}
+
+.cb-badge {
+  position: absolute;
+  background:
+    linear-gradient(var(--hud-bottom), var(--hud-bottom)),
+    linear-gradient(180deg, var(--hud-top), var(--hud-bottom));
   box-shadow:
-    0 2px 8px rgba(0, 0, 0, 0.5),
+    0 3px 8px rgba(0, 0, 0, 0.5),
+    0 1px 2px rgba(0, 0, 0, 0.6),
     inset 0 0 0 1px var(--hud-line);
 }
 
-.cb-rec-dot {
-  animation: cb-rec-blink 1.4s ease-in-out infinite;
-}
-
-@keyframes cb-rec-blink {
-  50% {
-    opacity: 0.25;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .cb-rim,
-  .cb-rim::before,
-  .cb-rec,
-  .cb-rec-dot {
-    animation: none;
-  }
-  .cb-rim {
-    opacity: 1;
-  }
+.cb-badge-dot {
+  position: absolute;
+  width: 10px;
+  height: 10px;
+  border-radius: 999px;
+  background: var(--color-live);
 }

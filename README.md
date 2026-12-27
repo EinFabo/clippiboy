@@ -563,9 +563,22 @@ mouse clicks. It appears on the monitor currently being played on and reports
 saved clips, buffer on/off and errors — each of them switchable off individually.
 
 The banner sticks to a fixed screen so it does not jump between monitors;
-optionally it follows the foreground window. The fade-in is an outline that draws
-itself once around the card and then fades out — pure compositor animation, so it
-does not stutter when the game needs the GPU.
+optionally it follows the foreground window.
+
+Every banner is drawn by one light. It runs once around the card, pulls together
+and becomes the sign on the left — the C, a finder, the red dot, a friend's ring —
+and the words are drawn out from behind it. At the end everything goes back the
+same way. Banners go on into each other: *Saving clip…* stands until the clip is
+there and then becomes *Clip saved*, the recording folds up into its REC badge and
+opens out of it again, and a banner that comes while another one stands keeps its
+card. An error takes over at once and is not wiped away by the next notice for
+its first two and a half seconds.
+
+The window paints without the GPU, next to a game, so a script only draws while a
+banner comes, changes or goes. What moves while it stands — the still, the line
+that winds back with the time that is left — are animations the browser runs by
+itself at 30 pictures a second, and with nothing on the screen nothing runs.
+`npm run banner-lab` plays every banner and every transition in a browser.
 
 Its window is hidden between banners and, over a game, covered — and Chromium
 stops drawing such a window and backgrounds its renderer. The banner then

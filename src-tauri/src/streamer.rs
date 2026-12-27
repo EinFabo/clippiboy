@@ -7,9 +7,9 @@
 //!   OBS shows the game, not the app. ClippiBoy's own clips lose the windows
 //!   too, which is what one wants there anyway;
 //! - friend banners say "a friend" instead of the name and drop the picture
-//!   ([`mask_name`], used by `overlay::show_friend`), and the windows hide
-//!   names, friend codes and links (they read [`active`] from `engine-status`
-//!   and the `streamer-mode` event);
+//!   ([`mask_name`], used by `overlay::show`), and the windows hide names,
+//!   friend codes and links (they read [`active`] from `engine-status` and the
+//!   `streamer-mode` event);
 //! - ClippiBoy's sounds only play on a sound device of their own
 //!   (`sounds::audible`), never on the default one the stream records;
 //! - the Discord status is suppressed (`presence::suppress`).

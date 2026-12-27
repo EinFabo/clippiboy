@@ -191,8 +191,8 @@ pub struct AppState {
     /// never the other way round.
     config_history: Mutex<std::collections::VecDeque<AppConfig>>,
     /// What went wrong reading the config file at start, worded for the
-    /// start-up banner; `None` when it loaded fine.
-    pub config_trouble: Mutex<Option<String>>,
+    /// start-up banner and the window; `None` when it loaded fine.
+    pub config_trouble: Mutex<Option<config::Trouble>>,
     pub library: Mutex<Option<Library>>,
     pub status: Mutex<EngineStatus>,
     pub audio: Arc<AudioEngine>,
@@ -1131,7 +1131,7 @@ impl AppState {
 
     /// The settings, the start-up trouble with them and the clip database, as
     /// a first start finds them.
-    fn from_disk() -> (AppConfig, Option<String>, Option<Library>) {
+    fn from_disk() -> (AppConfig, Option<config::Trouble>, Option<Library>) {
         let (config, loaded) = config::load();
         crate::watermark::set_enabled(config.watermark);
         let library = match Library::open() {
@@ -1141,7 +1141,7 @@ impl AppState {
                 None
             }
         };
-        (config, loaded.message(), library)
+        (config, loaded.trouble(), library)
     }
 
     /// What [`Self::new`] left out for a second start that became the app:

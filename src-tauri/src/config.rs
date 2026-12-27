@@ -363,8 +363,29 @@ pub enum Loaded {
     },
 }
 
+/// What went wrong reading the config file, in two lengths.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Trouble {
+    /// The whole story, for the main window.
+    pub text: String,
+    /// What ClippiBoy does now, for the banner.
+    pub brief: &'static str,
+}
+
 impl Loaded {
-    /// What the start-up banner says, if anything went wrong.
+    pub fn trouble(&self) -> Option<Trouble> {
+        let text = self.message()?;
+        let brief = match self {
+            Loaded::Recovered { aside: None, .. } => "ClippiBoy will try again on the next start.",
+            Loaded::Recovered {
+                from_backup: true, ..
+            } => "ClippiBoy restored the last good copy.",
+            _ => "ClippiBoy starts with default settings.",
+        };
+        Some(Trouble { text, brief })
+    }
+
+    /// What the main window says, if anything went wrong.
     pub fn message(&self) -> Option<String> {
         let Loaded::Recovered {
             aside,
@@ -2045,6 +2066,7 @@ mod tests {
     #[test]
     fn each_recovery_says_what_happened() {
         assert_eq!(Loaded::Fine.message(), None);
+        assert_eq!(Loaded::Fine.trouble(), None);
         let aside = Some(PathBuf::from(r"C:\x\config.json.broken-5"));
         let restored = Loaded::Recovered {
             aside: aside.clone(),
@@ -2055,6 +2077,10 @@ mod tests {
             restored.message().unwrap(),
             "The settings file was damaged. ClippiBoy restored the copy from the last good start; the damaged file is kept as config.json.broken-5."
         );
+        assert_eq!(
+            restored.trouble().unwrap().brief,
+            "ClippiBoy restored the last good copy."
+        );
         let lost = Loaded::Recovered {
             aside,
             from_backup: false,
@@ -2063,6 +2089,10 @@ mod tests {
         assert_eq!(
             lost.message().unwrap(),
             "The settings file was damaged and no good copy was left. ClippiBoy starts with default settings; the damaged file is kept as config.json.broken-5."
+        );
+        assert_eq!(
+            lost.trouble().unwrap().brief,
+            "ClippiBoy starts with default settings."
         );
         let held = Loaded::Recovered {
             aside: None,

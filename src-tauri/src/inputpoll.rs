@@ -530,11 +530,14 @@ fn warn_elevated(app: &AppHandle, game: &str) {
         return;
     }
     log::info!("input poll: {game} runs elevated; mouse and hold hotkeys cannot see it");
+    use crate::overlay::{Banner, BannerEvent};
     crate::overlay::show(
         app,
-        crate::overlay::BannerKind::Info,
-        "Mouse and hold hotkeys can't reach this game",
-        Some("It runs with elevated rights.".into()),
+        Banner::new(
+            BannerEvent::HotkeysBlocked,
+            "Mouse and hold hotkeys can't reach this game",
+        )
+        .detail("It runs with elevated rights."),
     );
     crate::notify(
         app,

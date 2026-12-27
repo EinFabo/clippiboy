@@ -1,0 +1,74 @@
+/* The page around the banners; they themselves bring the overlay's own styles. */
+html,
+body {
+  margin: 0;
+  width: 1920px;
+  height: 1080px;
+  background: #16131d !important;
+}
+
+#scene {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, #5d6787 0%, #a98f93 34%, #f0c3a4 52%, #8a6272 66%, #3e3348 100%) center / cover;
+}
+
+/* 2.9 times as large, like the previews. */
+#large {
+  position: absolute;
+  left: 356.8px;
+  top: 334.4px;
+  transform: scale(2.9);
+  transform-origin: 0 0;
+}
+
+#real {
+  position: absolute;
+  right: 24px;
+  bottom: 24px;
+}
+
+#panel {
+  position: absolute;
+  inset: 0 auto auto 0;
+  box-sizing: border-box;
+  width: 1920px;
+  padding: 14px 20px;
+  font: 13px/1.5 system-ui, sans-serif;
+  color: #fff;
+  background: rgb(12 10 18 / 0.82);
+}
+
+.film #panel {
+  display: none;
+}
+
+#panel button,
+#panel select,
+#panel input {
+  margin: 2px 3px 2px 0;
+  padding: 3px 8px;
+  color: #fff;
+  font: inherit;
+  background: #2b2638;
+  border: 1px solid #4a4260;
+  border-radius: 7px;
+}
+
+#panel button.on {
+  background: #6d4bd0;
+}
+
+#panel input[type="range"] {
+  width: 900px;
+  padding: 0;
+  vertical-align: middle;
+}
+
+#panel input[type="number"] {
+  width: 62px;
+}
+
+#panel label {
+  margin-right: 14px;
+}

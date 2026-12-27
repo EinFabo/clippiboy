@@ -928,17 +928,93 @@ export interface ShotEdit {
   underRect: ShotRect | null;
 }
 
+/** What a banner is about (`BannerEvent` in `overlay.rs`): each is drawn its own way. */
+export type BannerEvent =
+  | "clipSaving"
+  | "clipSaved"
+  | "clipFailed"
+  | "clipFinishing"
+  | "upkeepFinishing"
+  | "momentMarked"
+  | "markerFailed"
+  | "shotTaking"
+  | "shotSaved"
+  | "shotFailed"
+  | "recordingStarted"
+  | "recordingSaving"
+  | "recordingSaved"
+  | "recordingWontStart"
+  | "recordingFailed"
+  | "recordingBroke"
+  | "recordingCutShort"
+  | "bufferOn"
+  | "bufferOff"
+  | "bufferWontStart"
+  | "bufferRestarted"
+  | "screenResized"
+  | "screenMoved"
+  | "bufferStopped"
+  | "pictureFroze"
+  | "audioMissing"
+  | "audioMismatch"
+  | "captureBroke"
+  | "cameraStopped"
+  | "encoderFailing"
+  | "driveFilling"
+  | "driveFull"
+  | "settingsUnreadable"
+  | "consoleBlocked"
+  | "keepsRunning"
+  | "hotkeysBlocked"
+  | "friendOnline"
+  | "friendPlays"
+  | "friendRequest"
+  | "friendAccepted"
+  | "friendsNow"
+  | "clipOffered"
+  | "clipArrived"
+  | "clipDelivered"
+  | "clipDeclined"
+  | "clipUnanswered"
+  | "clipUndelivered"
+  | "clipExpired"
+  | "clipReaction"
+  | "clipBundle";
+
 /** Payload of the `overlay-banner` event (overlay window only). */
 export interface OverlayBanner {
-  kind: "clip" | "buffer" | "bufferOff" | "error" | "info" | "screenshot" | "recording" | "friend" | "friendOnline" | "friendGame";
+  event: BannerEvent;
   title: string;
+  /** More than one line only where each stands for itself. */
   detail: string | null;
   thumbPath: string | null;
+  /** The game as it stands in `detail`. */
+  game: string | null;
+  /** How long the clip is, or how much the buffer keeps. */
+  seconds: number | null;
+  /** The friend as they stand in the text; none in streamer mode. */
+  name: string | null;
+  /** A friend's picture; none in streamer mode. */
+  avatar: string | null;
+  /** The console's hotkey as it stands in `detail`. */
+  hotkey: string | null;
+  /** How many clips, friends or reactions it is about. */
+  count: number | null;
+  emoji: string | null;
+  /** One of several clips waits for an answer. */
+  offer: boolean;
+  /** For something under way: the longest its banner stands without a result. */
   durationMs: number;
-  /** A friend's picture, for the friend notices. */
-  avatar?: string | null;
-  /** The screen corner the banner stands in — the small notices hug its edge. */
-  corner?: "topLeft" | "topRight" | "bottomLeft" | "bottomRight";
+  /** The shortest standing time is set, so the build-up hurries. */
+  brisk: boolean;
+  /** The screen corner the window stands in — the half cards hug its edge. */
+  corner: OverlayCorner;
+}
+
+/** Payload of the `overlay-place` event: what the REC badge has to know. */
+export interface OverlayPlace {
+  corner: OverlayCorner;
+  recBadge: boolean;
 }
 
 export type LevelMap = Record<string, number>;
