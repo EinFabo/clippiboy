@@ -1,7 +1,6 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Mark } from "@/components/ui/Logo";
 import { useStreamer } from "@/lib/streamer";
-import { api } from "@/lib/ipc";
 
 const win = () => getCurrentWindow();
 
@@ -46,16 +45,6 @@ export function TitleBar() {
         {/* Inline rather than the file: it takes the accent colour. */}
         <Mark className="pointer-events-none h-[18px] w-[18px]" />
         <span className="text-[13px] font-semibold tracking-tight">ClippiBoy</span>
-        {import.meta.env.DEV && (
-          // Debug build only: the start intro once more, without a restart.
-          <button
-            onClick={() => void api.introReplay().catch((err) => void api.uiError(`intro replay: ${String(err)}`))}
-            className="ml-2 rounded-pill bg-accent px-2.5 py-0.5 text-xs font-semibold text-white
-              hover:bg-accent-bright"
-          >
-            Intro ▶
-          </button>
-        )}
         {streamer && (
           <span
             data-tauri-drag-region

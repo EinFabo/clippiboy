@@ -48,8 +48,6 @@ const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreen
 static MAIN_READY: AtomicBool = AtomicBool::new(false);
 /// The intro window is up and has not handed over yet.
 static RUNNING: AtomicBool = AtomicBool::new(false);
-/// A replay is being set up: a second click meanwhile is let go.
-static REPLAYING: AtomicBool = AtomicBool::new(false);
 /// Counts the runs, so the safety finish of one run leaves a later run alone.
 static RUN: AtomicU32 = AtomicU32::new(0);
 
@@ -244,48 +242,6 @@ pub fn intro_status() -> IntroStatus {
 #[tauri::command]
 pub fn intro_main_ready() {
     MAIN_READY.store(true, Ordering::SeqCst);
-}
-
-/// The debug build's button: the intro once more, from a hidden main window.
-/// Async: a window built in a synchronous command, on the main thread, can
-/// hang on Windows.
-#[tauri::command]
-pub async fn intro_replay(app: tauri::AppHandle) -> Result<(), String> {
-    if !cfg!(debug_assertions) {
-        return Err("only in the debug build".into());
-    }
-    log::info!(
-        "intro: replay asked (running: {})",
-        RUNNING.load(Ordering::SeqCst)
-    );
-    if REPLAYING.swap(true, Ordering::SeqCst) {
-        return Ok(());
-    }
-    let result = replay(&app);
-    REPLAYING.store(false, Ordering::SeqCst);
-    result
-}
-
-fn replay(app: &tauri::AppHandle) -> Result<(), String> {
-    // One left over from a run that went wrong — a page reloaded midway.
-    if RUNNING.swap(false, Ordering::SeqCst) || app.get_webview_window(LABEL).is_some() {
-        log::info!("intro: closing the one still there first");
-        close(app);
-        std::thread::sleep(Duration::from_millis(300));
-    }
-    let Some(main) = app.get_webview_window("main") else {
-        return Err("no main window".into());
-    };
-    transitions(&main, false);
-    let _ = main.hide();
-    transitions(&main, true);
-    if !start(app) {
-        log::warn!("intro: replay could not start");
-        let _ = main.show();
-        return Err("the intro window could not be made".into());
-    }
-    log::info!("intro: replay started");
-    Ok(())
 }
 
 #[tauri::command]
