@@ -10,17 +10,30 @@
 ; copying over clippiboy.exe then fails with "Error opening file for writing".
 ;
 ; So wait here until the file can be opened for writing again - 20 s. In an
-; update, a process still holding it then is stuck on its way out (seen with
-; 1.1.4 on an AMD machine): end it and wait another 20 s. By name alone, not
-; with its tree - this installer is its child. A setup started by hand leaves
-; a running ClippiBoy to the usual check, which asks before it ends it. Past
-; that, the usual check takes over.
+; update, a process still holding it then is stuck on its way out: end it,
+; by name alone and not with its tree - this installer is its child - and
+; give it 5 s. One that even then holds the file is past ending: seen on an
+; AMD machine, where processes that had crashed in the graphics driver stayed
+; behind with no threads left until Windows restarted, holding clippiboy.exe
+; and the DLLs beside it. Windows still lets files held like that be renamed,
+; so each is moved aside as <name>.old<n> and the new one goes in beside it.
+; The leftovers go with the next update or uninstall, and when the app starts
+; once nothing holds them any more.
+;
+; A setup started by hand leaves a running ClippiBoy to the usual check, which
+; asks before it ends it.
 !macro NSIS_HOOK_PREINSTALL
+  ; From an earlier update, if nothing holds them by now.
+  Delete "$INSTDIR\*.old?"
   ${If} ${FileExists} "$INSTDIR\${MAINBINARYNAME}.exe"
+    Push $R4
+    Push $R5
+    Push $R6
     Push $R7
     Push $R8
     Push $R9
-    ; R7: 1 once the old process was ended, R9: tries in this round.
+    ; R7: 0 waiting for the old process to end, 1 after ending it.
+    ; R9: tries in this round, 250 ms each.
     StrCpy $R7 0
     StrCpy $R9 0
     clippiboy_wait_for_exe:
@@ -31,23 +44,69 @@
         Goto clippiboy_exe_free
       ${EndIf}
       IntOp $R9 $R9 + 1
-      ${If} $R9 >= 80
-        ${If} $R7 = 1
-        ${OrIf} $UpdateMode <> 1
-          Goto clippiboy_exe_free
+      ${If} $R7 = 0
+      ${AndIf} $R9 >= 80
+        ${If} $UpdateMode <> 1
+          Goto clippiboy_exe_done
         ${EndIf}
         StrCpy $R7 1
         StrCpy $R9 0
         DetailPrint "Ending the old ${MAINBINARYNAME}.exe, still closing after 20 s"
         nsExec::Exec 'taskkill /F /IM "${MAINBINARYNAME}.exe"'
         Pop $R8
+      ${ElseIf} $R7 = 1
+      ${AndIf} $R9 >= 20
+        !insertmacro CLIPPIBOY_MOVE_ASIDE "${MAINBINARYNAME}.exe"
+        Goto clippiboy_exe_free
       ${EndIf}
       Sleep 250
       Goto clippiboy_wait_for_exe
     clippiboy_exe_free:
+    ; The DLLs, in an update: whatever still holds one is past ending by now.
+    ${If} $UpdateMode = 1
+      FindFirst $R5 $R4 "$INSTDIR\*.dll"
+      ${DoWhile} $R4 != ""
+        ClearErrors
+        FileOpen $R8 "$INSTDIR\$R4" a
+        ${If} ${Errors}
+          !insertmacro CLIPPIBOY_MOVE_ASIDE "$R4"
+        ${Else}
+          FileClose $R8
+        ${EndIf}
+        FindNext $R5 $R4
+      ${Loop}
+      FindClose $R5
+    ${EndIf}
+    clippiboy_exe_done:
     Pop $R9
     Pop $R8
     Pop $R7
+    Pop $R6
+    Pop $R5
+    Pop $R4
+  ${EndIf}
+!macroend
+
+; Renames a held file in the install folder to NAME.old<n>, the first free n
+; up to 9, so the new one can be written beside it. Uses $R6.
+!macro CLIPPIBOY_MOVE_ASIDE NAME
+  StrCpy $R6 1
+  ${DoWhile} ${FileExists} "$INSTDIR\${NAME}.old$R6"
+    IntOp $R6 $R6 + 1
+    ${If} $R6 > 9
+      ${ExitDo}
+    ${EndIf}
+  ${Loop}
+  ClearErrors
+  ${If} $R6 > 9
+    SetErrors
+  ${Else}
+    Rename "$INSTDIR\${NAME}" "$INSTDIR\${NAME}.old$R6"
+  ${EndIf}
+  ${If} ${Errors}
+    DetailPrint "${NAME} is held and cannot be moved aside"
+  ${Else}
+    DetailPrint "${NAME} is held; moved aside as ${NAME}.old$R6"
   ${EndIf}
 !macroend
 
@@ -346,6 +405,8 @@ Var ClippiBoyDefault
 !macro NSIS_HOOK_PREUNINSTALL
   ${If} $UpdateMode <> 1
     !insertmacro CLIPPIBOY_BEFORE_UNINSTALL "un."
+    ; Moved aside by an update (NSIS_HOOK_PREINSTALL); one still held stays.
+    Delete "$INSTDIR\*.old?"
   ${EndIf}
   ${If} $UpdateMode <> 1
   ${AndIf} ${FileExists} "$INSTDIR\resources\clippiboy-vcam-setup.exe"
