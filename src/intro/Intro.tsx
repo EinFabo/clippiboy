@@ -105,9 +105,19 @@ export function Intro() {
       if (inTauri) await api.introClose().catch(() => {});
     };
 
+    // The main window came up without the intro — its page was too late, or
+    // the tray wanted the window: nothing more may play over it.
+    const tooLate = async () => {
+      if (!inTauri) return false;
+      const running = await api.introStatus().then((s) => s.running, () => true);
+      if (!running) await api.introClose().catch(() => {});
+      return !running;
+    };
+
     const ended = async () => {
       if (over || !live) return;
       over = true;
+      if (await tooLate()) return;
       const ready = inTauri
         ? await api.introStatus().then((s) => s.mainReady, () => true)
         : !new URLSearchParams(location.search).has("cover");
@@ -131,7 +141,9 @@ export function Intro() {
     const fail = () => {
       if (over || !live) return;
       over = true;
-      void handOver();
+      void tooLate().then((late) => {
+        if (!late) void handOver();
+      });
     };
 
     const onTime = () => {
@@ -140,19 +152,31 @@ export function Intro() {
       setPhase((was) => (was === "play" || was === "name" ? now : was));
     };
     const onEnded = () => void ended();
+    const onPlaying = () => {
+      if (inTauri && live) void api.introPlaying().catch(() => {});
+    };
     el.addEventListener("timeupdate", onTime);
     el.addEventListener("ended", onEnded);
     el.addEventListener("error", fail);
+    el.addEventListener("playing", onPlaying);
     const limit = window.setTimeout(() => {
       if (el.currentTime === 0) fail();
     }, START_LIMIT_MS);
-    el.play().catch(fail);
+    // A page that comes up after the main window did plays nothing at all.
+    void tooLate().then((late) => {
+      if (late) {
+        over = true;
+        return;
+      }
+      if (live) el.play().catch(fail);
+    });
 
     return () => {
       live = false;
       el.removeEventListener("timeupdate", onTime);
       el.removeEventListener("ended", onEnded);
       el.removeEventListener("error", fail);
+      el.removeEventListener("playing", onPlaying);
       clearTimeout(limit);
     };
   }, []);

@@ -3093,6 +3093,7 @@ pub fn run() {
             intro::intro_main_ready,
             intro::intro_finish,
             intro::intro_close,
+            intro::intro_playing,
             commands::show_clip_in_app,
             commands::export_for_discord,
             commands::export_shot_for_discord,

@@ -12,6 +12,7 @@
     "allow-get-config",
     "allow-intro-status",
     "allow-intro-finish",
-    "allow-intro-close"
+    "allow-intro-close",
+    "allow-intro-playing"
   ]
 }
