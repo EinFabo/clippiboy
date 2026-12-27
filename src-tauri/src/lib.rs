@@ -79,7 +79,7 @@ use std::time::Duration;
 use tauri::{Emitter, Manager};
 
 use model::SoundKind;
-use overlay::BannerKind;
+use overlay::{Banner, BannerEvent};
 use state::AppState;
 
 /// Message to the UI (toast).
@@ -214,7 +214,7 @@ pub fn save_cut_and_notify(app: &tauri::AppHandle, cut: state::Cut) -> Result<mo
     // Give feedback right away. Sealing and muxing take several seconds
     // depending on bitrate and buffer length; without a sign in the UI you press
     // a second and a third time in that window.
-    overlay::show(app, BannerKind::Clip, "Saving clip…", None);
+    overlay::show(app, Banner::new(BannerEvent::ClipSaving, "Saving clip…"));
 
     let asked_at = std::time::Instant::now();
     let mut outcome = state.save_cut(cut);
@@ -246,12 +246,12 @@ pub fn save_cut_and_notify(app: &tauri::AppHandle, cut: state::Cut) -> Result<mo
             notify(app, "ok", format!("Clip saved · {seconds} s"));
             sounds::play(app, SoundKind::ClipSaved);
             telemetry::clip();
-            overlay::show_with_thumb(
+            overlay::show(
                 app,
-                BannerKind::Clip,
-                clip.game.clone().unwrap_or_else(|| "Clip saved".into()),
-                Some(format!("Clip saved · {seconds} s")),
-                clip.thumb_path.clone(),
+                Banner::new(BannerEvent::ClipSaved, "Clip saved")
+                    .in_game(clip.game.clone(), format::length(clip.duration_ms))
+                    .seconds(seconds as u32)
+                    .thumb(clip.thumb_path.clone()),
             );
             // The cam after everything the user waits for: the banner came as
             // fast as without it. Still inside `begin_save`.
@@ -265,7 +265,10 @@ pub fn save_cut_and_notify(app: &tauri::AppHandle, cut: state::Cut) -> Result<mo
             let err = room::explain(&err, &state.config_snapshot().clip_dir);
             notify(app, "error", err.clone());
             sounds::play(app, SoundKind::Error);
-            overlay::show(app, BannerKind::Error, "Clip failed", Some(err.clone()));
+            overlay::show(
+                app,
+                Banner::new(BannerEvent::ClipFailed, "Clip failed").detail(err.as_str()),
+            );
             Err(err)
         }
     }
@@ -342,16 +345,14 @@ pub fn wait_for_saves(app: &tauri::AppHandle) {
     if state.is_saving() || edit::is_busy() {
         overlay::show(
             app,
-            BannerKind::Clip,
-            "Finishing the clip…",
-            Some("ClippiBoy quits once it is saved".into()),
+            Banner::new(BannerEvent::ClipFinishing, "Finishing the clip…")
+                .detail("ClippiBoy quits once it is saved"),
         );
     } else {
         overlay::show(
             app,
-            BannerKind::Clip,
-            "Finishing library upkeep…",
-            Some("ClippiBoy quits in a moment".into()),
+            Banner::new(BannerEvent::UpkeepFinishing, "Finishing library upkeep…")
+                .detail("ClippiBoy quits in a moment"),
         );
     }
     if !state::wait_until_idle(busy, QUIT_WAIT, std::time::Duration::from_millis(100)) {
@@ -360,6 +361,14 @@ pub fn wait_for_saves(app: &tauri::AppHandle) {
             QUIT_WAIT.as_secs()
         );
     }
+    // An edit has no banner of its own to take over from this one, and an
+    // update that then does not start leaves the app running.
+    overlay::end_if(app, |event| {
+        matches!(
+            event,
+            BannerEvent::ClipFinishing | BannerEvent::UpkeepFinishing
+        )
+    });
 }
 
 /// Quit, from the tray: no new save starts from here on, one that is running
@@ -403,13 +412,19 @@ pub fn mark_moment_and_notify(app: &tauri::AppHandle) -> Result<usize, String> {
             } else {
                 format!("Marker {number}")
             };
-            overlay::show(app, BannerKind::Info, "Moment marked", Some(detail));
+            overlay::show(
+                app,
+                Banner::new(BannerEvent::MomentMarked, "Moment marked").detail(detail),
+            );
             let _ = app.emit("markers-changed", ());
             Ok(number)
         }
         Err(err) => {
             notify(app, "error", err.clone());
-            overlay::show(app, BannerKind::Error, "No marker set", Some(err.clone()));
+            overlay::show(
+                app,
+                Banner::new(BannerEvent::MarkerFailed, "No marker set").detail(err.as_str()),
+            );
             Err(err)
         }
     }
@@ -431,7 +446,10 @@ pub fn take_screenshot_and_notify(app: &tauri::AppHandle) -> Result<model::Clip,
     //
     // It does not end up in the picture: the overlay window is content
     // protected, so the capture never sees it (see `overlay::create`).
-    overlay::show(app, BannerKind::Screenshot, "Taking screenshot…", None);
+    overlay::show(
+        app,
+        Banner::new(BannerEvent::ShotTaking, "Taking screenshot…"),
+    );
 
     match state.take_screenshot() {
         Ok(mut clip) => {
@@ -445,12 +463,11 @@ pub fn take_screenshot_and_notify(app: &tauri::AppHandle) -> Result<model::Clip,
             notify(app, "ok", "Screenshot saved".to_string());
             sounds::play(app, SoundKind::Screenshot);
             telemetry::shot();
-            overlay::show_with_thumb(
+            overlay::show(
                 app,
-                BannerKind::Screenshot,
-                clip.game.clone().unwrap_or_else(|| "Screenshot".into()),
-                Some(format!("Screenshot · {}×{}", clip.width, clip.height)),
-                clip.thumb_path.clone(),
+                Banner::new(BannerEvent::ShotSaved, "Screenshot saved")
+                    .in_game(clip.game.clone(), format!("{}×{}", clip.width, clip.height))
+                    .thumb(clip.thumb_path.clone()),
             );
             webhook::clip_saved(app, &clip);
             Ok(clip)
@@ -461,9 +478,7 @@ pub fn take_screenshot_and_notify(app: &tauri::AppHandle) -> Result<model::Clip,
             sounds::play(app, SoundKind::Error);
             overlay::show(
                 app,
-                BannerKind::Error,
-                "Screenshot failed",
-                Some(err.clone()),
+                Banner::new(BannerEvent::ShotFailed, "Screenshot failed").detail(err.as_str()),
             );
             Err(err)
         }
@@ -490,7 +505,11 @@ pub fn start_recording_and_notify(app: &tauri::AppHandle) {
             // Own statement, so the guard is gone before `overlay::show` waits
             // on the main thread, which may itself want `current_game`.
             let game = state.current_game.lock().clone();
-            overlay::show(app, BannerKind::Recording, "Recording", game);
+            let mut banner = Banner::new(BannerEvent::RecordingStarted, "Recording");
+            if let Some(game) = game {
+                banner = banner.detail(game.as_str()).game(Some(game));
+            }
+            overlay::show(app, banner);
             report_audio_trouble(app);
         }
         Err(err) => {
@@ -499,9 +518,8 @@ pub fn start_recording_and_notify(app: &tauri::AppHandle) {
             sounds::play(app, SoundKind::Error);
             overlay::show(
                 app,
-                BannerKind::Error,
-                "Recording will not start",
-                Some(err),
+                Banner::new(BannerEvent::RecordingWontStart, "Recording will not start")
+                    .detail(err),
             );
         }
     }
@@ -529,15 +547,18 @@ pub fn stop_recording_and_notify(app: &tauri::AppHandle) -> Result<model::Clip, 
             sounds::play(app, SoundKind::Error);
             overlay::show(
                 app,
-                BannerKind::Error,
-                "Recording failed",
-                Some(err.clone()),
+                Banner::new(BannerEvent::RecordingFailed, "Recording failed").detail(err.as_str()),
             );
             return Err(err);
         }
     };
+    // The banner first: it opens out of the badge, which would be gone — and
+    // the window hidden — the other way round.
+    overlay::show(
+        app,
+        Banner::new(BannerEvent::RecordingSaving, "Saving recording…"),
+    );
     overlay::set_recording(app, false);
-    overlay::show(app, BannerKind::Recording, "Saving recording…", None);
     if let Some(restarted) = ticket.restarted.take() {
         settings_restarted(app, restarted, ticket.fresh_capture);
     }
@@ -561,14 +582,18 @@ pub fn stop_recording_and_notify(app: &tauri::AppHandle) -> Result<model::Clip, 
             notify(app, "ok", saved.clone());
             sounds::play(app, SoundKind::RecordingSaved);
             telemetry::recording();
-            overlay::show_with_thumb(
+            let length = format::duration(clip.duration_ms);
+            let banner = Banner::new(BannerEvent::RecordingSaved, "Recording saved")
+                .seconds((clip.duration_ms / 1000) as u32)
+                .thumb(clip.thumb_path.clone());
+            overlay::show(
                 app,
-                BannerKind::Recording,
-                clip.game
-                    .clone()
-                    .unwrap_or_else(|| "Recording saved".into()),
-                Some(saved),
-                clip.thumb_path.clone(),
+                if clip.facecam.is_some() {
+                    // No room for the game besides; the picture shows it.
+                    banner.detail(format!("{length} · adding the camera"))
+                } else {
+                    banner.in_game(clip.game.clone(), length)
+                },
             );
             Ok(clip)
         }
@@ -578,9 +603,7 @@ pub fn stop_recording_and_notify(app: &tauri::AppHandle) -> Result<model::Clip, 
             sounds::play(app, SoundKind::Error);
             overlay::show(
                 app,
-                BannerKind::Error,
-                "Recording failed",
-                Some(err.clone()),
+                Banner::new(BannerEvent::RecordingFailed, "Recording failed").detail(err.as_str()),
             );
             Err(err)
         }
@@ -641,6 +664,15 @@ pub(crate) mod format {
             format!("{line} · adding the camera")
         } else {
             line
+        }
+    }
+
+    /// A clip's length as its banner says it: `32 s`, from a minute on `5:00`.
+    pub fn length(ms: u64) -> String {
+        if ms < 60_000 {
+            format!("{} s", ms / 1000)
+        } else {
+            duration(ms)
         }
     }
 
@@ -795,15 +827,14 @@ fn buffer_started(app: &tauri::AppHandle) {
     sounds::play(app, SoundKind::BufferOn);
     let seconds = state.config_snapshot().buffer.seconds;
     // Same as in `start_recording_and_notify`: no guard across the banner.
-    let detail = match state.current_game.lock().as_ref() {
-        Some(game) => format!("{game} · last {seconds} s"),
-        None => format!("Keeping the last {seconds} s"),
-    };
+    let game = state.current_game.lock().clone();
+    let banner = Banner::new(BannerEvent::BufferOn, "Replay buffer running").seconds(seconds);
     overlay::show(
         app,
-        BannerKind::Buffer,
-        "Replay buffer running",
-        Some(detail),
+        match game {
+            Some(game) => banner.in_game(Some(game), format!("last {seconds} s")),
+            None => banner.detail(format!("Keeping the last {seconds} s")),
+        },
     );
     report_audio_trouble(app);
 }
@@ -812,7 +843,10 @@ fn buffer_failed(app: &tauri::AppHandle, err: String) {
     said(app, health::Cause::Buffer);
     notify(app, "error", err.clone());
     sounds::play(app, SoundKind::Error);
-    overlay::show(app, BannerKind::Error, "Buffer will not start", Some(err));
+    overlay::show(
+        app,
+        Banner::new(BannerEvent::BufferWontStart, "Buffer will not start").detail(err),
+    );
 }
 
 /// A banner has just said `cause`: the warnings do not say it again
@@ -884,15 +918,17 @@ fn audio_trouble(app: &tauri::AppHandle) {
     .collect();
     // A source that cannot start at all outranks one that merely runs
     // differently than it says.
-    let (names, headline) = if !errors.is_empty() {
+    let (names, headline, event) = if !errors.is_empty() {
         (
             errors.keys().map(label).collect::<Vec<_>>(),
             "Audio source not recording",
+            BannerEvent::AudioMissing,
         )
     } else if !notes.is_empty() {
         (
             notes.keys().map(label).collect::<Vec<_>>(),
             "Check the audio sources",
+            BannerEvent::AudioMismatch,
         )
     } else {
         return;
@@ -908,7 +944,7 @@ fn audio_trouble(app: &tauri::AppHandle) {
         said(app, health::Cause::Audio(id));
     }
     notify(app, "error", format!("{headline}: {detail}"));
-    overlay::show(app, BannerKind::Error, headline, Some(detail));
+    overlay::show(app, Banner::new(event, headline).detail(detail));
 }
 
 /// The automation's stop — the lock screen's ([`state::BufferOrigin::Lock`])
@@ -924,7 +960,11 @@ fn auto_stop_buffer(app: &tauri::AppHandle, origin: state::BufferOrigin) {
 fn buffer_stopped(app: &tauri::AppHandle) {
     notify(app, "ok", "Replay buffer stopped");
     sounds::play(app, SoundKind::BufferOff);
-    overlay::show(app, BannerKind::BufferOff, "Replay buffer off", None);
+    let seconds = app.state::<AppState>().config_snapshot().buffer.seconds;
+    overlay::show(
+        app,
+        Banner::new(BannerEvent::BufferOff, "Replay buffer off").seconds(seconds),
+    );
 }
 
 /// Switch the buffer on at program start when it is meant to run permanently.
@@ -1386,10 +1426,13 @@ fn watch_screen(app: &tauri::AppHandle) {
                 Ok(false) => {}
                 Ok(true) => {
                     let screen = state.status_snapshot().screen_fallback;
-                    let title = match drift {
-                        capture::Drift::Resized => "Recording follows the new resolution",
+                    let (event, title) = match drift {
+                        capture::Drift::Resized => (
+                            BannerEvent::ScreenResized,
+                            "Recording follows the new resolution",
+                        ),
                         capture::Drift::Closed | capture::Drift::Moved => {
-                            "Recording follows the screen"
+                            (BannerEvent::ScreenMoved, "Recording follows the screen")
                         }
                     };
                     let detail = match (screen, drift) {
@@ -1401,7 +1444,7 @@ fn watch_screen(app: &tauri::AppHandle) {
                         }
                         (None, _) => "The buffer starts over on the chosen screen".to_string(),
                     };
-                    overlay::show(&app, BannerKind::Info, title, Some(detail));
+                    overlay::show(&app, Banner::new(event, title).detail(detail));
                 }
                 Err(err) => buffer_failed(&app, err),
             }
@@ -1462,11 +1505,8 @@ fn watch_encoder(app: &tauri::AppHandle) {
             sounds::play(app, SoundKind::Error);
             overlay::show(
                 app,
-                BannerKind::Error,
-                "Video encoder keeps failing",
-                Some(
-                    "Pick another encoder under Settings \u{2192} Recording, or restart ClippiBoy."
-                        .into(),
+                Banner::new(BannerEvent::EncoderFailing, "Video encoder keeps failing").detail(
+                    "Pick another encoder under Settings \u{2192} Recording, or restart ClippiBoy.",
                 ),
             );
         }
@@ -1498,9 +1538,8 @@ fn watch_encoder(app: &tauri::AppHandle) {
             sounds::play(&app, SoundKind::Error);
             overlay::show(
                 &app,
-                BannerKind::Error,
-                "Recording stopped",
-                Some(stop_body.clone()),
+                Banner::new(BannerEvent::RecordingBroke, "Recording stopped")
+                    .detail(stop_body.as_str()),
             );
         };
         match state.restart_capture(|| true) {
@@ -1517,13 +1556,14 @@ fn watch_encoder(app: &tauri::AppHandle) {
                 if stopped_recording {
                     recording_stopped();
                 } else {
+                    let seconds = state.config_snapshot().buffer.seconds;
                     overlay::show(
                         &app,
-                        BannerKind::Info,
-                        "Buffer restarted",
-                        Some(format!(
-                            "The video encoder stopped ({why}) \u{2014} the buffer starts over"
-                        )),
+                        Banner::new(BannerEvent::BufferRestarted, "Buffer restarted")
+                            .detail(format!(
+                                "The video encoder stopped ({why}) \u{2014} the buffer starts over"
+                            ))
+                            .seconds(seconds),
                     );
                 }
             }
@@ -2186,9 +2226,8 @@ fn guard_recording_room(app: &tauri::AppHandle) {
             if saved.is_ok() {
                 overlay::show(
                     &app,
-                    BannerKind::Error,
-                    "Recording stopped",
-                    Some("The clip drive is almost full — it was saved while it still fit".into()),
+                    Banner::new(BannerEvent::RecordingCutShort, "Recording stopped")
+                        .detail("The clip drive is almost full — it was saved while it still fit"),
                 );
             }
             STOPPING.store(false, Ordering::Relaxed);
@@ -2198,9 +2237,7 @@ fn guard_recording_room(app: &tauri::AppHandle) {
         sounds::play(app, SoundKind::Error);
         overlay::show(
             app,
-            BannerKind::Error,
-            "Clip drive filling up",
-            Some(format!(
+            Banner::new(BannerEvent::DriveFilling, "Clip drive filling up").detail(format!(
                 "{} left — saving the recording needs as much again",
                 format::size(free)
             )),
@@ -2239,17 +2276,13 @@ fn watch_room(app: &tauri::AppHandle) {
         .iter()
         .map(|trashed| trashed.clip.size_bytes)
         .sum();
-    let left = format!("{} left on {drive}", format::size(free));
-    let detail = if trash > 0 {
-        format!("{left} · {} in Recently deleted", format::size(trash))
-    } else {
-        left
-    };
+    let mut lines = vec![format!("{} left on {drive}", format::size(free))];
+    if trash > 0 {
+        lines.push(format!("{} in Recently deleted", format::size(trash)));
+    }
     overlay::show(
         app,
-        BannerKind::Error,
-        "Clip drive almost full",
-        Some(detail),
+        Banner::new(BannerEvent::DriveFull, "Clip drive almost full").lines(&lines),
     );
 }
 
@@ -2303,7 +2336,7 @@ fn watch_health(app: &tauri::AppHandle, playing: bool) {
     };
     *state.trouble.lock() = health::troubles(&verdict.showing, label);
     let said = health::troubles(&verdict.announce, label);
-    let Some((title, detail)) = health::banner(&said) else {
+    let Some(banner) = health::banner(&said) else {
         return;
     };
     for trouble in &said {
@@ -2320,7 +2353,7 @@ fn watch_health(app: &tauri::AppHandle, playing: bool) {
     }
     // One banner stands at a time: it carries every cause said on this tick.
     sounds::play(app, SoundKind::Error);
-    overlay::show(app, BannerKind::Error, title, Some(detail));
+    overlay::show(app, banner);
 }
 
 /// Sends levels (20 Hz) and status data (1 Hz) to the UI.
@@ -2455,14 +2488,20 @@ fn spawn_ui_updates(app: &tauri::AppHandle) {
                 if let Some(err) = trouble {
                     notify(&handle, "error", err.clone());
                     sounds::play(&handle, SoundKind::Error);
-                    overlay::show(&handle, BannerKind::Error, "Recording disrupted", Some(err));
+                    overlay::show(
+                        &handle,
+                        Banner::new(BannerEvent::CaptureBroke, "Recording disrupted").detail(err),
+                    );
                 }
                 // The cam follows the buffer and the lock screen from here,
                 // once a second; a settings write reconciles it at once.
                 state.reconcile_cam();
                 if let Some(err) = state.camera.take_unseen_error() {
                     notify(&handle, "error", err.clone());
-                    overlay::show(&handle, BannerKind::Error, "Camera stopped", Some(err));
+                    overlay::show(
+                        &handle,
+                        Banner::new(BannerEvent::CameraStopped, "Camera stopped").detail(err),
+                    );
                 }
                 // The recording cannot write any more — a full disk, most
                 // likely. Stop it while what is there is still whole. Once:
@@ -2715,9 +2754,8 @@ fn hide_to_tray(window: &tauri::Window) {
     }
     overlay::show(
         app,
-        BannerKind::Info,
-        "ClippiBoy keeps running",
-        Some("Reopen it from the tray icon".into()),
+        Banner::new(BannerEvent::KeepsRunning, "ClippiBoy keeps running")
+            .detail("Reopen it from the tray icon"),
     );
 }
 
@@ -2883,17 +2921,21 @@ pub fn run() {
             // A config file that could not be read says so once the banner page
             // has loaded — on a thread of its own, the setup does not wait.
             let trouble = app.state::<AppState>().config_trouble.lock().clone();
-            if let Some(text) = trouble {
+            if let Some(trouble) = trouble {
                 let app = handle.clone();
                 std::thread::spawn(move || {
                     std::thread::sleep(std::time::Duration::from_secs(5));
+                    // The whole story takes the main window; over a game only
+                    // what ClippiBoy does now fits.
                     overlay::show(
                         &app,
-                        BannerKind::Error,
-                        "Settings could not be read",
-                        Some(text.clone()),
+                        Banner::new(
+                            BannerEvent::SettingsUnreadable,
+                            "Settings could not be read",
+                        )
+                        .detail(trouble.brief),
                     );
-                    notify(&app, "error", text);
+                    notify(&app, "error", trouble.text);
                 });
             }
             console::create(handle);
@@ -3163,6 +3205,13 @@ mod tests {
             format::recording_saved(83_000, true),
             "Recording saved · 1:23 · adding the camera"
         );
+    }
+
+    #[test]
+    fn a_clip_banner_counts_minutes_from_a_minute_on() {
+        assert_eq!(format::length(32_900), "32 s");
+        assert_eq!(format::length(60_000), "1:00");
+        assert_eq!(format::length(300_000), "5:00");
     }
 
     #[test]

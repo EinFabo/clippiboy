@@ -824,12 +824,12 @@ fn accept(app: AppHandle, id: String) -> Result<(), String> {
                     crate::friends::ClipNotice {
                         event: crate::friends::ClipEvent::Arrived,
                         id: id.clone(),
+                        avatar: crate::friends::friend_avatar(&app, &friend),
                         friend,
                         who: name.clone(),
                         title: format!("{what} from {name}"),
                         detail: Some("In your clips".into()),
                         thumb: clip.thumb_path.clone(),
-                        avatar: None,
                         toast: format!("{what} from {name} received"),
                         what: thing,
                     },
@@ -2696,6 +2696,11 @@ pub fn missed_for_good(app: &AppHandle, id: &str) {
     let Some((title, detail)) = missed_banner(&transfer, &hotkey) else {
         return;
     };
+    let miss = match transfer.stage {
+        Stage::Declined => crate::friends::Miss::Declined,
+        Stage::Expired => crate::friends::Miss::Unanswered,
+        _ => crate::friends::Miss::Failed,
+    };
     let toast = match &detail {
         Some(detail) => format!("{title} · {detail}"),
         None => title.clone(),
@@ -2703,7 +2708,7 @@ pub fn missed_for_good(app: &AppHandle, id: &str) {
     crate::friends::clip_alert(
         app,
         crate::friends::ClipNotice {
-            event: crate::friends::ClipEvent::Missed,
+            event: crate::friends::ClipEvent::Missed(miss),
             id: transfer.id.clone(),
             avatar: crate::friends::friend_avatar(app, &transfer.friend_id),
             friend: transfer.friend_id.clone(),

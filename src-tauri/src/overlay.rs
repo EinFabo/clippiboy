@@ -9,8 +9,11 @@
 //! exactly what ClippiBoy deliberately does not do. In borderless fullscreen and
 //! in windowed mode, so in practically every current game, it works.
 
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::OnceLock;
+use std::time::{Duration, Instant};
 
+use parking_lot::{Condvar, Mutex};
 use tauri::{Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindowBuilder};
 
 use crate::model::{OverlayConfig, OverlayCorner};
@@ -72,87 +75,494 @@ pub(crate) fn data_dir(app: &tauri::AppHandle) -> Option<std::path::PathBuf> {
 /// frame falls inside the banner's lifetime instead of after it.
 const WAKE_MS: u64 = 150;
 
-/// Which kind of message — decides the banner's colour and which switch in the
-/// settings turns it off.
-#[derive(Clone, Copy, PartialEq, Eq, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
+/// How long the window outlasts the banner's time: the exit runs up to 480 ms,
+/// and the page may have got its banner `WAKE_MS` late. Hidden too early, the
+/// window would cut the exit off; a moment too long, it stands there empty.
+const EXIT_MS: u64 = 900;
+
+/// How long a note of the app's own waits behind an error that has just come
+/// up. The last banner wins otherwise, and "Moment marked" would wipe out why
+/// nothing is being recorded before it was read.
+const ERROR_FIRST_MS: u64 = 2500;
+
+/// Which kind of message — decides which switch in the settings turns it off,
+/// and how long it stands at least.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BannerKind {
     Clip,
-    Buffer,
-    /// Buffer off. A kind of its own so the outline can run backwards and grey
-    /// out along the way — otherwise on and off look identical.
-    BufferOff,
-    Error,
-    Info,
-    /// A picture, not a recording — its own kind so the banner can say so
-    /// without reading the text.
     Screenshot,
-    /// A recording started by hand began, or was written.
     Recording,
-    /// A friend offers a clip, or one went across (`share.rs`).
+    Buffer,
+    Error,
+    /// A note from the app itself.
+    Info,
+    /// Everything about a friend.
     Friend,
-    /// A friend came online — the small pill (f02 from the friends lab).
-    FriendOnline,
-    /// A friend started a game — the half-height card (f01).
-    FriendGame,
 }
 
-impl BannerKind {
-    /// The quiet friend notices: smaller, shorter, and never in the way of a
-    /// banner that matters more.
+/// What happened. The page draws every one of these in its own way, and it is
+/// how it knows that a banner goes on from the one standing — "Saving clip…"
+/// turns into "Clip saved" instead of making way for it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum BannerEvent {
+    ClipSaving,
+    ClipSaved,
+    ClipFailed,
+    /// Quitting waits for a clip.
+    ClipFinishing,
+    /// Quitting waits for the passes over the library.
+    UpkeepFinishing,
+    MomentMarked,
+    MarkerFailed,
+    ShotTaking,
+    ShotSaved,
+    ShotFailed,
+    RecordingStarted,
+    RecordingSaving,
+    RecordingSaved,
+    RecordingWontStart,
+    RecordingFailed,
+    /// The encoder gave up under it.
+    RecordingBroke,
+    /// Stopped while it still fit on the drive.
+    RecordingCutShort,
+    BufferOn,
+    BufferOff,
+    BufferWontStart,
+    BufferRestarted,
+    ScreenResized,
+    ScreenMoved,
+    BufferStopped,
+    PictureFroze,
+    AudioMissing,
+    AudioMismatch,
+    CaptureBroke,
+    CameraStopped,
+    EncoderFailing,
+    DriveFilling,
+    DriveFull,
+    SettingsUnreadable,
+    ConsoleBlocked,
+    KeepsRunning,
+    HotkeysBlocked,
+    FriendOnline,
+    FriendPlays,
+    FriendRequest,
+    FriendAccepted,
+    /// Friends without a request, through a group link.
+    FriendsNow,
+    ClipOffered,
+    ClipArrived,
+    ClipDelivered,
+    ClipDeclined,
+    ClipUnanswered,
+    ClipUndelivered,
+    /// It waited for a friend who never came online.
+    ClipExpired,
+    ClipReaction,
+    /// Several clip notices in one.
+    ClipBundle,
+}
+
+impl BannerEvent {
+    pub fn kind(self) -> BannerKind {
+        use BannerEvent::*;
+        match self {
+            ClipSaving | ClipSaved | ClipFinishing | UpkeepFinishing => BannerKind::Clip,
+            ShotTaking | ShotSaved => BannerKind::Screenshot,
+            RecordingStarted | RecordingSaving | RecordingSaved => BannerKind::Recording,
+            BufferOn | BufferOff => BannerKind::Buffer,
+            MomentMarked | BufferRestarted | ScreenResized | ScreenMoved | ConsoleBlocked
+            | KeepsRunning | HotkeysBlocked => BannerKind::Info,
+            ClipFailed | MarkerFailed | ShotFailed | RecordingWontStart | RecordingFailed
+            | RecordingBroke | RecordingCutShort | BufferWontStart | BufferStopped
+            | PictureFroze | AudioMissing | AudioMismatch | CaptureBroke | CameraStopped
+            | EncoderFailing | DriveFilling | DriveFull | SettingsUnreadable => BannerKind::Error,
+            FriendOnline | FriendPlays | FriendRequest | FriendAccepted | FriendsNow
+            | ClipOffered | ClipArrived | ClipDelivered | ClipDeclined | ClipUnanswered
+            | ClipUndelivered | ClipExpired | ClipReaction | ClipBundle => BannerKind::Friend,
+        }
+    }
+
+    /// The quiet friend notices: shorter, and never in the way of a banner
+    /// that matters more.
     fn is_notice(self) -> bool {
-        matches!(self, BannerKind::FriendOnline | BannerKind::FriendGame)
+        matches!(self, BannerEvent::FriendOnline | BannerEvent::FriendPlays)
+    }
+
+    /// For a banner that says something is under way: how long it stands at
+    /// most. It stays until its result takes over; this is for a result that
+    /// never comes. The page is told the same number, so neither side is left
+    /// with it. Writing out a long recording takes minutes, a clip seconds, and
+    /// quitting waits no longer than `QUIT_WAIT`.
+    fn works_for(self) -> Option<u32> {
+        match self {
+            BannerEvent::ClipSaving | BannerEvent::ShotTaking => Some(60_000),
+            BannerEvent::ClipFinishing | BannerEvent::UpkeepFinishing => Some(30_000),
+            BannerEvent::RecordingSaving => Some(600_000),
+            _ => None,
+        }
+    }
+
+    /// Whether this is the result `working` stands there waiting for.
+    fn answers(self, working: BannerEvent) -> bool {
+        use BannerEvent::*;
+        match working {
+            ClipSaving | ClipFinishing => matches!(self, ClipSaved | ClipFailed),
+            ShotTaking => matches!(self, ShotSaved | ShotFailed),
+            RecordingSaving => matches!(self, RecordingSaved | RecordingFailed),
+            _ => false,
+        }
+    }
+
+    /// Whether `detail` names the console's hotkey: the page sets it off from
+    /// the text around it.
+    fn names_hotkey(self) -> bool {
+        use BannerEvent::*;
+        matches!(
+            self,
+            MomentMarked
+                | FriendRequest
+                | ClipOffered
+                | ClipUnanswered
+                | ClipUndelivered
+                | ClipBundle
+        )
+    }
+
+    /// How long the banner stands when the settings say `set`.
+    ///
+    /// Errors stay longer, otherwise they are simply missed while playing; an
+    /// offer from a friend waits for an answer, so it has to be read. The
+    /// notices are the other way round: said, and gone. So is a marker — it
+    /// comes in the middle of a fight.
+    fn stands_for(self, set: u32) -> u32 {
+        if let Some(most) = self.works_for() {
+            return most;
+        }
+        match self {
+            BannerEvent::FriendOnline => 3000,
+            BannerEvent::FriendPlays => 4500,
+            BannerEvent::MomentMarked => set.min(2500),
+            _ => match self.kind() {
+                BannerKind::Error => set.max(6000),
+                BannerKind::Friend => set.max(7000),
+                _ => set,
+            },
+        }
+    }
+
+    /// How long the quiet friend notices stay away from it. Not for as long as
+    /// something is under way: a long recording takes minutes to write out, and
+    /// after its normal time nobody waits for that banner any more.
+    fn keeps_quiet_for(self, set: u32) -> u32 {
+        if self.works_for().is_some() {
+            set
+        } else {
+            self.stands_for(set)
+        }
+    }
+
+    fn wanted(self, config: &OverlayConfig) -> bool {
+        config.enabled
+            && match self.kind() {
+                BannerKind::Clip => config.on_clip_saved,
+                BannerKind::Buffer => config.on_buffer_toggle,
+                BannerKind::Error => config.on_error,
+                BannerKind::Screenshot => config.on_screenshot,
+                BannerKind::Recording => config.on_recording,
+                BannerKind::Info | BannerKind::Friend => true,
+            }
     }
 }
 
-#[derive(Clone, serde::Serialize)]
+/// One banner: what happened, the words for it, and the parts of those words
+/// the page has to know apart — it shortens a long game or name rather than
+/// what is said about it, and some of them are drawn as a sign of their own.
+#[derive(Debug, Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Banner {
-    pub kind: BannerKind,
-    pub title: String,
-    pub detail: Option<String>,
-    pub thumb_path: Option<String>,
-    pub duration_ms: u32,
-    /// A friend's picture (a Discord URL) for the friend notices.
-    pub avatar: Option<String>,
-    /// The small notices hug the screen edge this corner is on, instead of
-    /// floating in the middle of the window.
-    pub corner: OverlayCorner,
+    pub(crate) event: BannerEvent,
+    pub(crate) title: String,
+    /// More than one line only from [`Banner::lines`].
+    pub(crate) detail: Option<String>,
+    thumb_path: Option<String>,
+    /// The game as it stands in `detail`.
+    game: Option<String>,
+    /// How long the clip is, or how much the buffer keeps.
+    seconds: Option<u32>,
+    /// The friend as they stand in `title` or `detail`; never in streamer mode.
+    name: Option<String>,
+    /// Their picture (a Discord URL); never in streamer mode.
+    avatar: Option<String>,
+    /// The console's hotkey as it stands in `detail`.
+    hotkey: Option<String>,
+    /// How many clips, friends or reactions it is about.
+    count: Option<u32>,
+    emoji: Option<String>,
+    /// One of several clips waits for an answer.
+    offer: bool,
+    /// Everybody named in the text, for streamer mode to hide.
+    #[serde(skip)]
+    people: Vec<String>,
+    /// Filled in on the way out, from here on.
+    duration_ms: u32,
+    /// The shortest standing time is set: the build-up has to hurry.
+    brisk: bool,
+    /// The half cards hug the screen edge this corner is on, and the badge
+    /// leans into it.
+    corner: OverlayCorner,
 }
 
-/// Until when (ms since the epoch) a banner that matters stands. A friend
-/// coming online is worth less than a saved clip — it waits its turn by simply
-/// not showing.
-static IMPORTANT_UNTIL: AtomicU64 = AtomicU64::new(0);
+impl Banner {
+    pub fn new(event: BannerEvent, title: impl Into<String>) -> Self {
+        Self {
+            event,
+            title: title.into(),
+            detail: None,
+            thumb_path: None,
+            game: None,
+            seconds: None,
+            name: None,
+            avatar: None,
+            hotkey: None,
+            count: None,
+            emoji: None,
+            offer: false,
+            people: Vec::new(),
+            duration_ms: 0,
+            brisk: false,
+            corner: OverlayCorner::BottomRight,
+        }
+    }
 
-/// Counts the banners shown so a late hide order does not clear away a banner
-/// that has appeared in the meantime.
-static SEQUENCE: AtomicU64 = AtomicU64::new(0);
+    /// The line under the title. Errors from ffmpeg run over several lines;
+    /// here they become one, and the page breaks it where it has to.
+    pub fn detail(mut self, text: impl Into<String>) -> Self {
+        let one = one_line(&text.into());
+        self.detail = (!one.is_empty()).then_some(one);
+        self
+    }
+
+    /// Like [`Banner::detail`], for what is best read as a line each.
+    pub fn lines(mut self, lines: &[String]) -> Self {
+        self.detail = (!lines.is_empty()).then(|| lines.join("\n"));
+        self
+    }
+
+    pub fn thumb(mut self, path: Option<String>) -> Self {
+        self.thumb_path = path;
+        self
+    }
+
+    /// "Carrot Planet · 32 s", or what stands behind the dot alone without a
+    /// game.
+    pub fn in_game(mut self, game: Option<String>, rest: impl std::fmt::Display) -> Self {
+        self = match &game {
+            Some(game) => self.detail(format!("{game} · {rest}")),
+            None => self.detail(rest.to_string()),
+        };
+        self.game(game)
+    }
+
+    /// The game, where the detail names it in words of its own.
+    pub fn game(mut self, game: Option<String>) -> Self {
+        // As the detail has it.
+        self.game = game.map(|game| one_line(&game));
+        self
+    }
+
+    pub fn seconds(mut self, seconds: u32) -> Self {
+        self.seconds = Some(seconds);
+        self
+    }
+
+    /// The friend it is about. In streamer mode "a friend" stands in the text
+    /// instead, and the picture stays away.
+    pub fn friend(mut self, name: &str, avatar: Option<String>) -> Self {
+        self.name = (!name.trim().is_empty()).then(|| name.trim().to_owned());
+        self.people.push(name.to_owned());
+        self.avatar = avatar;
+        self
+    }
+
+    /// Others named in the text.
+    pub fn also(mut self, names: &[&str]) -> Self {
+        self.people
+            .extend(names.iter().map(|name| (*name).to_owned()));
+        self
+    }
+
+    pub fn count(mut self, count: usize) -> Self {
+        self.count = Some(count as u32);
+        self
+    }
+
+    pub fn emoji(mut self, emoji: impl Into<String>) -> Self {
+        let emoji: String = emoji.into();
+        self.emoji = (!emoji.is_empty()).then_some(emoji);
+        self
+    }
+
+    pub fn offer(mut self, offer: bool) -> Self {
+        self.offer = offer;
+        self
+    }
+
+    /// As it goes over a stream: no name, no picture of anybody.
+    fn masked(mut self) -> Self {
+        // The title has a name as it is, the detail with its spaces folded.
+        let mut names: Vec<String> = self
+            .people
+            .iter()
+            .flat_map(|name| [name.trim().to_owned(), one_line(name)])
+            .collect();
+        // "Kim Lee" before "Kim", or the "Lee" would stay.
+        names.sort_unstable_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
+        names.dedup();
+        for name in &names {
+            self.title = crate::streamer::mask_name(&self.title, name);
+            self.detail = self
+                .detail
+                .map(|text| crate::streamer::mask_name(&text, name));
+        }
+        self.name = None;
+        self.avatar = None;
+        self
+    }
+}
+
+/// Every run of white space, line breaks too, as one space.
+fn one_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// What stands in the window right now.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Standing {
+    ticket: u64,
+    event: BannerEvent,
+    since: u64,
+    /// The banner's time and its exit.
+    until: u64,
+    /// Until when the friend notices stay away.
+    quiet_until: u64,
+}
+
+/// What becomes of a banner that wants up.
+#[derive(Debug, PartialEq)]
+enum Turn {
+    /// Now, under this ticket.
+    Now(u64),
+    /// Not before that time: an error has only just come up.
+    Later { at: u64, ticket: u64 },
+    /// Not at all.
+    Never,
+}
+
+/// Who has the window. One banner at a time, the last one wins — apart from
+/// the friend notices, which stay away from anything that matters more, and
+/// the app's own notes, which let an error be read first.
+///
+/// All times in ms, as `now_ms` counts them.
+#[derive(Debug, Default)]
+struct Board {
+    /// Counts the banners, so a late order does not clear away one that has
+    /// appeared in the meantime.
+    tickets: u64,
+    standing: Option<Standing>,
+    /// Until the webview has woken up after the window was hidden.
+    awake_at: u64,
+}
+
+impl Board {
+    fn ask(&mut self, event: BannerEvent, set: u32, now: u64) -> Turn {
+        if let Some(standing) = self.standing.filter(|standing| now < standing.until) {
+            if event.is_notice() && now < standing.quiet_until {
+                return Turn::Never;
+            }
+            let read = standing.since + ERROR_FIRST_MS;
+            if event.kind() == BannerKind::Info
+                && standing.event.kind() == BannerKind::Error
+                && now < read
+            {
+                self.tickets += 1;
+                return Turn::Later {
+                    at: read,
+                    ticket: self.tickets,
+                };
+            }
+        }
+        self.tickets += 1;
+        let ticket = self.tickets;
+        let quiet_until = if event.is_notice() {
+            0
+        } else {
+            now + u64::from(event.keeps_quiet_for(set)) + EXIT_MS
+        };
+        self.standing = Some(Standing {
+            ticket,
+            event,
+            since: now,
+            until: now + u64::from(event.stands_for(set)) + EXIT_MS,
+            quiet_until,
+        });
+        Turn::Now(ticket)
+    }
+
+    /// Whether nothing newer has asked since `ticket` was given out.
+    fn newest(&self, ticket: u64) -> bool {
+        self.tickets == ticket
+    }
+
+    /// Whether the banner under `ticket` still has the window. One that waits
+    /// its turn behind an error leaves the error standing.
+    fn holds(&self, ticket: u64) -> bool {
+        self.standing.is_some_and(|s| s.ticket == ticket)
+    }
+
+    /// Whether what stands is in its last moments.
+    fn ending(&self, now: u64) -> bool {
+        self.standing.is_none_or(|s| s.until <= now + EXIT_MS)
+    }
+
+    /// Takes the standing banner down early if it says something is under way
+    /// and `over` says that is so no more. True if the page has to be told.
+    fn settle(&mut self, over: impl Fn(BannerEvent) -> bool, now: u64) -> bool {
+        match &mut self.standing {
+            Some(standing)
+                if standing.event.works_for().is_some()
+                    && now + EXIT_MS < standing.until
+                    && over(standing.event) =>
+            {
+                standing.until = now + EXIT_MS;
+                standing.quiet_until = 0;
+                true
+            }
+            _ => false,
+        }
+    }
+}
+
+static BOARD: Mutex<Board> = Mutex::new(Board {
+    tickets: 0,
+    standing: None,
+    awake_at: 0,
+});
+
+/// Whoever waits for a banner's time to run out hears of a change here.
+static CHANGED: Condvar = Condvar::new();
 
 /// Is the recording badge standing? While it is, the window stays up after a
 /// banner instead of hiding — the badge lives in the same window.
 static BADGE: AtomicBool = AtomicBool::new(false);
 
-/// How many banners are still standing. The other direction of the same
-/// problem as `BADGE`: while a banner is up it owns the window, and whoever
-/// else would hide it has to leave it alone — the banner's own thread takes it
-/// down when its time is up.
-static STANDING: AtomicUsize = AtomicUsize::new(0);
-
-/// Counts a banner for as long as its thread lives, however that thread ends.
-struct Standing;
-
-impl Standing {
-    fn new() -> Self {
-        STANDING.fetch_add(1, Ordering::SeqCst);
-        Standing
-    }
-}
-
-impl Drop for Standing {
-    fn drop(&mut self) {
-        STANDING.fetch_sub(1, Ordering::SeqCst);
-    }
+/// Since the first banner, on a clock that nobody sets: with the time of day a
+/// banner stood too long when Windows put it back.
+fn now_ms() -> u64 {
+    static BEGAN: OnceLock<Instant> = OnceLock::new();
+    BEGAN.get_or_init(Instant::now).elapsed().as_millis() as u64
 }
 
 /// Create the overlay window. Called once at startup.
@@ -258,15 +668,18 @@ pub fn set_recording(app: &tauri::AppHandle, recording: bool) {
         }
         let _ = window.show();
         to_top(&window);
-    } else if STANDING.load(Ordering::SeqCst) == 0 {
-        // Whatever comes next brings the window back up by itself — stopping a
-        // recording is followed by the banner that says it was written.
+    } else {
+        // Whatever comes next brings the window back up by itself.
         //
         // Unless a banner is standing at this very moment: a recording that
         // starts while the badge is switched off would otherwise pull "Clip
         // saved" off the screen mid-display. Its own thread takes it down when
-        // its time is up, and it now finds `BADGE` false and does so.
-        let _ = window.hide();
+        // its time is up, and it now finds `BADGE` false and does so. Under the
+        // lock, so a banner coming up right now is not hidden again.
+        let board = BOARD.lock();
+        if board.standing.is_none() {
+            let _ = window.hide();
+        }
     }
 }
 
@@ -325,6 +738,9 @@ pub fn reposition(app: &tauri::AppHandle) {
         log::warn!("could not position the overlay: {err}");
     }
     announce(&window, &config);
+    // A switch turned off while its banner stands and works: the result will
+    // not come up either, so nothing would take it down for a long time.
+    end_if(app, |event| !event.wanted(&config));
 }
 
 /// What the page needs for the badge: which corner of the window it leans
@@ -349,159 +765,133 @@ fn announce(window: &tauri::WebviewWindow, config: &OverlayConfig) {
 }
 
 /// Show the banner, provided it is not switched off in the settings.
-pub fn show(
-    app: &tauri::AppHandle,
-    kind: BannerKind,
-    title: impl Into<String>,
-    detail: Option<String>,
-) {
-    show_with_thumb(app, kind, title, detail, None);
-}
-
-pub fn show_with_thumb(
-    app: &tauri::AppHandle,
-    kind: BannerKind,
-    title: impl Into<String>,
-    detail: Option<String>,
-    thumb_path: Option<String>,
-) {
-    show_banner(app, kind, title.into(), detail, thumb_path, None);
-}
-
-/// Everything about a friend, with their picture: the notices (`FriendOnline`,
-/// `FriendGame`) and the banners that matter more (`Friend` — requests and
-/// clips). All of them wear the half-height card; a clip that arrived shows its
-/// frame there instead of the face. Whether one is wanted at all — per
-/// occasion, and over a game — is decided before it gets here.
 ///
-/// `who` is the friend's name as it stands in `title` and `detail`: in
-/// streamer mode it becomes "a friend" there, and the picture stays away.
-pub fn show_friend(
-    app: &tauri::AppHandle,
-    kind: BannerKind,
-    who: &str,
-    title: String,
-    detail: Option<String>,
-    thumb_path: Option<String>,
-    avatar: Option<String>,
-) {
-    if crate::streamer::active() {
-        let title = crate::streamer::mask_name(&title, who);
-        let detail = detail.map(|text| crate::streamer::mask_name(&text, who));
-        show_banner(app, kind, title, detail, thumb_path, None);
+/// Whether a friend's banner is wanted at all — per occasion, and over a game —
+/// is decided before it gets here (`friends.rs`).
+pub fn show(app: &tauri::AppHandle, banner: Banner) {
+    let config = app.state::<AppState>().config_snapshot();
+    let event = banner.event;
+    if !event.wanted(&config.overlay) {
+        // The result stays quiet, but what stood there waiting for it is over.
+        end_if(app, |working| event.answers(working));
         return;
     }
-    show_banner(app, kind, title, detail, thumb_path, avatar);
+    let mut banner = if crate::streamer::active() {
+        banner.masked()
+    } else {
+        banner
+    };
+    if event.names_hotkey() {
+        let hotkey = config.console_hotkey_spoken();
+        let named = |text: &String| !hotkey.is_empty() && text.contains(&hotkey);
+        banner.hotkey = banner.detail.as_ref().is_some_and(named).then_some(hotkey);
+    }
+    banner.duration_ms = event.stands_for(config.overlay.duration_ms);
+    banner.brisk = config.overlay.duration_ms <= 2000;
+    banner.corner = config.overlay.corner;
+
+    let asked = BOARD
+        .lock()
+        .ask(event, config.overlay.duration_ms, now_ms());
+    match asked {
+        Turn::Never => {}
+        Turn::Now(ticket) => put_up(app, banner, &config.overlay, ticket),
+        Turn::Later { at, ticket } => {
+            let app = app.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(at.saturating_sub(now_ms())));
+                // Anything that came up meanwhile is newer than this note.
+                if BOARD.lock().newest(ticket) {
+                    show(&app, banner);
+                }
+            });
+        }
+    }
 }
 
-fn show_banner(
-    app: &tauri::AppHandle,
-    kind: BannerKind,
-    title: String,
-    detail: Option<String>,
-    thumb_path: Option<String>,
-    avatar: Option<String>,
-) {
-    let config = app.state::<AppState>().config_snapshot().overlay;
-    if !config.enabled {
-        return;
-    }
-    let wanted = match kind {
-        BannerKind::Clip => config.on_clip_saved,
-        BannerKind::Buffer | BannerKind::BufferOff => config.on_buffer_toggle,
-        BannerKind::Error => config.on_error,
-        BannerKind::Screenshot => config.on_screenshot,
-        BannerKind::Recording => config.on_recording,
-        BannerKind::Info
-        | BannerKind::Friend
-        | BannerKind::FriendOnline
-        | BannerKind::FriendGame => true,
-    };
-    if !wanted {
-        return;
-    }
-
-    // Errors stay longer, otherwise they are simply missed while playing; an
-    // offer from a friend waits for an answer, so it has to be read. The
-    // notices are the other way round: said, and gone.
-    let duration_ms = match kind {
-        BannerKind::Error => config.duration_ms.max(6000),
-        BannerKind::Friend => config.duration_ms.max(7000),
-        BannerKind::FriendOnline => 3000,
-        BannerKind::FriendGame => 4500,
-        _ => config.duration_ms,
-    };
-    let now = crate::model::now_ms() as u64;
-    if kind.is_notice() {
-        if now < IMPORTANT_UNTIL.load(Ordering::SeqCst) {
-            return;
-        }
-    } else {
-        IMPORTANT_UNTIL.store(now + duration_ms as u64 + 600, Ordering::SeqCst);
-    }
-
+fn put_up(app: &tauri::AppHandle, banner: Banner, config: &OverlayConfig, ticket: u64) {
+    // The thread of the banner before this one has nothing left to wait for.
+    CHANGED.notify_all();
     let Some(window) = app.get_webview_window(LABEL) else {
         log::warn!("overlay window missing — dropping the banner");
+        let mut board = BOARD.lock();
+        if board.holds(ticket) {
+            board.standing = None;
+        }
         return;
     };
 
     // With a fixed screen the position already stands — that saves a resize plus
     // a move on fade-in, and with it visible stutter.
     if config.follow_active_screen {
-        if let Err(err) = place(&window, &config) {
+        if let Err(err) = place(&window, config) {
             log::warn!("could not position the overlay: {err}");
         }
     }
     // A banner that follows one already standing — "Saving clip…" and then "Clip
     // saved" — finds the webview awake and can go out right away.
-    let awake = window.is_visible().unwrap_or(false);
+    if !window.is_visible().unwrap_or(false) {
+        BOARD.lock().awake_at = now_ms() + WAKE_MS;
+    }
     let _ = window.show();
     // Bring it to the top again after showing: games like to grab the z-order
     // when they switch modes, and the console may have come up since.
     to_top(&window);
 
-    let banner = Banner {
-        kind,
-        title,
-        detail,
-        thumb_path,
-        duration_ms,
-        avatar,
-        corner: config.corner,
-    };
-
     // Sending, and hiding again afterwards, happen off the caller's thread: the
     // window needs its moment to draw first, and a save must not wait for it.
-    let ticket = SEQUENCE.fetch_add(1, Ordering::SeqCst) + 1;
     let handle = app.clone();
-    let standing = Standing::new();
     std::thread::spawn(move || {
-        // Travels along so it is dropped on every way out of this thread, not
-        // just the last one.
-        let _standing = standing;
-        if !awake {
-            std::thread::sleep(std::time::Duration::from_millis(WAKE_MS));
-            if SEQUENCE.load(Ordering::SeqCst) != ticket {
-                return; // A newer banner is on its way; this one is stale.
+        let awake_at = BOARD.lock().awake_at;
+        let sleep = awake_at.saturating_sub(now_ms());
+        if sleep > 0 {
+            std::thread::sleep(Duration::from_millis(sleep));
+        }
+        let mut board = BOARD.lock();
+        if !board.holds(ticket) {
+            return; // A newer banner is on its way; this one is stale.
+        }
+        // Under the lock, so two banners reach the page in the order they were
+        // given out. Not one that is over before it was seen (`end_if`).
+        if !board.ending(now_ms()) {
+            if let Some(window) = handle.get_webview_window(LABEL) {
+                let _ = window.emit("overlay-banner", banner);
             }
         }
-        let Some(window) = handle.get_webview_window(LABEL) else {
-            return;
-        };
-        let _ = window.emit("overlay-banner", banner);
 
         // Hide once the banner has faded out (plus time for the animation).
-        std::thread::sleep(std::time::Duration::from_millis(duration_ms as u64 + 600));
-        if SEQUENCE.load(Ordering::SeqCst) != ticket {
-            return; // A new banner has arrived in the meantime.
+        // Its time can be cut short on the way (`end_if`).
+        while let Some(standing) = board.standing.filter(|s| s.ticket == ticket) {
+            let left = standing.until.saturating_sub(now_ms());
+            if left > 0 {
+                CHANGED.wait_for(&mut board, Duration::from_millis(left));
+                continue;
+            }
+            board.standing = None;
+            // The recording badge lives in this window too, and it stays for
+            // the whole recording — hiding here would take it with the banner.
+            if !BADGE.load(Ordering::SeqCst) {
+                if let Some(window) = handle.get_webview_window(LABEL) {
+                    let _ = window.hide();
+                }
+            }
         }
-        // The recording badge lives in this window too, and it stays for the
-        // whole recording — hiding here would take it with the banner.
-        if BADGE.load(Ordering::SeqCst) {
-            return;
-        }
-        let _ = window.hide();
     });
+}
+
+/// Takes down a banner that says something is under way, if `over` says it is
+/// so no more — the result will not come up to replace it.
+pub fn end_if(app: &tauri::AppHandle, over: impl Fn(BannerEvent) -> bool) {
+    // Under the lock like the banners themselves, or a new one could get to the
+    // page in between and be ended in place of the one that is over.
+    let mut board = BOARD.lock();
+    if !board.settle(over, now_ms()) {
+        return;
+    }
+    CHANGED.notify_all();
+    if let Some(window) = app.get_webview_window(LABEL) {
+        let _ = window.emit("overlay-end", ());
+    }
 }
 
 /// Put the banner back above the console, if it is up at all.
@@ -584,4 +974,239 @@ fn place(window: &tauri::WebviewWindow, config: &OverlayConfig) -> tauri::Result
     };
     window.set_size(PhysicalSize::new(width, height))?;
     window.set_position(PhysicalPosition::new(origin.x + x, origin.y + y))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SET: u32 = 3500;
+
+    fn config() -> OverlayConfig {
+        crate::config::default_config().overlay
+    }
+
+    #[test]
+    fn a_banner_that_waits_for_its_result_stands_until_it_comes() {
+        let mut board = Board::default();
+        assert_eq!(board.ask(BannerEvent::ClipSaving, SET, 0), Turn::Now(1));
+        assert!(!board.ending(50_000));
+        // The result takes its place, with its normal time.
+        assert_eq!(board.ask(BannerEvent::ClipSaved, SET, 50_000), Turn::Now(2));
+        assert!(!board.holds(1) && board.holds(2));
+        assert_eq!(board.standing.unwrap().until, 50_000 + 3500 + EXIT_MS);
+    }
+
+    #[test]
+    fn nothing_under_way_stands_for_ever() {
+        for (event, most) in [
+            (BannerEvent::ClipSaving, 60_000),
+            (BannerEvent::ShotTaking, 60_000),
+            (BannerEvent::ClipFinishing, 30_000),
+            (BannerEvent::UpkeepFinishing, 30_000),
+            (BannerEvent::RecordingSaving, 600_000),
+        ] {
+            assert_eq!(event.stands_for(2000), most);
+            assert_eq!(event.stands_for(8000), most);
+        }
+        assert_eq!(BannerEvent::ClipSaved.stands_for(SET), SET);
+        assert_eq!(BannerEvent::ClipFailed.stands_for(SET), 6000);
+        assert_eq!(BannerEvent::ClipFailed.stands_for(8000), 8000);
+        assert_eq!(BannerEvent::ClipOffered.stands_for(SET), 7000);
+        assert_eq!(BannerEvent::FriendOnline.stands_for(8000), 3000);
+        assert_eq!(BannerEvent::FriendPlays.stands_for(2000), 4500);
+        assert_eq!(BannerEvent::MomentMarked.stands_for(8000), 2500);
+        assert_eq!(BannerEvent::MomentMarked.stands_for(2000), 2000);
+    }
+
+    #[test]
+    fn a_result_that_stays_quiet_takes_the_waiting_banner_down() {
+        let mut board = Board::default();
+        board.ask(BannerEvent::ClipSaving, SET, 0);
+        // Somebody else's result is none of its business.
+        assert!(!board.settle(|e| BannerEvent::ShotFailed.answers(e), 1000));
+        assert!(board.settle(|e| BannerEvent::ClipFailed.answers(e), 1000));
+        assert!(board.ending(1000));
+        assert_eq!(board.standing.unwrap().until, 1000 + EXIT_MS);
+        // Once is enough.
+        assert!(!board.settle(|e| BannerEvent::ClipFailed.answers(e), 1001));
+    }
+
+    #[test]
+    fn a_finished_banner_is_not_taken_down_early() {
+        let mut board = Board::default();
+        board.ask(BannerEvent::ClipSaved, SET, 0);
+        assert!(!board.settle(|_| true, 1000));
+        // Nor is anything, once nothing stands.
+        assert!(!Board::default().settle(|_| true, 1000));
+    }
+
+    #[test]
+    fn a_switch_turned_off_ends_what_it_would_have_kept_waiting() {
+        let mut board = Board::default();
+        board.ask(BannerEvent::RecordingSaving, SET, 0);
+        let mut settings = config();
+        assert!(!board.settle(|e| !e.wanted(&settings), 1000));
+        settings.on_recording = false;
+        assert!(board.settle(|e| !e.wanted(&settings), 1000));
+    }
+
+    #[test]
+    fn friend_notices_stay_away_from_what_matters_more() {
+        let mut board = Board::default();
+        board.ask(BannerEvent::ClipSaved, SET, 0);
+        assert_eq!(board.ask(BannerEvent::FriendOnline, SET, 3000), Turn::Never);
+        // They do not count, so the banner keeps its window.
+        assert!(board.holds(1));
+        let after = 3500 + EXIT_MS;
+        assert_eq!(
+            board.ask(BannerEvent::FriendOnline, SET, after),
+            Turn::Now(2)
+        );
+        // Among themselves the last one wins.
+        assert_eq!(
+            board.ask(BannerEvent::FriendPlays, SET, after + 100),
+            Turn::Now(3)
+        );
+    }
+
+    #[test]
+    fn a_long_write_out_does_not_keep_friends_quiet_for_minutes() {
+        let mut board = Board::default();
+        board.ask(BannerEvent::RecordingSaving, SET, 0);
+        assert_eq!(board.ask(BannerEvent::FriendOnline, SET, 2000), Turn::Never);
+        assert_eq!(
+            board.ask(BannerEvent::FriendOnline, SET, 5000),
+            Turn::Now(2)
+        );
+    }
+
+    #[test]
+    fn a_note_lets_an_error_be_read_first() {
+        let mut board = Board::default();
+        board.ask(BannerEvent::BufferStopped, SET, 1000);
+        let Turn::Later { at, ticket } = board.ask(BannerEvent::MomentMarked, SET, 1500) else {
+            panic!("the note came up at once");
+        };
+        assert_eq!(at, 1000 + ERROR_FIRST_MS);
+        assert!(board.holds(1) && board.newest(ticket));
+        assert_eq!(board.ask(BannerEvent::MomentMarked, SET, at), Turn::Now(3));
+
+        // Anything else takes over at once, and the note is dropped.
+        let mut board = Board::default();
+        board.ask(BannerEvent::BufferStopped, SET, 0);
+        let Turn::Later { ticket, .. } = board.ask(BannerEvent::MomentMarked, SET, 100) else {
+            panic!("the note came up at once");
+        };
+        assert_eq!(board.ask(BannerEvent::ClipSaving, SET, 200), Turn::Now(3));
+        assert!(!board.newest(ticket));
+    }
+
+    #[test]
+    fn a_screenshot_during_a_save_leaves_both_results_to_come() {
+        let mut board = Board::default();
+        board.ask(BannerEvent::ClipSaving, SET, 0);
+        board.ask(BannerEvent::ShotTaking, SET, 500);
+        // The clip's result is quiet: the screenshot goes on waiting for its own.
+        assert!(!board.settle(|e| BannerEvent::ClipFailed.answers(e), 800));
+        assert_eq!(board.ask(BannerEvent::ShotSaved, SET, 900), Turn::Now(3));
+        assert_eq!(board.ask(BannerEvent::ClipSaved, SET, 2000), Turn::Now(4));
+    }
+
+    #[test]
+    fn streamer_mode_takes_everybody_out_of_a_banner() {
+        let banner = Banner::new(
+            BannerEvent::ClipDeclined,
+            "You are friends with Sam and Kim now",
+        )
+        .detail("Sam's ace.mp4")
+        .friend("Sam", Some("https://cdn.discordapp.com/a.png".into()))
+        .also(&["Sam", "Kim"])
+        .masked();
+        assert_eq!(
+            banner.title,
+            "You are friends with a friend and a friend now"
+        );
+        assert_eq!(banner.detail.as_deref(), Some("A friend's ace.mp4"));
+        let sent = serde_json::to_string(&banner).unwrap();
+        assert!(!sent.contains("Sam") && !sent.contains("Kim") && !sent.contains("discordapp"));
+    }
+
+    #[test]
+    fn a_name_is_hidden_however_it_is_spaced() {
+        for name in ["山田\u{3000}太郎", "Big\u{a0}Joe", "Big  Joe"] {
+            let banner = Banner::new(BannerEvent::ClipBundle, format!("2 clips from {name}"))
+                .detail(format!("From {name} · 1 reaction"))
+                .friend(name, None)
+                .masked();
+            assert_eq!(banner.title, "2 clips from a friend", "{name}");
+            assert_eq!(
+                banner.detail.as_deref(),
+                Some("From a friend · 1 reaction"),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_name_within_another_leaves_nothing_of_it() {
+        for names in [["Kim", "Kim Lee"], ["Kim Lee", "Kim"]] {
+            let banner = Banner::new(
+                BannerEvent::FriendsNow,
+                "You are friends with Kim and Kim Lee now",
+            )
+            .detail("From Kim Lee")
+            .also(&names)
+            .masked();
+            assert_eq!(
+                banner.title,
+                "You are friends with a friend and a friend now"
+            );
+            assert_eq!(banner.detail.as_deref(), Some("From a friend"));
+        }
+    }
+
+    #[test]
+    fn a_game_stands_before_what_is_said_about_it() {
+        let with = Banner::new(BannerEvent::ClipSaved, "Clip saved")
+            .in_game(Some("Carrot  Planet".into()), "32 s");
+        assert_eq!(with.detail.as_deref(), Some("Carrot Planet · 32 s"));
+        assert_eq!(with.game.as_deref(), Some("Carrot Planet"));
+        let without = Banner::new(BannerEvent::ClipSaved, "Clip saved").in_game(None, "32 s");
+        assert_eq!(without.detail.as_deref(), Some("32 s"));
+        assert_eq!(without.game, None);
+    }
+
+    #[test]
+    fn an_error_over_several_lines_becomes_one() {
+        let banner = Banner::new(BannerEvent::ClipFailed, "Clip failed")
+            .detail("ffmpeg failed at 'mux':\r\n  no space\n");
+        assert_eq!(
+            banner.detail.as_deref(),
+            Some("ffmpeg failed at 'mux': no space")
+        );
+        let two = Banner::new(BannerEvent::DriveFull, "Clip drive almost full").lines(&[
+            "4.8 GB left on D:".into(),
+            "12 GB in Recently deleted".into(),
+        ]);
+        assert_eq!(
+            two.detail.as_deref(),
+            Some("4.8 GB left on D:\n12 GB in Recently deleted")
+        );
+    }
+
+    #[test]
+    fn the_page_gets_the_names_it_knows() {
+        let sent = serde_json::to_value(
+            Banner::new(BannerEvent::ClipSaved, "Clip saved")
+                .thumb(Some("a.jpg".into()))
+                .seconds(32),
+        )
+        .unwrap();
+        assert_eq!(sent["event"], "clipSaved");
+        assert_eq!(sent["thumbPath"], "a.jpg");
+        assert_eq!(sent["seconds"], 32);
+        assert_eq!(sent["corner"], "bottomRight");
+        assert!(sent.get("people").is_none());
+    }
 }

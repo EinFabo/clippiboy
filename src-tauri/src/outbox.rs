@@ -641,7 +641,7 @@ fn tell_expired(app: &AppHandle, entry: &Entry) {
     crate::friends::clip_alert(
         app,
         crate::friends::ClipNotice {
-            event: crate::friends::ClipEvent::Missed,
+            event: crate::friends::ClipEvent::Missed(crate::friends::Miss::Expired),
             id: entry.id.clone(),
             avatar: crate::friends::friend_avatar(app, &entry.friend_id),
             friend: entry.friend_id.clone(),

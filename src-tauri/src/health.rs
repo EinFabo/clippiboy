@@ -178,15 +178,22 @@ pub fn troubles(causes: &[Cause], label: impl Fn(&str) -> String) -> Vec<crate::
 }
 
 /// The one banner for what is announced together: a single trouble as it is;
-/// several share it, the first one's title and every detail in it, since only
-/// one banner stands at a time. `None` when there is nothing to say.
-pub fn banner(troubles: &[crate::model::Trouble]) -> Option<(String, String)> {
+/// several share it, the first one's title and a line for each, since only one
+/// banner stands at a time. `None` when there is nothing to say.
+pub fn banner(troubles: &[crate::model::Trouble]) -> Option<crate::overlay::Banner> {
+    use crate::model::TroubleCause;
+    use crate::overlay::{Banner, BannerEvent};
     let (first, rest) = troubles.split_first()?;
-    let mut detail = first.detail.clone();
+    let event = match first.cause {
+        TroubleCause::Buffer => BannerEvent::BufferStopped,
+        TroubleCause::Video => BannerEvent::PictureFroze,
+        TroubleCause::Audio => BannerEvent::AudioMissing,
+    };
+    let mut lines = vec![first.detail.clone()];
     for trouble in rest {
-        detail.push_str(&format!("; {}: {}", trouble.title, trouble.detail));
+        lines.push(format!("{}: {}", trouble.title, trouble.detail));
     }
-    Some((first.title.clone(), detail))
+    Some(Banner::new(event, first.title.clone()).lines(&lines))
 }
 
 /// What one look decided.
@@ -855,12 +862,18 @@ mod tests {
         let troubles = troubles(&[Cause::Video, Cause::Audio("mic".into())], |_| {
             "Mic".into()
         });
-        let (title, detail) = banner(&troubles).unwrap();
-        assert_eq!(title, "Recording froze");
-        assert!(detail.contains("Audio source not recording"), "{detail}");
-        assert!(detail.contains("Mic"), "{detail}");
+        let both = banner(&troubles).unwrap();
+        assert_eq!(both.title, "Recording froze");
+        assert_eq!(both.event, crate::overlay::BannerEvent::PictureFroze);
+        // A line each.
+        let detail = both.detail.unwrap();
+        let (_, second) = detail.split_once('\n').unwrap();
+        assert!(
+            second.starts_with("Audio source not recording: Mic"),
+            "{second}"
+        );
         let one = troubles_of_one();
-        assert_eq!(banner(&one).unwrap().1, one[0].detail);
+        assert_eq!(banner(&one).unwrap().detail, Some(one[0].detail.clone()));
         assert!(banner(&[]).is_none());
     }
 

@@ -26,6 +26,7 @@ use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::mpsc;
 use tokio_tungstenite::tungstenite::{self, client::IntoClientRequest, http::HeaderValue, Message};
 
+use crate::overlay::{Banner, BannerEvent};
 use crate::state::AppState;
 
 pub(crate) const SERVER: &str = "https://api.clippiboy.com";
@@ -577,13 +578,16 @@ async fn refresh(app: &AppHandle, announce: bool) -> Result<(), String> {
             if !first_today(&mut friends.announced.lock(), &request.user.id, now) {
                 continue;
             }
+            let name = &request.user.display_name;
+            let text = format!("{name} sent you a friend request");
             alert(
                 app,
                 Alert::Request,
                 &request.user.id,
-                &request.user.display_name,
-                &format!("{} sent you a friend request", request.user.display_name),
-                request.user.avatar.clone(),
+                name,
+                &text,
+                Banner::new(BannerEvent::FriendRequest, text.as_str())
+                    .friend(name, request.user.avatar.clone()),
             );
         }
         let asked: HashSet<&str> = previous
@@ -596,26 +600,33 @@ async fn refresh(app: &AppHandle, announce: bool) -> Result<(), String> {
             .iter()
             .filter(|user| asked.contains(user.id.as_str()))
         {
+            let name = &friend.display_name;
+            let text = format!("{name} accepted your friend request");
             alert(
                 app,
                 Alert::Accepted,
                 &friend.id,
-                &friend.display_name,
-                &format!("{} accepted your friend request", friend.display_name),
-                friend.avatar.clone(),
+                name,
+                &text,
+                Banner::new(BannerEvent::FriendAccepted, text.as_str())
+                    .friend(name, friend.avatar.clone()),
             );
         }
         // Friends who came without a request either way: a group link joined.
         let met = joined_friends(&previous, &lists, was_loaded);
         if let Some(first) = met.first() {
             let names: Vec<&str> = met.iter().map(|user| user.display_name.as_str()).collect();
+            let text = met_text(&names);
             alert(
                 app,
                 Alert::Accepted,
                 &first.id,
                 &first.display_name,
-                &met_text(&names),
-                first.avatar.clone(),
+                &text,
+                Banner::new(BannerEvent::FriendsNow, text.as_str())
+                    .friend(&first.display_name, first.avatar.clone())
+                    .also(&names)
+                    .count(names.len()),
             );
         }
     }
@@ -921,6 +932,14 @@ async fn handle_message(app: &AppHandle, text: &str) {
             };
             emit(app);
             if let (Some((name, avatar)), Some(now)) = (name, presence) {
+                // The banner gives the game a line of its own; a long one was
+                // cut off behind the name.
+                let plays = |title: String, game: String| {
+                    Banner::new(BannerEvent::FriendPlays, title)
+                        .detail(game.as_str())
+                        .game(Some(game))
+                        .friend(&name, avatar.clone())
+                };
                 match (before, now.game) {
                     (None, Some(game)) => alert(
                         app,
@@ -928,16 +947,14 @@ async fn handle_message(app: &AppHandle, text: &str) {
                         &id,
                         &name,
                         &format!("{name} is playing {game}"),
-                        avatar,
+                        plays(format!("{name} is playing"), game),
                     ),
-                    (None, None) => alert(
-                        app,
-                        Alert::Online,
-                        &id,
-                        &name,
-                        &format!("{name} is online"),
-                        avatar,
-                    ),
+                    (None, None) => {
+                        let text = format!("{name} is online");
+                        let banner = Banner::new(BannerEvent::FriendOnline, text.as_str())
+                            .friend(&name, avatar.clone());
+                        alert(app, Alert::Online, &id, &name, &text, banner)
+                    }
                     (Some(before), Some(game)) if before.game.as_deref() != Some(game.as_str()) => {
                         alert(
                             app,
@@ -945,7 +962,7 @@ async fn handle_message(app: &AppHandle, text: &str) {
                             &id,
                             &name,
                             &format!("{name} started {game}"),
-                            avatar,
+                            plays(format!("{name} started playing"), game),
                         )
                     }
                     _ => {}
@@ -1203,8 +1220,9 @@ fn route(config: &crate::model::FriendsConfig, kind: Alert, who: Who, moment: Mo
 
 /// In the app while its window is in front; as our banner while it is not —
 /// but never over one's own game unless that is wanted. `id` is the friend's,
-/// `who` their name in `text`, for streamer mode to hide.
-fn alert(app: &AppHandle, kind: Alert, id: &str, who: &str, text: &str, avatar: Option<String>) {
+/// `who` their name in `text`, for streamer mode to hide; `banner` says the
+/// same as `text`, laid out for the card.
+fn alert(app: &AppHandle, kind: Alert, id: &str, who: &str, text: &str, banner: Banner) {
     let config = app.state::<AppState>().config_snapshot();
     let who_is = Who {
         favorite: config.friends.favorites.iter().any(|fav| fav == id),
@@ -1227,21 +1245,13 @@ fn alert(app: &AppHandle, kind: Alert, id: &str, who: &str, text: &str, avatar: 
         // them, and from a build without installer it even says "Windows
         // PowerShell".
         Route::Banner => {
-            use crate::overlay::BannerKind;
-            let (kind, detail) = match kind {
-                Alert::Online => (BannerKind::FriendOnline, None),
-                Alert::Game => (BannerKind::FriendGame, None),
-                // Unbound, the console cannot be reached over the game either.
-                Alert::Request => (
-                    BannerKind::Friend,
-                    (!config.console_hotkey_shown().is_empty())
-                        .then(|| format!("{} to answer", config.console_hotkey_spoken())),
-                ),
-                Alert::Accepted => (BannerKind::Friend, None),
-                // Clips and reactions come through `clip_alert`.
-                Alert::Clip | Alert::Reaction => return,
+            // Unbound, the console cannot be reached over the game either.
+            let banner = if kind == Alert::Request && !config.console_hotkey_shown().is_empty() {
+                banner.detail(format!("{} to answer", config.console_hotkey_spoken()))
+            } else {
+                banner
             };
-            crate::overlay::show_friend(app, kind, who, text.to_owned(), detail, None, avatar);
+            crate::overlay::show(app, banner);
         }
     }
 }
@@ -1275,10 +1285,21 @@ pub enum ClipEvent {
     Arrived,
     /// One of ours reached them.
     Delivered,
-    /// One of ours did not: a no, no answer, or a failure.
-    Missed,
+    /// One of ours did not.
+    Missed(Miss),
     /// A friend reacted to one of ours with this emoji (`reactions.rs`).
     Reacted(&'static str),
+}
+
+/// Why a clip did not reach a friend.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Miss {
+    /// They said no, or their app did.
+    Declined,
+    Unanswered,
+    Failed,
+    /// It waited, and they never came online (`outbox.rs`).
+    Expired,
 }
 
 impl ClipEvent {
@@ -1380,15 +1401,30 @@ fn gather(bundle: &mut Vec<ClipNotice>, notice: ClipNotice) {
 }
 
 fn show_clip(app: &AppHandle, notice: ClipNotice) {
-    crate::overlay::show_friend(
-        app,
-        crate::overlay::BannerKind::Friend,
-        &notice.who,
-        notice.title,
-        notice.detail,
-        notice.thumb,
-        notice.avatar,
-    );
+    crate::overlay::show(app, clip_banner(notice));
+}
+
+fn clip_banner(notice: ClipNotice) -> Banner {
+    let event = match notice.event {
+        ClipEvent::Offer => BannerEvent::ClipOffered,
+        ClipEvent::Arrived => BannerEvent::ClipArrived,
+        ClipEvent::Delivered => BannerEvent::ClipDelivered,
+        ClipEvent::Missed(Miss::Declined) => BannerEvent::ClipDeclined,
+        ClipEvent::Missed(Miss::Unanswered) => BannerEvent::ClipUnanswered,
+        ClipEvent::Missed(Miss::Failed) => BannerEvent::ClipUndelivered,
+        ClipEvent::Missed(Miss::Expired) => BannerEvent::ClipExpired,
+        ClipEvent::Reacted(_) => BannerEvent::ClipReaction,
+    };
+    let mut banner = Banner::new(event, notice.title)
+        .thumb(notice.thumb)
+        .friend(&notice.who, notice.avatar);
+    if let Some(detail) = notice.detail {
+        banner = banner.detail(detail);
+    }
+    if let ClipEvent::Reacted(emoji) = notice.event {
+        banner = banner.emoji(emoji);
+    }
+    banner
 }
 
 fn flush_bundle(app: &AppHandle) {
@@ -1408,15 +1444,16 @@ fn flush_bundle(app: &AppHandle) {
         .console_hotkey_spoken();
     let one = bundled(&gathered, &hotkey);
     let avatar = one.friend.as_deref().and_then(|id| friend_avatar(app, id));
-    crate::overlay::show_friend(
-        app,
-        crate::overlay::BannerKind::Friend,
-        &one.who,
-        one.title,
-        one.detail,
-        None,
-        avatar,
-    );
+    let mut banner = Banner::new(BannerEvent::ClipBundle, one.title)
+        .friend(&one.who, avatar)
+        .also(&[&one.named])
+        .count(one.count)
+        .emoji(one.emoji)
+        .offer(one.offer);
+    if let Some(detail) = one.detail {
+        banner = banner.detail(detail);
+    }
+    crate::overlay::show(app, banner);
 }
 
 /// The one banner for several clip notices.
@@ -1424,10 +1461,19 @@ fn flush_bundle(app: &AppHandle) {
 struct Bundle {
     title: String,
     detail: Option<String>,
-    /// The friend's name when they all came from one, for streamer mode.
+    /// The friend's name when they all came from one.
     who: String,
+    /// The name in the text, for streamer mode to hide: there is one as soon
+    /// as the clips are from one friend, whoever the reactions came from.
+    named: String,
     /// That friend's id, for their picture.
     friend: Option<String>,
+    /// How many clips — or reactions, when that is all there was.
+    count: usize,
+    /// At least one of them waits for an answer.
+    offer: bool,
+    /// The emoji, when they are all reactions.
+    emoji: String,
 }
 
 /// "3 clips arrived", "2 clips waiting for you", "3 clips from Luca" — and
@@ -1443,7 +1489,11 @@ fn bundled(notices: &[ClipNotice], hotkey: &str) -> Bundle {
             title: String::new(),
             detail: None,
             who: String::new(),
+            named: String::new(),
             friend: None,
+            count: 0,
+            offer: false,
+            emoji: String::new(),
         };
     };
     let (from, one_friend) = from_whom(&all);
@@ -1469,8 +1519,12 @@ fn bundled(notices: &[ClipNotice], hotkey: &str) -> Bundle {
                 plural(2, thing_of(&reactions))
             ),
             detail: Some(format!("{emoji} · From {from}")),
+            named: who.clone(),
             who,
             friend,
+            count,
+            offer: false,
+            emoji,
         };
     }
 
@@ -1505,7 +1559,11 @@ fn bundled(notices: &[ClipNotice], hotkey: &str) -> Bundle {
         title,
         detail: (!detail.is_empty()).then(|| detail.join(" · ")),
         who,
+        named: if clips_one { clips_from } else { String::new() },
         friend,
+        count,
+        offer: offers > 0,
+        emoji: String::new(),
     }
 }
 
@@ -2062,6 +2120,21 @@ mod tests {
         assert_eq!(one.detail.as_deref(), Some("From LUCA · 1 reaction 👍"));
         assert_eq!(one.friend.as_deref(), Some("luca"));
 
+        // The clips are from one friend and named after them, though somebody
+        // else reacted: streamer mode has to know that name.
+        for event in [ClipEvent::Arrived, ClipEvent::Offer] {
+            let from_two = [
+                notice(event, "1", "luca", "clip"),
+                notice(ClipEvent::Arrived, "2", "luca", "clip"),
+                notice(ClipEvent::Reacted("🔥"), "r1", "kim", "clip"),
+            ];
+            let one = bundled(&from_two, "");
+            let said = format!("{} {}", one.title, one.detail.unwrap_or_default());
+            assert!(said.contains("LUCA"), "{said}");
+            assert_eq!((one.who.as_str(), one.friend), ("", None));
+            assert_eq!(one.named, "LUCA");
+        }
+
         let mut bundle = Vec::new();
         gather(
             &mut bundle,
@@ -2197,6 +2270,7 @@ mod tests {
         assert_eq!(one.title, "3 clips arrived");
         assert_eq!(one.detail.as_deref(), Some("From 2 friends"));
         assert_eq!((one.who.as_str(), one.friend), ("", None));
+        assert_eq!((one.count, one.offer), (3, false));
 
         let offers = [
             notice(ClipEvent::Offer, "1", "luca", "screenshot"),
@@ -2224,6 +2298,8 @@ mod tests {
         // One friend: their name, for streamer mode, and their picture.
         assert_eq!(one.who, "LUCA");
         assert_eq!(one.friend.as_deref(), Some("luca"));
+        // One of them asks, so the banner does.
+        assert_eq!((one.count, one.offer), (2, true));
     }
 
     #[test]
@@ -2236,6 +2312,6 @@ mod tests {
         assert_eq!(events, [("2", ClipEvent::Offer), ("1", ClipEvent::Arrived)]);
         // Only incoming clips wait; one's own sends are answered one by one.
         assert!(ClipEvent::Offer.bundles() && ClipEvent::Arrived.bundles());
-        assert!(!ClipEvent::Delivered.bundles() && !ClipEvent::Missed.bundles());
+        assert!(!ClipEvent::Delivered.bundles() && !ClipEvent::Missed(Miss::Declined).bundles());
     }
 }
