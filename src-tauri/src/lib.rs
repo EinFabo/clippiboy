@@ -1806,6 +1806,44 @@ fn discard_leftovers() {
             Err(err) => log::warn!("could not clear '{stale}': {err}"),
         }
     }
+    discard_moved_aside();
+}
+
+/// Files an update moved aside because a dead process still held them (see
+/// NSIS_HOOK_PREINSTALL in windows/hooks.nsh): `clippiboy.exe.old1`,
+/// `SDL3.dll.old2`. One still held stays for the next start.
+fn discard_moved_aside() {
+    let Some(dir) = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(std::path::Path::to_path_buf))
+    else {
+        return;
+    };
+    let Ok(entries) = std::fs::read_dir(&dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if !moved_aside(&name) {
+            continue;
+        }
+        match std::fs::remove_file(entry.path()) {
+            Ok(()) => log::info!("removed '{name}', moved aside by an update"),
+            Err(err) => log::info!("'{name}' from an update is still held: {err}"),
+        }
+    }
+}
+
+/// `<name>.exe.old<n>` or `<name>.dll.old<n>` with one digit, as the installer
+/// names them.
+fn moved_aside(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    let Some((stem, n)) = lower.rsplit_once(".old") else {
+        return false;
+    };
+    n.len() == 1
+        && n.as_bytes()[0].is_ascii_digit()
+        && (stem.ends_with(".exe") || stem.ends_with(".dll"))
 }
 
 /// Argument Windows starts ClippiBoy with on sign-in.
@@ -3211,6 +3249,23 @@ pub fn levels_event(label: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_files_the_installer_moved_aside_are_removed() {
+        for name in ["clippiboy.exe.old1", "SDL3.dll.old9", "ClippiBoy.EXE.OLD3"] {
+            assert!(moved_aside(name), "{name}");
+        }
+        for name in [
+            "clippiboy.exe",
+            "clippiboy.exe.old",
+            "clippiboy.exe.old10",
+            "clippiboy.exe.oldx",
+            "notes.txt.old1",
+            "uninstall.exe",
+        ] {
+            assert!(!moved_aside(name), "{name}");
+        }
+    }
 
     /// The stop says the camera is still on its way: the recording came out
     /// without it for a few seconds and nothing said why.
