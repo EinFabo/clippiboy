@@ -2787,6 +2787,18 @@ fn first_instance() -> bool {
     true
 }
 
+/// `clippiboy.exe --encoder-trial …`: try one encoder and exit, before
+/// anything of the app is started — see [`mft::trial_main`]. Returns when the
+/// arguments ask for no trial.
+#[cfg(windows)]
+pub fn encoder_trial_or_continue() {
+    let args: Vec<String> = std::env::args().collect();
+    let _ = mft::trial_main(&args);
+}
+
+#[cfg(not(windows))]
+pub fn encoder_trial_or_continue() {}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let first = first_instance();
@@ -2831,6 +2843,8 @@ pub fn run() {
         .manage(share::Share::default())
         .manage(outbox::Outbox::default())
         .manage(reactions::Reactions::default())
+        // The same for the friends list, which the page asks for on load too.
+        .manage(friends::Friends::default())
         .setup(move |app| {
             let handle = app.handle();
             // Only the start that got past single-instance gets here — also one
