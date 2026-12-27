@@ -46,44 +46,48 @@ function fitCanvas(canvas) {
   return { ctx, w, h };
 }
 
+/** Rests at both ends. */
+const ease = (k) => { k = Math.min(1, Math.max(0, k)); return k * k * (3 - 2 * k); };
+
 /* ---------- The buffer strip ---------- */
 
 (function buffer() {
   const canvas = document.getElementById("buffer");
-  const toast = document.getElementById("toast");
+  const place = document.getElementById("banner");
+  const saved = document.getElementById("saved");
   const tryBtn = document.getElementById("try");
   if (!canvas) return;
 
   const SPAN = 120;        // seconds the strip shows
   const CLIP = 30;         // seconds a save takes
   const COL = 4;           // px per column
+  const DRAWN = 0.8;       // seconds the light takes around a saved clip
+  const TAIL = 32;         // pieces of the light's tail, each fainter than the one before it
+  const STANDS = 4.6;      // seconds until the banner goes
   const lanes = [1.3, 1, 1, 1];
   const laneSum = lanes.reduce((a, b) => a + b, 0);
 
   let t = 0;               // seconds of buffer time
   let last = performance.now();
   let visible = true;
-  let saves = [];          // { at, shownAt }
-  let toastTimer = 0;
+  let saves = [];          // { at, shownAt, until }
+
+  // The banner itself is the app's (tools/site-banner). Without it — an old
+  // browser — the strip still shows what was saved.
+  const banner = import("./banner.js").then((app) => app.banner(place)).catch(() => null);
 
   function save() {
-    saves.push({ at: t, shownAt: performance.now() });
+    const now = performance.now();
+    // Like the banner, the mark moves on to the newest clip.
+    for (const s of saves) s.until = Math.min(s.until, now);
+    saves.push({ at: t, shownAt: now, until: now + STANDS * 1000 });
     saves = saves.slice(-3);
-    showBanner();
-    if (reduced) draw();
-  }
-
-  // The same card the app puts over the game: in, line around, rim, out.
-  function showBanner() {
-    clearTimeout(toastTimer);
-    toast.hidden = false;
-    toast.classList.remove("in", "out");
-    void toast.offsetWidth; // restart the animations
-    toast.classList.add("in");
-    toastTimer = setTimeout(() => {
-      toast.classList.replace("in", "out");
-      toastTimer = setTimeout(() => { toast.hidden = true; }, 260);
-    }, 3500);
+    banner.then((app) => app?.save({
+      detail: `Carrot Planet · ${CLIP} s`, game: "Carrot Planet", seconds: CLIP, picture: "img/clip.webp",
+    }));
+    saved.textContent = "";
+    setTimeout(() => { saved.textContent = "Clip saved"; }, 1100);
+    if (reduced) { draw(); setTimeout(draw, STANDS * 1000 + 50); }
   }
 
   function draw() {
@@ -126,25 +130,58 @@ function fitCanvas(canvas) {
     ctx.fillStyle = "rgba(255,255,255,0.06)";
     rows.slice(1).forEach((r) => ctx.fillRect(0, r.y, w, 1));
 
-    // saved clips
+    // saved clips, marked the way the banner is drawn: one light runs around
+    // them, and its line winds back until the banner goes
+    const FADES = reduced ? 0 : 500;
+    saves = saves.filter((s) => now < s.until + FADES);
     for (const s of saves) {
-      const age = (now - s.shownAt) / 1000;
-      const grow = reduced ? 1 : Math.min(1, age / 0.45);
-      const eased = 1 - Math.pow(1 - grow, 3);
-      const fade = age > 5 ? Math.max(0, 1 - (age - 5) / 1.2) : 1;
-      if (fade <= 0) continue;
-      const x1 = xOf(s.at), x0 = xOf(s.at - CLIP * eased);
-      ctx.globalAlpha = fade;
-      ctx.fillStyle = "rgba(139,92,246,0.2)";
-      ctx.fillRect(x0, 0, x1 - x0, h);
-      ctx.fillStyle = "#a78bfa";
-      ctx.fillRect(x0, 0, 2, h);
-      ctx.fillRect(x1 - 2, 0, 2, h);
-      ctx.fillRect(x0, 0, 10, 2); ctx.fillRect(x0, h - 2, 10, 2);
-      ctx.fillRect(x1 - 10, 0, 10, 2); ctx.fillRect(x1 - 10, h - 2, 10, 2);
-      ctx.globalAlpha = 1;
+      const age = reduced ? DRAWN : (now - s.shownAt) / 1000;
+      const seen = now < s.until ? 1 : 1 - ease((now - s.until) / FADES);
+      const box = { x: xOf(s.at - CLIP) + 1, y: 1.5, w: CLIP * speed - 4, h: h - 3 };
+      ctx.fillStyle = `rgba(139,92,246,${0.18 * seen * ease((age - 0.35) / 0.6)})`;
+      roundRect(ctx, box.x, box.y, box.w, box.h, 10);
+
+      // from the moment the key was pressed, back to where the clip begins, and around
+      const path = new Path2D();
+      const { x, y } = box, x1 = x + box.w, y1 = y + box.h, r = 10;
+      path.moveTo(x1, y + box.h / 2);
+      path.arcTo(x1, y, x, y, r);
+      path.arcTo(x, y, x, y1, r);
+      path.arcTo(x, y1, x1, y1, r);
+      path.arcTo(x1, y1, x1, y, r);
+      path.closePath();
+      const round = 2 * (box.w + box.h) - (8 - 2 * Math.PI) * r;
+      const line = (from, to, width, color) => {
+        if (to <= from) return;
+        ctx.setLineDash([(to - from) * round, 2 * round]);
+        ctx.lineDashOffset = -from * round;
+        ctx.lineWidth = width;
+        ctx.strokeStyle = color;
+        ctx.stroke(path);
+      };
+      ctx.save();
+      ctx.globalAlpha = seen;
+      const head = ease(age / DRAWN);
+      line(0, head, 1.5, "rgba(167,139,250,0.35)");
+      if (age < DRAWN + 0.25 && !reduced) {
+        // the light and its tail
+        ctx.globalAlpha = seen * (1 - ease((age - DRAWN) / 0.25));
+        for (let i = 0; i < TAIL; i++) {
+          const from = head - 0.3 * (1 - i / TAIL), to = from + 0.3 / TAIL;
+          const bright = ((i + 1) / TAIL) ** 2;
+          if (to <= 0) continue;
+          line(Math.max(0, from), to, 7, `rgba(139,92,246,${0.28 * bright})`);
+          line(Math.max(0, from), to, 2, `rgba(221,210,255,${bright})`);
+        }
+        ctx.globalAlpha = seen;
+      }
+      if (age >= DRAWN || reduced) {
+        const left = reduced ? 1 : 1 - Math.min(1, (age - DRAWN) / (STANDS - DRAWN));
+        ctx.globalAlpha = seen * (reduced ? 1 : ease((age - DRAWN) / 0.3));
+        line(0, left, 1.5, "rgba(167,139,250,0.75)");
+      }
+      ctx.restore();
     }
-    saves = saves.filter((s) => (now - s.shownAt) / 1000 < 6.2);
 
     // now
     const g = ctx.createLinearGradient(w - 60, 0, w, 0);

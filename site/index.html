@@ -11,6 +11,7 @@
   <meta property="og:type" content="website">
   <link rel="icon" href="img/logo.svg" type="image/svg+xml">
   <link rel="preload" href="fonts/inter.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="banner.css">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -57,18 +58,8 @@
             <span>Picture</span><span>Game</span><span>Discord</span><span>Microphone</span>
           </div>
           <canvas id="buffer" aria-hidden="true"></canvas>
-          <div class="banner" id="toast" role="status" aria-live="polite" hidden>
-            <svg class="banner-outline" aria-hidden="true"><rect class="halo" pathLength="100"/><rect class="line" pathLength="100"/></svg>
-            <span class="banner-rim" aria-hidden="true"></span>
-            <div class="banner-thumb" aria-hidden="true">
-              <svg viewBox="0 0 24 24"><path d="M5 12.5l4.2 4.2L19 7"/></svg>
-            </div>
-            <div class="banner-text">
-              <p class="banner-label">ClippiBoy</p>
-              <p class="banner-title">Clip saved</p>
-              <p class="banner-detail">Counter-Strike 2 · last 30 s · 3 tracks</p>
-            </div>
-          </div>
+          <div class="banner" id="banner" aria-hidden="true"></div>
+          <p class="unseen" id="saved" role="status"></p>
         </div>
         <div class="ticks" aria-hidden="true"><span>2:00 ago</span><span>1:00 ago</span><span>now</span></div>
         <figcaption>
