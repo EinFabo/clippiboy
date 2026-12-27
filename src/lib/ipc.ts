@@ -135,8 +135,6 @@ export const api = {
   introFinish: () => invoke<void>("intro_finish"),
   /** The intro has faded out above the main window: its window goes. */
   introClose: () => invoke<void>("intro_close"),
-  /** Debug build only. */
-  introReplay: () => invoke<void>("intro_replay"),
   /** Bring the app window up on this clip and close the console. `at` is the
       second the console stood at, so the app carries on there. */
   showClipInApp: (id: string, at: number) =>
