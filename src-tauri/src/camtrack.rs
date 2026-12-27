@@ -258,6 +258,9 @@ pub struct CamShared {
     pub vcam_on: Arc<std::sync::atomic::AtomicBool>,
     /// "Retry" was pressed: the worker opens the camera again at once.
     pub retry: std::sync::atomic::AtomicBool,
+    /// Helper threads still at work: each ends once its worker has gone and
+    /// the jobs it left — stopping the encoder among them — are done.
+    pub helpers: std::sync::atomic::AtomicUsize,
 }
 
 type PlanSender = Arc<Mutex<Option<crossbeam_channel::Sender<CamPlan>>>>;
@@ -267,6 +270,8 @@ type PlanSender = Arc<Mutex<Option<crossbeam_channel::Sender<CamPlan>>>>;
 pub struct CamTrack {
     plans: PlanSender,
     shared: Arc<CamShared>,
+    /// Closed for the process's end: no plan that runs is taken any more.
+    closed: std::sync::atomic::AtomicBool,
 }
 
 impl Default for CamTrack {
@@ -290,7 +295,9 @@ impl CamTrack {
                 vcam: Mutex::new(None),
                 vcam_on: Arc::new(std::sync::atomic::AtomicBool::new(false)),
                 retry: std::sync::atomic::AtomicBool::new(false),
+                helpers: std::sync::atomic::AtomicUsize::new(0),
             }),
+            closed: std::sync::atomic::AtomicBool::new(false),
         }
     }
 
@@ -301,6 +308,11 @@ impl CamTrack {
         #[cfg(windows)]
         {
             let mut plans = self.plans.lock();
+            // Under the lock `close_for_exit` takes: a plan worked out just
+            // before the close cannot start the cam again after it.
+            if plan.run && self.closed.load(std::sync::atomic::Ordering::SeqCst) {
+                return;
+            }
             if let Some(tx) = plans.as_ref() {
                 if tx.send(plan.clone()).is_ok() {
                     return;
@@ -317,6 +329,47 @@ impl CamTrack {
         #[cfg(not(windows))]
         {
             let _ = (&self.plans, plan);
+        }
+    }
+
+    /// The cam down for the process's end: `stop` (a plan that does not run)
+    /// is handed over, and no plan that runs is taken after it, whoever
+    /// worked it out. [`Self::reopen`] undoes it.
+    pub fn close_for_exit(&self, stop: CamPlan) {
+        {
+            let _plans = self.plans.lock();
+            self.closed.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+        self.apply(stop);
+    }
+
+    /// The exit did not happen after all (an update that did not start): plans
+    /// are taken again.
+    pub fn reopen(&self) {
+        self.closed
+            .store(false, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// Until the cam's threads have ended — camera closed, encoder shut down —
+    /// or `limit` has passed; true when they have. For the process's end: a
+    /// hardware encoder still open when it exits can hold the exit up in the
+    /// driver (AMD), and with it the file an update has to replace.
+    pub fn wait_stopped(&self, limit: Duration) -> bool {
+        let until = Instant::now() + limit;
+        loop {
+            let ended = self.plans.lock().is_none()
+                && self
+                    .shared
+                    .helpers
+                    .load(std::sync::atomic::Ordering::SeqCst)
+                    == 0;
+            if ended {
+                return true;
+            }
+            if Instant::now() >= until {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(20));
         }
     }
 

@@ -15,6 +15,9 @@ use crate::recorder::{self, Recorder};
 /// for a keyframe to begin on — the ring always keeps its last one anyway.
 const IDLE_RING_SECONDS: u32 = 2;
 
+/// How long the exit waits for the cam to close its camera and encoder.
+const CAM_EXIT_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+
 /// The packet ring's memory budget. Worked out from the recording the
 /// pipeline really runs — fitted to the source, with its bitrate — when there
 /// is one: from the config's, an automatic budget changed size with every
@@ -1118,6 +1121,32 @@ impl AppState {
     pub fn reconcile_cam(&self) {
         let plan = self.cam_plan();
         self.camera.apply(plan);
+    }
+
+    /// After [`Self::stop_cam_for_exit`] when the app goes on after all: the
+    /// next reconcile starts the cam as the settings want it.
+    pub fn reopen_cam(&self) {
+        self.camera.reopen();
+    }
+
+    /// The cam down before the process ends, camera and encoder, and waited
+    /// for. Left running, the cam's hardware encoder was still open at the
+    /// exit; on AMD that held the old process up long enough for an update's
+    /// installer to fail on clippiboy.exe. The cam stays closed after it, for
+    /// the once-a-second reconcile too, until [`Self::reopen_cam`].
+    pub fn stop_cam_for_exit(&self) {
+        let mut plan = self.cam_plan();
+        plan.run = false;
+        plan.stop_after = std::time::Duration::ZERO;
+        self.camera.close_for_exit(plan);
+        if self.camera.wait_stopped(CAM_EXIT_WAIT) {
+            log::info!("cam down for the exit");
+        } else {
+            log::warn!(
+                "cam still stopping after {} s — exiting anyway",
+                CAM_EXIT_WAIT.as_secs()
+            );
+        }
     }
 
     /// ClippiBoy Camera in line with its switch.
