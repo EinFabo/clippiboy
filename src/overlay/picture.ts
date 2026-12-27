@@ -85,7 +85,8 @@ export class Picture {
   /** `start` on the real clock, `gone` how far it has left; it drifts until
    *  `until`. */
   draw(now: number, start: number, until: number, gone: number, still: boolean) {
-    this.from = Math.max(start, this.loaded);
+    // With reduced motion nothing draws once more at `start`: it is there as soon as it has loaded.
+    this.from = still ? this.loaded : Math.max(start, this.loaded);
     if (!this.ready || now < this.from) return style(this.box, { visibility: "hidden" });
     // Loaded late it comes at its normal speed all the same.
     const t = still ? 10 : (now - this.from) / 1000;
