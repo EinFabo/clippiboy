@@ -993,6 +993,9 @@ fn start_buffer_if_configured(app: &tauri::AppHandle) {
     // window should already be there while it happens.
     std::thread::spawn(move || {
         let _starting = starting;
+        // The intro first, on its own: the buffer's banner would come up over
+        // it, and its capture and encoder make the video stutter.
+        intro::wait_over(intro::LONGEST);
         auto_start_buffer(&app, seen);
     });
 }
@@ -2855,6 +2858,11 @@ pub fn run() {
             if !first {
                 app.state::<AppState>().load_late();
             }
+            // The main window is made hidden (tauri.conf.json). The auto-start
+            // leaves it in the tray; the first start of a version opens it
+            // after the intro, every other start at once. The intro comes
+            // first of all: it is what the start looks like.
+            let held_back = started_by_autostart() || (intro::due(handle) && intro::start(handle));
             // Before anything reads the recording settings: put the saved screen
             // back together. `\\.\DISPLAY2` is handed out by enumeration order
             // at boot, so after a restart it can name a different panel than it
@@ -2922,10 +2930,6 @@ pub fn run() {
             // in the background — the buffer does not wait for them.
             tools::setup(handle);
             apply_autostart(handle, config.auto_start_with_windows);
-            // The main window is made hidden (tauri.conf.json). The auto-start
-            // leaves it in the tray; the first start of a version opens it
-            // after the intro, every other start at once.
-            let held_back = started_by_autostart() || (intro::due(handle) && intro::start(handle));
             if !held_back {
                 if let Some(window) = handle.get_webview_window("main") {
                     let _ = window.show();

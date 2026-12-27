@@ -28,7 +28,7 @@ pub const LABEL: &str = "intro";
 const SEEN_FILE: &str = "intro-seen";
 
 /// The page ends the intro itself; this is for a page that never does.
-const LONGEST: Duration = Duration::from_secs(20);
+pub const LONGEST: Duration = Duration::from_secs(20);
 
 /// The page opens up in about a second (`SHOW_MS` + `OPEN_MS` in
 /// src/intro/Intro.tsx) and then asks to be closed; this is for one that does
@@ -118,6 +118,7 @@ pub fn start(app: &tauri::AppHandle) -> bool {
     RUNNING.store(true, Ordering::SeqCst);
     let run = RUN.fetch_add(1, Ordering::SeqCst) + 1;
     let _ = window.show();
+    log::info!("intro: started");
     let app = app.clone();
     std::thread::spawn(move || {
         std::thread::sleep(LONGEST);
@@ -134,6 +135,7 @@ pub fn finish(app: &tauri::AppHandle) {
     if !RUNNING.swap(false, Ordering::SeqCst) {
         return;
     }
+    log::info!("intro: handed over to the main window");
     let run = RUN.load(Ordering::SeqCst);
     let main = app.get_webview_window("main");
     if let Some(window) = &main {
@@ -145,8 +147,8 @@ pub fn finish(app: &tauri::AppHandle) {
     crate::tray::bring_main_window_over_game(app);
     let _ = app.emit_to("main", "intro-finished", ());
     let app = app.clone();
-    // Both only for this run: the debug build's replay may have started the
-    // next one meanwhile, under the same label.
+    // Both only for this run: a later one may have started meanwhile, under
+    // the same label.
     std::thread::spawn(move || {
         std::thread::sleep(NO_TRANSITIONS);
         if RUN.load(Ordering::SeqCst) != run {
@@ -160,6 +162,16 @@ pub fn finish(app: &tauri::AppHandle) {
             close(&app);
         }
     });
+}
+
+/// Wait while the intro plays, `limit` at most: what would draw over it or
+/// make it stutter — the buffer coming up with its banner, its capture and
+/// its encoder — starts once it has handed over.
+pub fn wait_over(limit: Duration) {
+    let until = std::time::Instant::now() + limit;
+    while RUNNING.load(Ordering::SeqCst) && std::time::Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(50));
+    }
 }
 
 /// Windows' animations when the window opens, closes or is minimized.
