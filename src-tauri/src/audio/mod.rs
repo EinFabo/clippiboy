@@ -2962,7 +2962,7 @@ mod tests {
         assert_eq!(named["chat"][1].name, "PID 999");
     }
 
-    // ---- fix round 1 ----
+    // ---- more sources and processes ----
 
     #[test]
     fn a_helper_source_that_cannot_be_found_says_to_add_it_again() {

@@ -2,7 +2,7 @@
 //!
 //! A raw H.264 stream carries no time; ffmpeg had to spread it at one rate, so
 //! a stall in the middle of a clip was smeared over all of it and pulled the
-//! picture away from its sound (BUF-6). Wrapped in a transport stream, each
+//! picture away from its sound. Wrapped in a transport stream, each
 //! frame keeps the time it was captured at, and a hole stays a hole: the frame
 //! before it is held.
 //!
@@ -250,7 +250,7 @@ pub fn read_pts(bytes: &[u8]) -> Vec<u64> {
 
 /// How long the picture in a TS file lasts, from its first frame to the end
 /// of its last, in microseconds — for a recording that never stopped cleanly
-/// and so never wrote its span down (REC-6).
+/// and so never wrote its span down.
 ///
 /// Only the two ends are read: the first 64 KiB and the last 1 MiB, the
 /// latter from a packet boundary counted from the start of the file. A packet
@@ -348,7 +348,7 @@ mod tests {
         out
     }
 
-    /// BUF-6: each frame's own time reaches ffmpeg, at 90 kHz and 0.7 s in.
+    /// Each frame's own time reaches ffmpeg, at 90 kHz and 0.7 s in.
     #[test]
     fn a_frame_carries_its_time_at_90_khz() {
         let mut ts = TsWriter::new(Vec::new());
@@ -361,7 +361,7 @@ mod tests {
         );
     }
 
-    /// BUF-6: a 1 s hole stays a 1 s hole, instead of being spread over the clip.
+    /// A 1 s hole stays a 1 s hole, instead of being spread over the clip.
     #[test]
     fn a_hole_stays_a_hole() {
         let mut ts = TsWriter::new(Vec::new());
@@ -385,7 +385,7 @@ mod tests {
         );
     }
 
-    /// REC-6: a recording that never stopped cleanly takes its length from
+    /// A recording that never stopped cleanly takes its length from
     /// its own first and last timestamp. A crash leaves a cut-off packet at
     /// the end, which is not read as one.
     #[test]
@@ -412,7 +412,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// REC-6: Windows going down can leave more than the last window of a
+    /// Windows going down can leave more than the last window of a
     /// recording zero-filled. The span is still read, from the last frame
     /// found further back; a file with no frame at all has none.
     #[test]
@@ -442,7 +442,7 @@ mod tests {
         assert_eq!(crc32(b"123456789"), 0x0376_E6E7);
     }
 
-    /// BUF-6: a demuxer finds each packet by its length and sync byte.
+    /// A demuxer finds each packet by its length and sync byte.
     #[test]
     fn every_packet_is_188_bytes_with_its_sync_byte() {
         let mut ts = TsWriter::new(Vec::new());
@@ -455,7 +455,7 @@ mod tests {
         assert!(packets(&bytes).iter().all(|p| p[0] == 0x47));
     }
 
-    /// BUF-6: a gap in a PID's counter reads as a lost packet, so each PID
+    /// A gap in a PID's counter reads as a lost packet, so each PID
     /// counts its own, on packets with payload.
     #[test]
     fn continuity_counters_count_per_pid() {
@@ -479,7 +479,7 @@ mod tests {
         }
     }
 
-    /// BUF-6: ffmpeg can start reading at any keyframe, and the tables say
+    /// Ffmpeg can start reading at any keyframe, and the tables say
     /// what it is reading.
     #[test]
     fn tables_come_before_every_keyframe() {
@@ -496,7 +496,7 @@ mod tests {
         assert_eq!(bytes.len(), 188 * (2 + 3 + 3 + 2 + 3));
     }
 
-    /// BUF-6: the tables say one H.264 stream on `VIDEO_PID`, which also
+    /// The tables say one H.264 stream on `VIDEO_PID`, which also
     /// carries the clock, and each section's CRC checks.
     #[test]
     fn the_tables_describe_one_h264_stream() {
@@ -529,7 +529,7 @@ mod tests {
         );
     }
 
-    /// BUF-6: a keyframe is marked as a place to start, with the clock 0.7 s
+    /// A keyframe is marked as a place to start, with the clock 0.7 s
     /// before its picture; other frames carry neither.
     #[test]
     fn a_keyframe_carries_its_clock_and_the_random_access_flag() {
@@ -562,7 +562,7 @@ mod tests {
         assert!(starts[2][3] & 0x20 == 0 || starts[2][5] & 0x40 == 0);
     }
 
-    /// BUF-6: the frames reach ffmpeg exactly as the encoder gave them — a
+    /// The frames reach ffmpeg exactly as the encoder gave them — a
     /// short last packet is filled in its adaptation field, never with bytes
     /// the decoder would read as picture.
     #[test]

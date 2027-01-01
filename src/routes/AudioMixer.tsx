@@ -267,9 +267,9 @@ export function AudioMixer() {
     upsertSource,
     removeSource,
     patchConfig,
-    // `levels` steht mit Absicht nicht hier: die Pegel kommen zwanzigmal die
-    // Sekunde, und über diese Zeile hätte der ganze Mischer sie mitgemacht.
-    // Jeder Balken holt sich seinen eigenen Wert — siehe `Meter`.
+    // `levels` is left out here on purpose: the levels come twenty times a
+    // second, and through this line the whole mixer would have gone along.
+    // Every bar fetches its own value — see `Meter`.
   } = useEngine(
     useShallow((s) => ({
       config: s.config,

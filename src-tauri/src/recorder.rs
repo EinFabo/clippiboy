@@ -13,8 +13,8 @@
 //!
 //! The picture keeps its timestamps in a small MPEG-TS ([`crate::ts`]), so a
 //! stall is a held frame where it happened rather than spread over the whole
-//! file (BUF-6), and a folder finished after a crash plays at its real speed
-//! (REC-6). An encoder with B-frames, whose pictures come out of order, and
+//! file, and a folder finished after a crash plays at its real speed.
+//! An encoder with B-frames, whose pictures come out of order, and
 //! folders written before this version have `video.h264` instead: the raw
 //! elementary stream, spread at one rate (`muxer::timing`).
 //!
@@ -267,7 +267,7 @@ struct AudioSide {
 
 struct TrackState {
     /// Kept for its label: a source renamed during the recording names its
-    /// track as it is called at the stop (REC-11).
+    /// track as it is called at the stop.
     ring: Arc<TrackRing>,
     frames: u64,
 }
@@ -305,7 +305,7 @@ pub struct Recorder {
 /// writer thread are there, the picture's file is not — whether that is a TS
 /// or a raw stream is only known under the ring lock ([`Recorder::attach`]).
 ///
-/// Made before that lock is taken (BUF-3): on a drive that has spun down or a
+/// Made before that lock is taken: on a drive that has spun down or a
 /// network folder the file work takes seconds, and under the lock it stalled
 /// the encoder — a hole at the start of the recording and in the buffer.
 ///
@@ -1204,8 +1204,8 @@ fn count_frames(video: &Path) -> Option<u64> {
 /// lasts in microseconds — what the sound is cut to.
 ///
 /// A [`VIDEO_TS`] brings its own times. Its span is the one a clean stop wrote
-/// down, or after a crash the one between its first and last timestamp
-/// (REC-6) — no longer the nominal rate, which ran the picture ahead of its
+/// down, or after a crash the one between its first and last timestamp —
+/// no longer the nominal rate, which ran the picture ahead of its
 /// sound by every frame lost. A [`VIDEO_FILE`] is spread as it always was.
 fn recorded_video(dir: &Path, meta: &Meta) -> Result<(muxer::VideoInput, u64), String> {
     let fps = meta.fps.max(1);
@@ -1430,7 +1430,7 @@ mod tests {
         ));
         std::fs::remove_file(dir.join(VIDEO_FILE)).unwrap();
         assert!(is_empty_leftover(&dir, &Meta::default()), "no video at all");
-        // BUF-3: a crash between preparing a recording and attaching it
+        // A crash between preparing a recording and attaching it
         // leaves its description and no picture.
         let prepared = Recorder::prepare(
             &dir,
@@ -1486,7 +1486,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// REC-6: a leftover that wrote its picture as MPEG-TS is told apart
+    /// A leftover that wrote its picture as MPEG-TS is told apart
     /// from an empty one by that file, with no `video.h264` beside it.
     #[test]
     fn an_empty_timestamped_leftover_is_recognised() {
@@ -1510,7 +1510,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// Final review I-1: a recording is deleted when it counts as empty, so
+    /// A recording is deleted when it counts as empty, so
     /// a file that only looks frameless at its head — zeros a power loss left
     /// there, a read that fails — must not count.
     #[test]
@@ -1562,7 +1562,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// BUF-6: a recording keeps the time of every frame.
+    /// A recording keeps the time of every frame.
     #[test]
     fn a_recording_keeps_the_times_of_its_frames() {
         let dir = scratch("ts");
@@ -1579,7 +1579,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// BUF-3: the folder and its description are made before the ring is
+    /// The folder and its description are made before the ring is
     /// locked; the picture's file waits for the attach, which alone knows
     /// whether it is a TS or a raw stream.
     #[test]
@@ -1633,7 +1633,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// BUF-3: a start refused under the lock (already recording, no keyframe)
+    /// A start refused under the lock (already recording, no keyframe)
     /// leaves no folder for the next start to pick up.
     #[test]
     fn a_discarded_preparation_leaves_no_folder() {
@@ -1666,7 +1666,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// REC-1 together with BUF-6: a gap is taken out of the written times.
+    /// A gap is taken out of the written times.
     #[test]
     fn a_closed_gap_is_taken_out_of_the_written_times() {
         let dir = scratch("tsgap");
@@ -1685,7 +1685,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// BUF-6: SPS/PPS are no frame of their own. They ride in front of the
+    /// SPS/PPS are no frame of their own. They ride in front of the
     /// first one, so the times stay one per picture.
     #[test]
     fn the_sequence_header_rides_in_front_of_the_first_frame() {
@@ -1709,7 +1709,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// BUF-6: an encoder with B-frames sends its pictures out of order, and
+    /// An encoder with B-frames sends its pictures out of order, and
     /// the TS carries no DTS. Such a recording stays a raw stream.
     #[test]
     fn a_reordering_encoder_records_raw() {
@@ -1730,7 +1730,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// Review Focus: a folder from the version before finalizes as it always did.
+    /// A folder from the version before finalizes as it always did.
     #[test]
     fn a_folder_from_before_the_update_still_finalizes_raw() {
         let dir = scratch("old");
@@ -1749,7 +1749,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// REC-6: a recording that never stopped cleanly has no span in its
+    /// A recording that never stopped cleanly has no span in its
     /// description. It is read off the file's timestamps instead of assumed
     /// from the nominal rate.
     #[test]
@@ -1881,7 +1881,7 @@ mod tests {
         Arc::new(TrackRing::new(id.into(), id.into(), 5))
     }
 
-    /// REC-11: a source renamed during the recording names its track as it is
+    /// A source renamed during the recording names its track as it is
     /// called at the stop, not as it was called when the track was opened.
     #[test]
     fn a_track_renamed_mid_recording_carries_its_new_label() {
@@ -2007,7 +2007,7 @@ mod tests {
         std::fs::write(path, raw).unwrap();
     }
 
-    /// REC-1: ten minutes asleep in the middle. The picture's jump is written down
+    /// Ten minutes asleep in the middle. The picture's jump is written down
     /// and taken out of the span, instead of stretching the whole recording.
     #[test]
     fn a_sleep_in_the_picture_is_a_gap_not_part_of_the_span() {
@@ -2039,7 +2039,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// REC-1: a stall the encoder or the pacer recovers from is no sleep. It
+    /// A stall the encoder or the pacer recovers from is no sleep. It
     /// stays in the span, as `muxer::timing` expects.
     #[test]
     fn a_stall_shorter_than_two_seconds_is_not_a_gap() {
@@ -2061,7 +2061,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// REC-1: the mixer's gap is counted, not written. Eight hours asleep used to
+    /// The mixer's gap is counted, not written. Eight hours asleep used to
     /// be 5.5 GB of zeros per track.
     #[test]
     fn a_sleep_writes_no_zeros() {
@@ -2095,7 +2095,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// REC-1: a source that turns up after the wake is held to the timeline
+    /// A source that turns up after the wake is held to the timeline
     /// on file, which the sleep is not part of.
     #[test]
     fn a_source_joining_after_a_sleep_gets_only_the_silence_it_missed() {
@@ -2126,7 +2126,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// REC-1, Review Focus: the mixer's gap and the picture's gap never line up to
+    /// The mixer's gap and the picture's gap never line up to
     /// the frame (mixer lag, pacer skip). The seam costs a few zeros and never a shift.
     #[test]
     // `&[40..90]` is a list of one gap, not the numbers in it.
@@ -2138,7 +2138,7 @@ mod tests {
         );
     }
 
-    /// REC-1: the other cases, in frames on the recording's timeline.
+    /// The other cases, in frames on the recording's timeline.
     #[test]
     // `&[40..90]` is a list of one gap, not the numbers in it.
     #[allow(clippy::single_range_in_vec_init)]
@@ -2158,7 +2158,7 @@ mod tests {
         );
     }
 
-    /// REC-1: the seam edits above, done to a file. What comes out is as long
+    /// The seam edits above, done to a file. What comes out is as long
     /// as the picture, and the sound after the seam is the sound after the wake.
     #[test]
     #[allow(clippy::single_range_in_vec_init)] // one gap each, as above
@@ -2212,7 +2212,7 @@ mod tests {
         (dir, meta)
     }
 
-    /// REC-1: a recording that slept between its two seconds keeps both of
+    /// A recording that slept between its two seconds keeps both of
     /// them, the second where it belongs — the sound after the wake is not
     /// cut off as running past the picture.
     #[test]
@@ -2226,7 +2226,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// REC-1: a stop whose ffmpeg failed keeps the folder, and the next try
+    /// A stop whose ffmpeg failed keeps the folder, and the next try
     /// prepares the tracks again. A track that is cut already is not cut a
     /// second time — that would throw away sound after the seam.
     #[test]

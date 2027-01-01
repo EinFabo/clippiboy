@@ -24,12 +24,12 @@ useShare.subscribe(noteNow);
 noteNow();
 
 /**
- * Clips, die ein Freund schicken will — oben in der Konsole, zum Annehmen im
- * Spiel. Das Banner darüber kann niemand anklicken (es lässt jeden Klick ans
- * Spiel durch); es sagt nur, dass die Antwort hier liegt.
+ * Clips a friend wants to send — at the top of the console, to accept in the
+ * game. Nobody can click the banner (it lets every click through to the game);
+ * it only says that the answer lies here.
  *
- * Kostet kein eigenes Backend: `share-state` geht an jedes Fenster, und der
- * Store in `lib/share.ts` hört in diesem hier genauso zu wie im Hauptfenster.
+ * Needs no backend of its own: `share-state` goes to every window, and the
+ * store in `lib/share.ts` listens in this one just as in the main window.
  */
 export function Offers({ onError }: { onError: (text: string) => void }) {
   const transfers = useShare((s) => s.transfers);

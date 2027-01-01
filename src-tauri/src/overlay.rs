@@ -35,22 +35,22 @@ const MARGIN: f64 = 24.0;
 /// game covered as well. Waking up costs frames, and a banner that runs for two
 /// seconds can be over before the first one arrives; that is why it used to
 /// appear only sometimes. The three switches keep the drawing going. wry's
-/// default list has to be carried along, otherwise the mini menu and SmartScreen
-/// come back with it.
+/// default list has to be carried along, otherwise the mini menu and
+/// SmartScreen come back with it.
 ///
-/// Dazu `--disable-gpu`: alles, was über dem Spiel steht, zeichnet auf der CPU.
-/// Ein Spiel ohne FPS-Grenze hat bei der GPU immer ein paar Bilder in der
-/// Schlange, und jeder Auftrag von WebView2 reiht sich dahinter ein, ganz gleich
-/// wie klein — Konsole und Player ruckelten, sobald das Spiel die Karte ganz
-/// auslastete, und liefen glatt mit FPS-Grenze. Eine höhere Scheduler-Klasse für
-/// den GPU-Prozess (*High*) half nur ab und an, *Realtime* verlangt Adminrechte.
-/// Ohne GPU rastert Chromium mit WARP; auf die Karte kommt nur noch das
-/// Zusammensetzen durch den DWM, und das läuft ohnehin vorn. Die Clips sind
-/// H.264, das dekodiert Chromium auch ohne GPU.
+/// On top of that `--disable-gpu`: everything that stands over the game draws
+/// on the CPU. A game without an fps cap always has a few frames queued at the
+/// GPU, and every job of WebView2 lines up behind them, however small — console
+/// and player stuttered as soon as the game used the whole card, and ran
+/// smoothly with a cap. A higher scheduler class for the GPU process (*High*)
+/// helped only now and then, *Realtime* needs administrator rights. Without a
+/// GPU, Chromium rasterises with WARP; only the DWM's compositing still reaches
+/// the card, and that runs at the front anyway. The clips are H.264, which
+/// Chromium also decodes without a GPU.
 ///
-/// Das Hauptfenster behält die GPU und darum seine eigenen Argumente in
-/// `tauri.conf.json`. Webviews mit verschiedenen Argumenten brauchen getrennte
-/// Datenordner, sonst startet die zweite nicht — siehe `DATA_DIR`.
+/// The main window keeps the GPU and therefore its own arguments in
+/// `tauri.conf.json`. Webviews with different arguments need separate data
+/// folders, or the second one does not start — see `DATA_DIR`.
 pub(crate) const BROWSER_ARGS: &str = concat!(
     "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,CalculateNativeWinOcclusion",
     " --disable-backgrounding-occluded-windows",
@@ -58,10 +58,9 @@ pub(crate) const BROWSER_ARGS: &str = concat!(
     " --disable-gpu",
 );
 
-/// Der Datenordner von Banner und Konsole, neben dem `EBWebView` des
-/// Hauptfensters. Beide teilen sich damit einen Browser-Prozess, der keine GPU
-/// anfasst. Keins der Fenster legt etwas im Browser-Speicher ab, getrennt geht
-/// also nichts verloren.
+/// The data folder of banner and console, beside the main window's `EBWebView`.
+/// The two share one browser process that touches no GPU. Neither window keeps
+/// anything in browser storage, so nothing is lost by the split.
 pub(crate) fn data_dir(app: &tauri::AppHandle) -> Option<std::path::PathBuf> {
     app.path()
         .app_local_data_dir()

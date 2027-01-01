@@ -59,7 +59,7 @@ pub(crate) const AUDIO_SLACK_SECONDS: u32 = 10;
 /// A clip as long as the buffer starts on the keyframe before
 /// `newest − buffer_seconds`, up to one keyframe interval earlier; a ring of
 /// only the buffer's length had already let that start go, and the clip began
-/// mute (BUF-1). The interval comes from the config unchecked: it counts as 1
+/// mute. The interval comes from the config unchecked: it counts as 1
 /// to 10 seconds (the settings offer 1, 2 and 4), and the sum saturates.
 pub(crate) fn ring_seconds(buffer_seconds: u32, keyframe_seconds: u32) -> u32 {
     buffer_seconds
@@ -85,7 +85,7 @@ fn ts_jump_limit_us(keyframe_seconds: u32) -> i64 {
 }
 
 /// The game's packet ring. A step longer than a clip keeps as a held frame is
-/// a break in time: the ring drops what lies before it (BUF-5). That limit is
+/// a break in time: the ring drops what lies before it. That limit is
 /// the clip's own ([`ts_jump_limit_us`]), so every hole the ring keeps goes
 /// out with its timestamps and the sound stays with the picture across it.
 fn game_ring(buffer_seconds: u32, buffer_bytes: u64, keyframe_seconds: u32) -> ReplayBuffer {
@@ -126,7 +126,7 @@ pub const MIX_WAIT: Duration = Duration::from_millis(150);
 ///
 /// A save cuts its audio to end where the video ends, and the mixer runs 80 ms
 /// behind the present. Read straight away, the last few dozen milliseconds of
-/// every clip were the zeros of a window not mixed yet (BUF-1).
+/// every clip were the zeros of a window not mixed yet.
 pub struct MixPosition {
     /// `i64::MIN` until the first window is mixed.
     until_100ns: AtomicI64,
@@ -1054,7 +1054,7 @@ mod win {
             Err(err) => {
                 // The clock is already running. Left alone it ran on detached,
                 // kept the encoder and `Shared` alive and encoded the last
-                // frame forever (BUF-10). Same order as `stop`.
+                // frame forever. Same order as `stop`.
                 latest.stop();
                 let _ = pacer.join();
                 drop(capture);
@@ -1102,9 +1102,9 @@ const MAX_WINDOW_100NS: i64 = crate::buffer::DISCONTINUITY_US * 10;
 /// A window's end is worked out from the frames mixed in total, not added up
 /// window by window: 10 ms of audio is not a whole number of 100 ns ticks, and
 /// rounding every window lost a third of a tick each time — about 10 ms an
-/// hour, which a recording carried into the file (AUD-6). The ring trims count
+/// hour, which a recording carried into the file. The ring trims count
 /// the same way ([`TrackInner::start_100ns`]), so the two still cancel where
-/// a track is silent (AUD-V1).
+/// a track is silent.
 struct MixClock {
     origin_100ns: i64,
     frames: u64,
@@ -1148,7 +1148,7 @@ fn mix_loop(shared: Arc<Shared>, stop: Arc<AtomicBool>) {
     let mut scratch: Vec<i16> = Vec::new();
     // Each window runs up to the clock, however imprecisely the thread wakes,
     // and its end is counted from the frames mixed in total, so no rounding
-    // builds up either (AUD-6). Started by the first window.
+    // builds up either. Started by the first window.
     let mut clock: Option<MixClock> = None;
 
     while !stop.load(Ordering::Relaxed) {
@@ -1472,7 +1472,7 @@ impl Pipeline {
         // The picture lasts the time its timestamps span, and the audio is cut
         // to the same length. With its own timestamps each frame sits where it
         // was captured, so the two meet everywhere, not only at the ends — a
-        // stall in the middle is a held frame (BUF-6). Otherwise the picture is
+        // stall in the middle is a held frame. Otherwise the picture is
         // spread evenly over that span (`muxer::timing`), which keeps the ends
         // together even when frames were lost or the clock skipped. Counted by
         // frames alone, as once, every lost frame left the audio a frame longer
@@ -1715,7 +1715,7 @@ mod tests {
         );
     }
 
-    /// BUF-1: a clip as long as the buffer starts up to one keyframe interval
+    /// A clip as long as the buffer starts up to one keyframe interval
     /// before `newest − seconds`, and its audio is read only after the video is
     /// written. The ring must still hold that start a second later.
     #[test]
@@ -1737,7 +1737,7 @@ mod tests {
         );
     }
 
-    /// BUF-1: what the slack has to cover.
+    /// What the slack has to cover.
     #[test]
     fn a_ring_covers_the_buffer_a_keyframe_interval_and_ten_seconds() {
         assert_eq!(ring_seconds(120, 2), 132);
@@ -1779,7 +1779,7 @@ mod tests {
         );
     }
 
-    /// Final review I-1: with 4 s keyframes the ring kept holes up to 12 s,
+    /// With 4 s keyframes the ring kept holes up to 12 s,
     /// but a clip keeps its timestamps only up to 8 s. A 9 s freeze went out
     /// spread evenly with sound as long as the frames, and everything after
     /// it played 9 s ahead of its sound. The ring cuts such a hole instead.
@@ -1815,7 +1815,7 @@ mod tests {
         );
     }
 
-    /// Final review: with its own timestamps the audio is as long as the span
+    /// With its own timestamps the audio is as long as the span
     /// they cover, not the span spread evenly over the frames.
     #[test]
     fn a_timestamped_clip_takes_its_audio_length_from_the_span() {
@@ -1832,7 +1832,7 @@ mod tests {
         );
     }
 
-    /// BUF-1, the tail: a save waits for the mixer to pass the clip's end, so the
+    /// A save waits for the mixer to pass the clip's end, so the
     /// last 80 ms the mixer has not reached yet do not come out as zeros.
     #[test]
     fn a_save_waits_for_the_mixer_to_pass_the_clips_end() {
@@ -1850,7 +1850,7 @@ mod tests {
         mixer.join().unwrap();
     }
 
-    /// BUF-1 and Review Focus: a stalled or stopped mixer must not hold up the save.
+    /// A stalled or stopped mixer must not hold up the save.
     #[test]
     fn the_wait_for_a_stalled_mixer_gives_up() {
         let began = std::time::Instant::now();
@@ -1876,7 +1876,7 @@ mod tests {
         );
     }
 
-    /// AUD-6: rounding each window lost a third of a tick per window, about 10 ms
+    /// Rounding each window lost a third of a tick per window, about 10 ms
     /// an hour, and recordings carried it into the file.
     #[test]
     fn the_mixer_clock_does_not_drift_over_an_hour() {
@@ -2035,7 +2035,7 @@ mod tests {
             "microphone track was recreated"
         );
         assert_eq!(second[0].label(), "My mic", "name was not carried over");
-        assert_eq!(second[0].inner.lock().samples.len(), 2, "Ton verloren");
+        assert_eq!(second[0].inner.lock().samples.len(), 2, "sound lost");
     }
 
     /// Muting means "silence from here on", not "the track never existed".

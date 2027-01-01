@@ -14,7 +14,7 @@ pub mod grid;
 #[cfg(windows)]
 pub mod windows;
 
-/// How the camera is opened. Stage 1 found that a sharing reader neither lets
+/// How the camera is opened. A sharing reader neither lets
 /// Discord in nor gets more than YUY2 640×480 from a C920 when alone, so the
 /// facecam controls the camera and picks its format (`pick_native`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

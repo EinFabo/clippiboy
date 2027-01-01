@@ -602,7 +602,7 @@ mod tests {
         }
     }
 
-    /// Final review: a NAS whose clock runs behind stamps a save begun
+    /// A NAS whose clock runs behind stamps a save begun
     /// during the sweep as older than the start.
     #[test]
     fn a_file_from_just_before_the_start_is_left_alone() {

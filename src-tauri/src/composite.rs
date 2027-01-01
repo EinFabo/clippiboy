@@ -429,7 +429,7 @@ pub struct MarkInput {
 
 /// The game's own mark sits in its bottom-left corner: a window that starts
 /// at the left edge keeps it, any other cuts it — then, with the watermark
-/// on, it is drawn again on the 9:16 frame (Open for EinFabo 6 (a)).
+/// on, it is drawn again on the 9:16 frame.
 pub fn mark_redrawn(watermark_on: bool, geometry: &PortraitGeometry) -> bool {
     watermark_on && geometry.game_crop.x > 0
 }

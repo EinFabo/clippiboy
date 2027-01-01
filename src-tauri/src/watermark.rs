@@ -22,7 +22,7 @@ const PICTURE: &[u8] = include_bytes!("../assets/watermark.png");
 pub const OPACITY: f32 = 0.65;
 /// The picture's height as a share of the frame's. The PNG carries some room
 /// for its shadow, so the logo itself ends up near 6 %. (3 % was too small to
-/// read on a phone — EinFabo, 2026-10-05.)
+/// read on a phone.)
 const HEIGHT_SHARE: f32 = 0.07;
 /// Distance to the left and bottom edge, as a share of the frame's height —
 /// of the height for both, so the corner looks the same on an ultrawide.

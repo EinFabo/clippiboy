@@ -532,7 +532,7 @@ pub fn start_recording_and_notify(app: &tauri::AppHandle) {
 /// Nothing shows before the recording is really closed: a second stop while
 /// the first one writes out — a double press, the failure tick — finds none
 /// and returns quietly, instead of sounding an error and taking away the
-/// first one's progress bar (REC-8).
+/// first one's progress bar.
 pub fn stop_recording_and_notify(app: &tauri::AppHandle) -> Result<model::Clip, String> {
     let state = app.state::<AppState>();
     let mut ticket = match state.begin_stop() {
@@ -2097,11 +2097,11 @@ fn window_awake(app: &tauri::AppHandle, label: &str) -> bool {
     window.is_visible().unwrap_or(true) && !window.is_minimized().unwrap_or(false)
 }
 
-/// Wie viel auf dem Clip-Laufwerk frei ist, in den Zustand geschrieben.
+/// How much is free on the clip drive, written into the state.
 ///
-/// Hier und nur hier: der Aufruf kann auf einem getrennten Netzlaufwerk
-/// sekundenlang stehen bleiben, und dieser Faden darf das — der, auf dem
-/// `engine_status` beantwortet wird, nicht (siehe `disk.rs`).
+/// Here and only here: on a disconnected network drive the call can hang for
+/// seconds, and this thread may — the one that answers `engine_status` may not
+/// (see `disk.rs`).
 fn refresh_free_bytes(state: &AppState) {
     let dir = state.config_snapshot().clip_dir;
     let free = disk::free_bytes(std::path::Path::new(&dir)).unwrap_or(0);
@@ -2402,16 +2402,17 @@ fn watch_health(app: &tauri::AppHandle, playing: bool) {
 fn spawn_ui_updates(app: &tauri::AppHandle) {
     let handle = app.clone();
     std::thread::spawn(move || {
-        // Einmal vorweg, sonst stünde die Zeile in der Konsole die ersten zehn
-        // Sekunden ohne den freien Platz da.
+        // Once up front, or the console's line would lack the free space for
+        // the first ten seconds.
         refresh_free_bytes(&handle.state::<AppState>());
         let mut tick: u32 = 0;
-        // Wer zuhört, wird zweimal die Sekunde nachgeschlagen, nicht zwanzigmal:
-        // `window_awake` fragt über den Haupt-Faden und wartet dort auf Antwort.
-        // Zwanzigmal die Sekunde hieße achtzig Wartezeiten, und hängt der
-        // Haupt-Faden gerade an einem Dateidialog, stünden Spielerkennung,
-        // Puffer-Automatik und Bildschirm-Wächter mit ihm. Ein Fenster taucht
-        // nicht schneller auf, als eine halbe Sekunde später Pegel zu schicken.
+        // Who is listening is looked up twice a second, not twenty times:
+        // `window_awake` asks through the main thread and waits there for the
+        // answer. Twenty times a second would mean eighty waits, and with the
+        // main thread held by a file dialog, game detection, the buffer's
+        // automation and the screen watcher would stand still with it. No
+        // window appears so fast that half a second until its first levels
+        // matters.
         let mut watched = false;
         let mut console_watched = false;
         let mut memory_watch = memory::Watch::default();
@@ -2421,17 +2422,16 @@ fn spawn_ui_updates(app: &tauri::AppHandle) {
             let state = handle.state::<AppState>();
             let sources = state.config_snapshot().sources;
             // Only worked out when somebody can see them. Reading the levels is
-            // cheap; the trip into the webview twenty times a second is not, and
-            // the banner never wanted them at all — hence `emit_to` rather than
-            // the broadcast this used to be.
+            // cheap; the trip into the webview twenty times a second is not,
+            // and the banner never wanted them at all — hence `emit_to` rather
+            // than the broadcast this used to be.
             //
-            // Das Ton-Panel der Konsole zeigt dieselben Pegel. Es ist der eine
-            // Ort, an dem man sie mitten im Spiel braucht — und der einzige
-            // Grund, warum der Strom überhaupt ein zweites Ziel bekommt. Er
-            // hängt an der Sichtbarkeit: steht die Konsole nur versteckt herum,
-            // hört ihr niemand zu, und zwanzig Pakete die Sekunde in ein
-            // unsichtbares Fenster sind genau der Aufwand, den `emit_to` hier
-            // vermeiden soll.
+            // The console's audio panel shows the same levels. It is the one
+            // place where they are needed in the middle of a game — and the
+            // only reason the stream has a second target at all. It depends on
+            // visibility: while the console is only hidden, nobody listens, and
+            // twenty packets a second into an invisible window are exactly the
+            // effort `emit_to` is meant to avoid here.
             if tick.is_multiple_of(10) {
                 watched = window_awake(&handle, "main");
                 console_watched = window_awake(&handle, console::LABEL);
@@ -2483,9 +2483,9 @@ fn spawn_ui_updates(app: &tauri::AppHandle) {
                 state
                     .audio
                     .retry_failed(state.config_snapshot().sources, state.game_pid());
-                // Im selben Takt der freie Platz. Er wandert langsam — ein Clip
-                // alle paar Minuten —, und öfter zu fragen hieße, öfter auf
-                // einem Netzlaufwerk stehen zu bleiben.
+                // The free space at the same pace. It moves slowly — a clip
+                // every few minutes —, and asking more often would mean hanging
+                // on a network drive more often.
                 refresh_free_bytes(&state);
                 guard_recording_room(&handle);
                 watch_room(&handle);
@@ -2548,7 +2548,7 @@ fn spawn_ui_updates(app: &tauri::AppHandle) {
                 // The recording cannot write any more — a full disk, most
                 // likely. Stop it while what is there is still whole. Once:
                 // the failure stays set until the stop has closed the
-                // recording, and that can take longer than a second (CORE-13).
+                // recording, and that can take longer than a second.
                 // Free again as soon as no failing recording is left — the
                 // close, not the long write-out after it — so a next one that
                 // fails meanwhile is stopped too.
@@ -2591,8 +2591,8 @@ fn spawn_ui_updates(app: &tauri::AppHandle) {
                 state.vcam.heartbeat(state.camera.shared());
             }
             if tick.is_multiple_of(20) {
-                // Erst messen, dann lesen: die Bildrate ist eine Rate, und das
-                // Intervall dafür darf nur dieser eine Aufrufer verbrauchen.
+                // Measure first, read second: the frame rate is a rate, and
+                // only this one caller may use up the interval for it.
                 state.sample_fps();
                 let status = state.status_snapshot();
                 tray::refresh(&handle, &status);
@@ -3319,7 +3319,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&inside);
     }
 
-    /// CORE-7: the asset protocol reads only folders granted while running —
+    /// The asset protocol reads only folders granted while running —
     /// nothing from `tauri.conf.json`, which handed out all of Videos and a
     /// data folder ClippiBoy never used.
     #[test]

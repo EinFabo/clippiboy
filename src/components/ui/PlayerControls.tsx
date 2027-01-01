@@ -8,28 +8,29 @@ import type { ScrubPhase } from "@/lib/useScrub";
 import type { Trim } from "@/components/ClipEditor";
 
 /**
- * Die Bedienleiste unter einem Video.
+ * The control bar under a video.
  *
- * Sie steht hier und nicht im Player, weil es zwei Player gibt: den in der App
- * (`ClipPlayer`) und den in der Konsole über dem Spiel (`console/Console.tsx`).
- * Der Unterschied zwischen beiden ist der Ausschnitt — über dem Spiel wird nicht
- * geschnitten —, deshalb sind `trim`, `waveform` und `onTrim` freiwillig.
+ * It lives here and not in the player because there are two players: the one in
+ * the app (`ClipPlayer`) and the one in the console over the game
+ * (`console/Console.tsx`). What sets them apart is the trim — nothing is cut
+ * over the game —, so `trim`, `waveform` and `onTrim` are optional.
  */
 
 export { clock };
 
-/** Springt, und bleibt dabei innerhalb der Datei. Vor den Metadaten (Dauer
- *  NaN) nichts: `currentTime = NaN` wirft. */
+/**
+ * Seeks, and stays inside the file while doing so. Before the metadata is there
+ * (duration NaN) it does nothing: `currentTime = NaN` throws.
+ */
 export function jump(element: HTMLVideoElement, seconds: number) {
   const to = seekTarget(seconds, element.duration);
   if (to !== null) element.currentTime = to;
 }
 
 /**
- * Eines der beiden Zeichen auf dem Play-Knopf. Das gehende schrumpft und dreht
- * sich weg, das kommende dreht sich von der anderen Seite herein — 160 ms, also
- * überlappen sie sich und es liest sich als ein Zeichen, das es sich anders
- * überlegt.
+ * One of the two signs on the play button. The one leaving shrinks and turns
+ * away, the one coming turns in from the other side — 160 ms, so they overlap
+ * and read as one sign changing its mind.
  */
 export function PlayGlyph({
   shown,
@@ -57,7 +58,7 @@ export function PlayGlyph({
   );
 }
 
-/** Der weiße runde Knopf, der zwischen Play und Pause wechselt. */
+/** The white round button that switches between play and pause. */
 export function PlayButton({
   playing,
   disabled,
@@ -67,9 +68,11 @@ export function PlayButton({
   playing: boolean;
   disabled?: boolean;
   onClick: () => void;
-  /** `sm` ist der Knopf in der Konsole, wo die Leiste in der Karte sitzt. Ein
-      `className` wäre hier falsch: `cn` hängt nur aneinander, zwei Tailwind-
-      Größen nebeneinander entscheidet dann die Reihenfolge im Stylesheet. */
+  /**
+   * `sm` is the button in the console, where the bar sits inside the card. A
+   * `className` would be wrong here: `cn` only joins, and with two Tailwind
+   * sizes side by side the order in the stylesheet decides.
+   */
   size?: "lg" | "sm";
 }) {
   return (
@@ -83,9 +86,8 @@ export function PlayButton({
         size === "lg" ? "h-11 w-11" : "h-9 w-9",
       )}
     >
-      {/* Beide Zeichen bleiben stehen und übergeben aneinander. Die Elemente zu
-          tauschen ließe den Knopf genau dann blinken, wenn das Auge auf ihm
-          liegt. */}
+      {/* Both signs stay and hand over to each other. Swapping the elements
+         would make the button blink exactly when the eye is on it. */}
       <PlayGlyph shown={playing}>
         <svg viewBox="0 0 24 24" className="h-4 w-4" fill="currentColor">
           <rect x="6.5" y="5" width="3.6" height="14" rx="1.2" />
@@ -113,15 +115,19 @@ export function Scrubber({
   onTrim,
 }: {
   progress: number;
-  /** Balken und Griff. Während des Abspielens schreibt die Bildschleife des
-      Players direkt hinein, statt ein Rendern auszulösen. */
+  /**
+   * Bar and handle. During playback the player's frame loop writes straight
+   * into them instead of causing a render.
+   */
   fillRef: React.RefObject<HTMLDivElement | null>;
   knobRef: React.RefObject<HTMLDivElement | null>;
   duration: number;
-  /** Ohne Ausschnitt bleiben Schleier und Griffe weg — so benutzt die Konsole
-      dieselbe Leiste. */
+  /**
+   * Without a trim, veil and handles are left out — that is how the console
+   * uses the same bar.
+   */
   trim?: Trim;
-  /** Bild der Tonspur; fehlt, solange ffmpeg noch zeichnet. */
+  /** The picture of the audio; missing while ffmpeg is still drawing it. */
   waveform?: string;
   /** The clip's markers, in seconds — ticks that seek there. */
   marks?: number[];
@@ -174,7 +180,7 @@ export function Scrubber({
     window.addEventListener("blur", up);
   };
 
-  /** Einen der beiden Griffe ziehen. */
+  /** Drag one of the two handles. */
   const drag = (which: "start" | "end") => (event: React.PointerEvent) => {
     event.preventDefault();
     event.stopPropagation();
@@ -182,12 +188,13 @@ export function Scrubber({
     const box = bar.current?.getBoundingClientRect();
     if (!box) return;
     setDragging(which);
-    // Festgehalten, damit das Loslassen auch außerhalb des Fensters ankommt.
+    // Captured, so that letting go arrives outside the window too.
     const handle = event.currentTarget as HTMLElement;
     try {
       handle.setPointerCapture(event.pointerId);
     } catch {
-      // Ein Zeiger, der schon weg ist: das Ende kommt dann über die Fälle unten.
+      // A pointer that is already gone: the end then comes through the cases
+      // below.
     }
 
     const move = (moved: PointerEvent) => {
@@ -204,9 +211,9 @@ export function Scrubber({
         ),
       );
     };
-    // Loslassen, ein abgebrochener Zeiger (Alt+Tab, Sperrbildschirm) und ein
-    // Fenster, das den Fokus verliert, enden gleich — sonst folgte der Griff
-    // danach der Maus ohne gedrückte Taste.
+    // Letting go, a cancelled pointer (Alt+Tab, lock screen) and a window
+    // losing focus all end the same way — otherwise the handle would follow the
+    // mouse afterwards without a button pressed.
     const ends = ["pointerup", "pointercancel", "lostpointercapture"] as const;
     const up = () => {
       setDragging(null);
@@ -234,8 +241,8 @@ export function Scrubber({
         duration === 0 && "pointer-events-none opacity-40",
       )}
     >
-      {/* Die Tonspur als Bild: man sieht, wo etwas passiert, bevor man danach
-          hört. */}
+      {/* The audio as a picture: where something happens can be seen before
+         it is listened for. */}
       {waveform && (
         <div
           className="pointer-events-none absolute inset-x-0 inset-y-1 rounded-[3px] opacity-40"
@@ -248,8 +255,8 @@ export function Scrubber({
       )}
 
       <div className="absolute inset-x-0 top-1/2 h-1 -translate-y-1/2 rounded-pill bg-white/15">
-        {/* Kein Übergang auf der Breite: er arbeitete gegen die Bildschleife und
-            ließ die Bewegung wieder stocken. */}
+        {/* No transition on the width: it would work against the frame loop
+           and make the movement stutter again. */}
         <div
           ref={fillRef}
           className="h-full rounded-pill bg-accent-bright"
@@ -280,7 +287,7 @@ export function Scrubber({
 
       {trim && onTrim && (
         <>
-          {/* Was wegfällt, liegt hinter einem Schleier. */}
+          {/* What gets cut off lies behind a veil. */}
           <div
             className="pointer-events-none absolute inset-y-0 left-0 rounded-l-pill bg-black/55"
             style={{ width: `${percent(trim.start)}%` }}
@@ -325,7 +332,7 @@ function TrimHandle({
 }: {
   at: number;
   label: string;
-  /** Die Stelle beim Ziehen zeigen — sonst schneidet man nach Gefühl. */
+  /** Show the position while dragging — otherwise cutting is guesswork. */
   time: string | null;
   onDrag: (event: React.PointerEvent) => void;
 }) {
@@ -334,8 +341,8 @@ function TrimHandle({
       aria-label={`${label} of the selection`}
       onPointerDown={onDrag}
       onClick={(event) => event.stopPropagation()}
-      // Die Trefferfläche ist so hoch wie der Balken; sichtbar ist nur der Griff
-      // in der Mitte. Ein 5-Pixel-Ziel trifft niemand zweimal.
+      // The hit area is as tall as the bar; only the handle in the middle is
+      // visible. Nobody hits a 5-pixel target twice.
       className="group/handle absolute inset-y-0 w-6 -translate-x-1/2 cursor-ew-resize"
       style={{ left: `${at}%` }}
     >

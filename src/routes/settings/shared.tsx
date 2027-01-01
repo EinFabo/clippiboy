@@ -23,14 +23,13 @@ export const FOLLOW = "follow";
 export const UNKNOWN = "unknown";
 
 /**
- * Welcher Eintrag im Bildschirm-Dropdown steht.
+ * Which entry the screen dropdown shows.
  *
- * Genauso gesucht, wie der Kern sucht: erst die Identität des Panels, dann der
- * Gerätename. `\\.\DISPLAYn` kann nach einem Neustart einen anderen Schirm
- * meinen, und dann zeigte das Dropdown etwas, das gar nicht in Gebrauch war.
- * `unplugged` heißt: gewählt ist etwas, das nicht angeschlossen ist — ohne den
- * Hinweis zeigte das Dropdown still seinen ersten Eintrag, während der Kern auf
- * den primären Schirm zurückfällt.
+ * Looked up just as the core does it: first the panel's identity, then the
+ * device name. `\\.\DISPLAYn` can mean another screen after a restart, and then
+ * the dropdown showed something that was not in use at all. `unplugged` means:
+ * what was chosen is not connected — without the hint the dropdown would
+ * quietly show its first entry while the core falls back to the primary screen.
  */
 export function screenChoice(
   monitors: CaptureTarget[],

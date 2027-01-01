@@ -30,7 +30,7 @@ pub const ORDER_SHOWN: u32 = 8;
 /// time that passed: three keyframe intervals, and at least a second. A hang
 /// up to this long stays in the clip as a held frame, in sync with its sound
 /// (`muxer::keeps_timestamps`); a longer one is a break the ring is meant to
-/// cut (BUF-5), not something to play back. The game ring caps it further at
+/// cut, not something to play back. The game ring caps it further at
 /// what ffmpeg leaves alone in a TS (`pipeline::ts_jump_limit_us`).
 pub fn jump_limit_us(keyframe_seconds: u32) -> i64 {
     (3 * keyframe_seconds as i64 * 1_000_000).max(1_000_000)
@@ -80,7 +80,7 @@ pub struct ReplayBuffer {
     /// sure `reorders` is of a "no".
     video_seen: u32,
     /// A step forward between neighbouring packets longer than this is a
-    /// break in time (BUF-5), not a stall: the PC slept with the buffer
+    /// break in time, not a stall: the PC slept with the buffer
     /// running. `i64::MAX`, the default, never sees one.
     jump_us: i64,
     /// Sequence number of the first packet after the latest break in time,
@@ -195,7 +195,7 @@ impl ReplayBuffer {
     }
 
     /// The safety valve for a stream that flags its first keyframe and none
-    /// after (BUF-4): the loop above needs a second one to cut at, the floor
+    /// after: the loop above needs a second one to cut at, the floor
     /// below needs none, so with exactly one the ring would ignore both limits
     /// until the machine gives out.
     ///
@@ -633,7 +633,7 @@ mod tests {
         assert!(buf.order_known() && !buf.reorders());
     }
 
-    /// Review Focus, BUF-6: an encoder with B-frames hands out pictures
+    /// An encoder with B-frames hands out pictures
     /// behind the newest one. A recording then cannot keep its timestamps (the
     /// TS carries no DTS), so the ring says so; a clear starts afresh.
     #[test]
@@ -729,7 +729,7 @@ mod tests {
         assert_eq!(old[0].pts_us, range[0].pts_us);
     }
 
-    /// Review Focus, BUF-4: an encoder that flags its first keyframe and none
+    /// An encoder that flags its first keyframe and none
     /// after. The trim needs a second keyframe, the floor needs none, so with
     /// exactly one the ring used to grow until the allocation failed.
     #[test]
@@ -755,7 +755,7 @@ mod tests {
         assert!(front.keyframe && front.pts_us == 0);
     }
 
-    /// Review Focus, BUF-5: the PC slept with the buffer running. The pts jump
+    /// The PC slept with the buffer running. The pts jump
     /// by the sleep, and a clip that reaches back over it comes out silent and
     /// hours long. Everything before the jump goes at the first keyframe after.
     #[test]

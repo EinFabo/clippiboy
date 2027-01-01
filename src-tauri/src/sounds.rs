@@ -1,7 +1,7 @@
 //! The notification sounds: a short tone when a clip is saved, a recording
 //! starts, a friend comes online.
 //!
-//! Chosen in the sound lab and rendered once to WAV (`scripts/render-sounds.cjs`);
+//! Rendered once to WAV (`scripts/render-sounds.cjs`);
 //! they ship inside the binary. Played from here rather than from a web view so
 //! they sound with the window in the tray, and through `PlaySound`: one call,
 //! nothing to set up, and a new sound simply takes over from one still ringing —

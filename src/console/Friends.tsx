@@ -15,12 +15,12 @@ import type { Clip, FriendPresence, FriendUser } from "@/lib/types";
 import { IconClock, IconClips, IconClose, IconSend, IconSpeaker, IconSpeakerOff } from "@/components/icons";
 
 /**
- * Die Freunde in der Konsole — c01 und c05 aus dem Freunde-Labor: oben offene
- * Anfragen zum Annehmen direkt im Spiel, darunter wer spielt, dann wer nur
- * online ist. Wer offline ist, steht eingeklappt darunter.
+ * The friends in the console: at the top open requests to accept right in the
+ * game, below them who is playing, then who is only online. Who is offline
+ * stands folded below.
  *
- * Kein eigener Kanal: `friends-state` geht an jedes Fenster, und der Store in
- * `lib/friends.ts` hört hier genauso zu wie im Hauptfenster.
+ * No channel of its own: `friends-state` goes to every window, and the store in
+ * `lib/friends.ts` listens here just as in the main window.
  */
 export function FriendsPanel({
   latest,
@@ -238,9 +238,9 @@ function Row({
 }
 
 /**
- * Über einer Clip-Kachel: an wen soll er gehen? Wer online und nicht
- * beschäftigt ist zuerst; darunter die anderen — for them it waits in the
- * outbox and leaves this PC once they are back.
+ * Over a clip tile: who should get it? Whoever is online and not busy comes
+ * first; the others below — for them it waits in the outbox and leaves this PC
+ * once they are back.
  */
 export function SendTo({ clip, onSend, onClose }: { clip: Clip; onSend: (clip: Clip, friend: FriendUser) => void; onClose: () => void }) {
   const { signedIn, lists, presence, lastSeen } = useFriends();

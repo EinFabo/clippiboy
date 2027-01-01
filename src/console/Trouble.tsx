@@ -5,33 +5,38 @@ import { sameRecord } from "@/lib/same";
 import type { AudioSource, EngineStatus } from "@/lib/types";
 
 /**
- * Der Warnstreifen über dem Dock — Vorschlag k02 aus dem Konsolen-Labor.
+ * The warning strip above the dock.
  *
- * Die häufigste Beschwerde über Aufnahmewerkzeuge ist nicht, dass etwas
- * schiefgeht, sondern dass es still schiefgeht: gedrückt, nichts passiert. Oder
- * der Clip liegt da und das Mikrofon ist eine Stunde lang nicht darin gewesen.
- * Das Hauptfenster sagt das alles längst (`SourceTrouble`, die Warnkarte im
- * Dashboard) — nur sieht es niemand, der gerade spielt.
+ * The most common complaint about recording tools is not that something goes
+ * wrong but that it goes wrong silently: pressed, nothing happens. Or the clip
+ * is there and the microphone has not been in it for an hour. The main window
+ * has long said all of that (`SourceTrouble`, the warning card on the
+ * dashboard) — only nobody who is playing sees it.
  *
- * Kostet kein Backend: `audio-errors` und `audio-warnings` gehen an **jedes**
- * Fenster (`lib.rs:868/880`), und der falsche Bildschirm steht als
- * `screenFallback` schon im Status.
+ * Needs no backend: `audio-errors` and `audio-warnings` go to **every** window,
+ * and the wrong screen is already in the status as `screenFallback`.
  */
 
 export interface Trouble {
-  /** Rot statt Gelb: hier fehlt etwas im Clip, es ist nicht nur ungewöhnlich. */
+  /**
+   * Red instead of yellow: something is missing in the clip here, it is not
+   * just unusual.
+   */
   severe: boolean;
   text: string;
 }
 
-/** Wie viele Zeilen der Streifen höchstens trägt. Darüber wird er zur Wand, und
- *  eine Wand über dem Spiel liest niemand. Die Zahl steht auch in console.css
- *  (`--warn-lift`), weil die Notiz über dem Streifen Platz braucht. */
+/**
+ * How many lines the strip holds at most. Beyond that it becomes a wall, and
+ * nobody reads a wall over a game. The number is in console.css too
+ * (`--warn-lift`), because the note above the strip needs room.
+ */
 export const TROUBLE_LINES = 3;
 
-/** Hört auf die beiden Meldungskanäle des Kerns. Eigener Haken und nicht im
- *  großen `useEffect` der Konsole: die beiden gehören zusammen und sonst
- *  nirgendwo hin. */
+/**
+ * Listens to the core's two notice channels. A hook of its own and not part of
+ * the console's big `useEffect`: the two belong together and nowhere else.
+ */
 export function useAudioTrouble() {
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [warnings, setWarnings] = useState<Record<string, string>>({});
@@ -55,10 +60,10 @@ export function useAudioTrouble() {
 }
 
 /**
- * Was gerade schiefläuft, als Liste — das Schlimmste zuerst.
+ * What is going wrong right now, as a list — the worst first.
  *
- * Eine reine Funktion, damit die Reihenfolge und die Sätze an einer Stelle
- * stehen und nicht im Markup verteilt sind.
+ * A pure function, so that the order and the sentences are in one place and not
+ * spread over the markup.
  */
 export function troubles({
   status,
@@ -71,17 +76,18 @@ export function troubles({
   sources: AudioSource[];
   errors: Record<string, string>;
   warnings: Record<string, string>;
-  /** Verworfene Bilder in der letzten Minute — aus dem Verlauf (`useTrend`).
-   *  Der Zählerstand aus dem Status taugt dafür nicht: der steht auch dann noch
-   *  auf zwölf, wenn die zwölf vor einer Stunde ausgefallen sind. */
+  /**
+   * Frames dropped in the last minute — from the history (`useTrend`). The
+   * counter in the status is no use for that: it still says twelve when the
+   * twelve were lost an hour ago.
+   */
   droppedRecently: number;
 }): Trouble[] {
   const out: Trouble[] = [];
   const { broken, odd } = sourceTrouble(sources, errors, warnings);
 
-  // Eine Quelle, deren Strom gar nicht erst anläuft. Die Spur wird trotzdem
-  // geschrieben und ist dann still — das merkt man beim Anschauen, also Stunden
-  // zu spät.
+  // A source whose stream does not even start. The track is written all the
+  // same and is then silent — which is noticed while watching, hours too late.
   for (const source of broken) {
     out.push({
       severe: true,
@@ -96,9 +102,9 @@ export function troubles({
     });
   }
 
-  // Quellen, die laufen, aber nicht das aufnehmen, was ihr Name verspricht. Der
-  // Satz kommt vom Kern und schließt an den Namen an — genauso setzt ihn das
-  // Hauptfenster zusammen (`SourceTrouble`).
+  // Sources that run but do not record what their name promises. The sentence
+  // comes from the core and follows on from the name — the main window puts it
+  // together the same way (`SourceTrouble`).
   for (const source of odd) {
     out.push({ severe: false, text: `${source.label} ${warnings[source.id]}` });
   }
@@ -113,27 +119,29 @@ export function troubles({
   return out;
 }
 
-/** Der Streifen selbst. Er steht direkt über dem Dock und geht dessen Weg mit —
- *  siehe `.cb-warn` in console.css. */
+/**
+ * The strip itself. It stands right above the dock and goes where the dock goes
+ * — see `.cb-warn` in console.css.
+ */
 export function TroubleStrip({ list }: { list: Trouble[] }) {
   if (list.length === 0) return null;
-  // Passt nicht alles, macht die letzte Zeile die Sammelmeldung — der Streifen
-  // wird also nie höher als `TROUBLE_LINES`, egal wie viel schiefgeht.
+  // If not everything fits, the last line sums up the rest — so the strip never
+  // gets taller than `TROUBLE_LINES`, however much goes wrong.
   const rest = list.length > TROUBLE_LINES ? list.length - (TROUBLE_LINES - 1) : 0;
   const shown = list.slice(0, rest > 0 ? TROUBLE_LINES - 1 : TROUBLE_LINES);
   return (
-    // Gelesen, nicht bedient: der Klick darauf soll dasselbe heißen wie der
-    // Klick daneben — die Konsole zu. Dieselbe Regel wie bei der Hilfszeile
-    // unter dem Dock.
+    // Read, not operated: a click on it should mean the same as a click beside
+    // it — close the console. The same rule as for the help line under the
+    // dock.
     <div
       className="cb-warn pointer-events-none"
       data-severe={list.some((t) => t.severe)}
       role="status"
     >
       {shown.map((trouble, i) => (
-        // Der Index als Schlüssel: die Animation sitzt auf dem Streifen und
-        // nicht auf den Zeilen, es hängt also nichts daran, ob React eine
-        // Zeile wiedererkennt — und zwei Quellen dürfen gleich heißen.
+        // The index as the key: the animation sits on the strip and not on the
+        // lines, so nothing depends on React recognising a line — and two
+        // sources may have the same name.
         <p key={i} className="cb-warn-line">
           <span aria-hidden="true">{trouble.severe ? "●" : "▲"}</span> {trouble.text}
         </p>

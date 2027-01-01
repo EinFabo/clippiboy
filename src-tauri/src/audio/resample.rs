@@ -1,7 +1,7 @@
 //! One linear resampler to 48 kHz stereo for every packet of a device, sounding
 //! or silent. It carries its phase and the last frame across packets, so no
-//! fraction of a frame is lost at a packet edge (AUD-7) and the zeros of a
-//! SILENT packet take exactly the time their frames last (AUD-V2).
+//! fraction of a frame is lost at a packet edge and the zeros of a
+//! SILENT packet take exactly the time their frames last.
 
 use super::capture::{CHANNELS, SAMPLE_RATE};
 
@@ -75,7 +75,7 @@ mod tests {
     use super::*;
     use crate::audio::ring::SampleRing;
 
-    /// AUD-7: 448-frame packets at 44.1 kHz each lost 0.62 frames (1 270 ppm).
+    /// 448-frame packets at 44.1 kHz each lost 0.62 frames (1 270 ppm).
     #[test]
     fn odd_packets_at_44k_lose_no_fraction_of_a_frame() {
         let mut resampler = Resampler::new(44_100);
@@ -102,7 +102,7 @@ mod tests {
         assert!((out.len() / CHANNELS).abs_diff(48_000) <= 1);
     }
 
-    /// AUD-7: the cut between packets must not be audible or measurable.
+    /// The cut between packets must not be audible or measurable.
     #[test]
     fn a_tone_resampled_in_pieces_matches_it_resampled_whole() {
         let tone: Vec<f32> = (0..44_100)

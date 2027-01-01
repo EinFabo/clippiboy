@@ -212,7 +212,7 @@ pub fn build(request: ClipRequest) -> Result<ClipResult, String> {
     // long buffer at a high bitrate cost its own size in memory a second time,
     // for the whole save.
     //
-    // With their timestamps when they can keep them (BUF-6): spread at one
+    // With their timestamps when they can keep them: spread at one
     // rate, a stall in the middle of the clip was smeared over all of it and
     // pulled picture and sound apart by up to half its length. Otherwise as a
     // raw H.264 elementary stream, as before.
@@ -430,7 +430,7 @@ pub fn largest_step_us(pts_us: &[i64]) -> i64 {
 /// ([`crate::buffer::jump_limit_us`]): a hang of a few seconds is time that
 /// passed and stays in the clip as a held frame, in sync with its sound; a
 /// longer jump (the PC slept) would be minutes of a frozen picture, and keeps
-/// the old path until the ring cuts such snapshots itself (BUF-5).
+/// the old path until the ring cuts such snapshots itself.
 pub fn keeps_timestamps(video_pts_us: &[i64], largest_step_us: i64, jump_limit_us: i64) -> bool {
     video_pts_us.windows(2).all(|pair| pair[0] < pair[1]) && largest_step_us <= jump_limit_us
 }
@@ -1210,7 +1210,7 @@ mod tests {
         assert_eq!(timing.span_us, 30_000_000);
     }
 
-    /// Review Focus: a recording folder from before this change has no largest
+    /// A recording folder from before this change has no largest
     /// step, and keeps the old rule.
     #[test]
     fn a_folder_without_a_largest_step_keeps_the_old_rule() {
@@ -1221,7 +1221,7 @@ mod tests {
         );
     }
 
-    /// BUF-6: a snapshot that can carry its timestamps does, including a 3 s hang,
+    /// A snapshot that can carry its timestamps does, including a 3 s hang,
     /// which used to be spread over the whole clip.
     #[test]
     fn an_ordinary_snapshot_keeps_its_timestamps() {
@@ -1234,7 +1234,7 @@ mod tests {
         assert!(keeps_timestamps(&[0, 16_666, 3_016_666], 3_000_000, limit));
     }
 
-    /// Review Focus: B-frames arrive out of order and keep the raw path.
+    /// B-frames arrive out of order and keep the raw path.
     #[test]
     fn reordered_frames_keep_the_raw_path() {
         assert!(!keeps_timestamps(
@@ -1244,8 +1244,8 @@ mod tests {
         ));
     }
 
-    /// Review Focus: a sleep inside a snapshot keeps today's path, until BUF-5
-    /// (stage 2) cuts such snapshots.
+    /// A sleep inside a snapshot keeps today's path, until the ring
+    /// cuts such snapshots itself.
     #[test]
     fn a_snapshot_across_a_discontinuity_keeps_the_raw_path() {
         assert!(!keeps_timestamps(
@@ -1259,7 +1259,7 @@ mod tests {
         );
     }
 
-    /// BUF-6: a timestamped input is read as MPEG-TS, with no rate.
+    /// A timestamped input is read as MPEG-TS, with no rate.
     #[test]
     fn a_timestamped_input_is_read_without_a_rate() {
         let input = VideoInput::Timestamped("C:/c/x.part.ts".into());

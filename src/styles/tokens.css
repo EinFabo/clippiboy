@@ -72,17 +72,16 @@
   );
   --glass: rgba(26, 26, 31, 0.72);
 
-  /* Die Fläche, die über dem Spiel steht — Banner wie Konsole. Fast deckend,
-     und das mit Absicht: hinter einem durchsichtigen Fenster hat
-     `backdrop-filter` nichts zu filtern als das Fenster selbst, also kommt von
-     dort keine Unschärfe, sondern nur eine graue Scheibe. Die Fläche trägt ihre
-     Lesbarkeit deshalb selbst. Dunkel wie in der Referenz, mit einem Hauch
-     Violett darin statt einem Grau — das Lila steht in der Kante, nicht in der
-     Fläche. */
+  /* The surface that stands over the game — banner and console alike. Almost
+     opaque, and on purpose: behind a transparent window `backdrop-filter`
+     has nothing to filter but the window itself, so no blur comes from
+     there, only a grey pane. So the surface carries its legibility itself.
+     Dark, with a touch of violet in it instead of a grey — the violet is in
+     the edge, not in the surface. */
   --hud-top: rgba(23, 20, 32, 0.96);
   --hud-bottom: rgba(13, 12, 18, 0.97);
   --hud-line: rgb(255 255 255 / 0.1);
-  /* Der helle Strich auf der Oberkante — das Einzige an Violett, was die Fläche
-     selbst abbekommt. */
+  /* The bright stroke on the upper edge — the only violet the surface itself
+     gets. */
   --hud-sheen: color-mix(in oklab, var(--color-accent-bright) 20%, transparent);
 }

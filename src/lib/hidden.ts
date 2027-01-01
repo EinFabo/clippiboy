@@ -1,9 +1,9 @@
 import { listen } from "@tauri-apps/api/event";
 import { inTauri } from "./ipc";
 
-// Der Kern meldet „main-hidden“, wenn das Hauptfenster in den Tray geht — über
-// das ✕, Alt+F4 oder die Taskleiste, alle drei laufen durch `hide_to_tray`.
-// Ein Clip, der dann weiterspielt, tönt aus dem Nichts.
+// The core sends "main-hidden" when the main window goes to the tray — through
+// the ✕, Alt+F4 or the taskbar, all three run through `hide_to_tray`. A clip
+// that plays on then sounds out of nowhere.
 
 let hidden = false;
 const subscribers = new Set<() => void>();
@@ -21,11 +21,11 @@ if (inTauri) {
   void listen("main-hidden", () => {
     hidden = true;
     rest(true);
-    // Die Zusatzspuren folgen der Pause des Videos (`useClipMix`).
+    // The extra tracks follow the video's pause (`useClipMix`).
     for (const video of document.querySelectorAll("video")) video.pause();
     for (const cb of subscribers) cb();
   });
-  // Zurück aus dem Tray kommt das Fenster mit Fokus.
+  // The window comes back from the tray with focus.
   window.addEventListener("focus", () => {
     hidden = false;
     rest(false);

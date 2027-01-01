@@ -570,7 +570,7 @@ mod tests {
 
     #[test]
     fn install_refuses_a_path_outside_program_files() {
-        assert!(install_plan(Path::new(r"C:\Users\user\AppData\Local"), "1.0.0").is_err());
+        assert!(install_plan(Path::new(r"C:\Users\alex\AppData\Local"), "1.0.0").is_err());
         assert!(install_plan(pf(), "../evil").is_err());
     }
 

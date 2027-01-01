@@ -57,9 +57,9 @@ interface Props {
    */
   originOf?: (clipId: string) => DOMRect | null;
   /**
-   * Wo der Clip anfangen soll — die Konsole über dem Spiel reicht die Stelle
-   * mit, an der dort gerade geschaut wurde. Gilt einmal, für den Clip, mit dem
-   * der Player aufgeht.
+   * Where the clip should start — the console over the game passes on the
+   * position being watched there. Good once, for the clip the player opens
+   * with.
    */
   startAt?: number;
 }
@@ -277,12 +277,13 @@ export function ClipPlayer({
   /** A save failed: the file is unchanged, so the trim stays as the user left it. */
   const keepTrim = useRef(false);
   /**
-   * Die übergebene Startzeit, einmal zu verbrauchen. Ohne das Aufbrauchen
-   * spränge auch der nächste Clip beim Weiterblättern auf dieselbe Sekunde.
+   * The start time handed over, to be used once. Without using it up, paging to
+   * the next clip would jump to the same second.
    */
   const startOnce = useRef<number | null>(startAt ?? null);
-  // Der Player bleibt zwischen zwei Clips aus der Konsole stehen — beim zweiten
-  // wäre die Stelle sonst schon vom ersten aufgebraucht, und er finge bei 0 an.
+  // The player stays open between two clips from the console — the second one's
+  // position would otherwise already be used up by the first, and it would
+  // start at 0.
   useEffect(() => {
     if (startAt !== undefined) startOnce.current = startAt;
   }, [startAt]);
@@ -1272,8 +1273,8 @@ export function ClipPlayer({
                   // The element let go of its file without a word of a pause.
                   setPlaying(resume.playing);
                 } else if (startOnce.current !== null) {
-                  // Aus der Konsole über dem Spiel herübergereicht: dort stand
-                  // der Clip an dieser Stelle, und hier steht er weiter.
+                  // Handed over from the console over the game: the clip stood
+                  // at this position there, and goes on from it here.
                   const at = startOnce.current;
                   startOnce.current = null;
                   if (Number.isFinite(length)) {

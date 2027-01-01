@@ -285,7 +285,7 @@ mod tests {
         assert_eq!(preferred_among(&[Qsv, Amf]), Amf, "list order decides");
     }
 
-    /// Final review M-2 / ledger rest T7: an empty enumeration is no reason
+    /// An empty enumeration is no reason
     /// to store software over the user's encoder, neither as the first look
     /// nor after a good one.
     #[test]

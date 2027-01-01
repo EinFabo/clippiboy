@@ -541,7 +541,7 @@ mod tests {
         );
     }
 
-    /// Final review I-2: a long clip at a small target used to be floored at
+    /// A long clip at a small target used to be floored at
     /// 200 kbit/s with full sound and come out at 2.4 times the size asked
     /// for, without a word. The sound gives way first; when that is not
     /// enough the recipe says so.
@@ -842,7 +842,7 @@ mod tests {
         );
     }
 
-    /// The short side steps (spec 3.5): 480 wide, not 480 high — 270×480
+    /// The short side steps: 480 wide, not 480 high — 270×480
     /// was the squashed size this used to give.
     #[test]
     fn a_portrait_clip_on_a_thin_budget_goes_to_480_wide() {

@@ -1044,7 +1044,7 @@ mod tests {
     fn a_picture_out_of_order_goes_one_tick_after_the_last() {
         assert_eq!(in_order(5_000, None), 5_000);
         assert_eq!(in_order(33_333, Some(0)), 33_333);
-        // Gleich, früher oder im selben 90-kHz-Takt: einen Takt dahinter.
+        // Equal, earlier or in the same 90 kHz tick: one tick behind.
         assert_eq!(in_order(33_333, Some(33_333)), 33_345);
         assert_eq!(in_order(10_000, Some(33_333)), 33_345);
         assert_eq!(in_order(33_340, Some(33_333)), 33_345);
@@ -1078,7 +1078,7 @@ mod tests {
         let pts = crate::ts::read_pts(&bytes);
         assert_eq!(pts.len(), 5);
         assert!(pts.windows(2).all(|w| w[1] > w[0]), "{pts:?}");
-        // Die übrigen Bilder behalten ihre Zeit.
+        // The other frames keep their time.
         assert_eq!(pts[4] - pts[0], 6_000);
         let _ = std::fs::remove_dir_all(&dir);
     }

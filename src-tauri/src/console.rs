@@ -92,8 +92,9 @@ pub fn create(app: &tauri::AppHandle) {
         return;
     }
     let mut builder = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("console.html".into()));
-    // Der Datenordner des Banners, weil dessen Argumente: ohne GPU, sonst ruckelt
-    // die Konsole über einem Spiel, das die Karte auslastet (`overlay::BROWSER_ARGS`).
+    // The banner's data folder, because it has the banner's arguments: no GPU,
+    // or the console stutters over a game that keeps the card busy
+    // (`overlay::BROWSER_ARGS`).
     if let Some(dir) = overlay::data_dir(app) {
         builder = builder.data_directory(dir);
     }
@@ -246,7 +247,7 @@ pub fn watch_passive(app: &tauri::AppHandle, now: u64) {
 /// The hotkey's way out: through the page, like Escape and the click beside the
 /// dock. Hiding straight from here skipped the page's exit — the window was
 /// gone in the same frame, and Windows' own hide transition pulled the glow in
-/// from the screen edges (Punkt 14). The page plays its exit and then calls
+/// from the screen edges. The page plays its exit and then calls
 /// `close_console` itself.
 ///
 /// Should the page not answer — still loading, or hung — the window must not
@@ -437,16 +438,16 @@ pub struct Layout {
     pub bottom_inset: f64,
     /// What the console is drawn at — the page zooms by it.
     pub scale: f64,
-    /// Ob der violette Schein in den unteren Bildschirmecken mitkommt.
+    /// Whether the violet glow in the lower screen corners comes along.
     ///
-    /// Er reist mit diesem Ereignis und nicht über `get_config`, weil die Seite
-    /// ihn im selben Bild braucht, in dem sie aufgeht. Ein Aufruf über die
-    /// Brücke käme ein paar Bilder später zurück — und wer ihn abgeschaltet
-    /// hat, während die Konsole zu war, sah ihn genau so lange noch einmal.
+    /// It travels with this event and not through `get_config`, because the
+    /// page needs it in the very frame it opens in. A call over the bridge
+    /// would come back a few frames later — and whoever had switched it off
+    /// while the console was closed saw it once more for just that long.
     pub glow: bool,
-    /// Die Gestalt des Docks. Reist aus demselben Grund mit wie `glow`: das
-    /// Fenster steht schon, wenn die Seite es erfährt, und ein Dock, das sich
-    /// eine Zehntelsekunde nach dem Aufgehen umbaut, hätte man gesehen.
+    /// The dock's shape. Travels along for the same reason as `glow`: the
+    /// window is already up when the page learns of it, and a dock that
+    /// rebuilds itself a tenth of a second after opening would be seen.
     pub style: crate::model::ConsoleStyle,
     /// How large the page will be, in its own (unzoomed) pixels. On the very
     /// first opening the window still has its size from `create` — 1280 × 720 —
@@ -506,13 +507,12 @@ fn place(window: &tauri::WebviewWindow) -> tauri::Result<Layout> {
     const GAP: u32 = 1;
     let spot = PhysicalPosition::new(origin.x, origin.y + GAP as i32);
     let size = PhysicalSize::new(screen.width, screen.height.saturating_sub(GAP));
-    // Nur anfassen, was sich wirklich ändert. `open()` platziert zweimal — vor
-    // dem Zeigen und noch einmal danach, weil ein verstecktes Fenster nicht
-    // zwangsläufig auf dem Schirm sitzt, gegen dessen Skalierung gerechnet
-    // wurde. Auf einem Schirm ist das zweite Mal die wortgleiche Wiederholung
-    // des ersten, und jedes `set_position`/`set_size` geht auf ein sichtbares
-    // Fenster als `SetWindowPos` durch: das Fenster zuckt, obwohl sich nichts
-    // bewegt hat.
+    // Only touch what really changes. `open()` places twice — before showing
+    // and once more after, because a hidden window does not necessarily sit on
+    // the screen whose scaling was used. On a single screen the second time
+    // repeats the first word for word, and every `set_position`/`set_size` goes
+    // through to a visible window as `SetWindowPos`: the window twitches
+    // although nothing has moved.
     if window.outer_position()? != spot {
         window.set_position(spot)?;
     }

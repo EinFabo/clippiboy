@@ -1055,8 +1055,8 @@ fn note_cam_applied(clip_id: &str, cam: &CamInputs, plan: &RenderPlan, target: &
 ///
 /// The originals store sits next to the config in `AppData`, the clips lie
 /// wherever the folder in the settings points — a second disk, say. `rename`
-/// refuses that outright ("Das System kann die Datei nicht auf ein anderes
-/// Laufwerk verschieben", os error 17), and no amount of retrying changes it.
+/// refuses that outright (os error 17, "The system cannot move the file to a
+/// different disk drive"), and no amount of retrying changes it.
 /// Only then is the file copied and the source removed afterwards; that costs
 /// the time a copy of a few hundred megabytes takes, but it is the only way
 /// across.

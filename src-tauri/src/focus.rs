@@ -3,7 +3,7 @@
 //!
 //! tao's `set_focus` falls back to faking an Alt press with `SendInput` when
 //! Windows refuses `SetForegroundWindow`. Over a game that is synthesized
-//! input, which ClippiBoy never sends (anti-cheat, and the owner's rule). So
+//! input, which ClippiBoy never sends (anti-cheat). So
 //! wherever a game may be in front, the foreground is asked for once, the
 //! documented way, and a no is the answer: the window stays behind, and the
 //! task bar may blink for it — a blink is not input.

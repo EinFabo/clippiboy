@@ -170,9 +170,9 @@ export function Clips({
   focus?: FocusClip | null;
   onFocused?: () => void;
 }) {
-  // `useShallow`, siehe `SourceTrouble`: ohne Selektor rendert die ganze
-  // Galerie — über hundert Kacheln — zwanzigmal die Sekunde neu, weil die
-  // Audiopegel durch denselben Store laufen. Das war der teuerste Posten.
+  // `useShallow`, see `SourceTrouble`: without a selector the whole gallery —
+  // over a hundred tiles — renders twenty times a second, because the audio
+  // levels run through the same store. That was the most expensive item.
   const bakeClipCam = useEngine((s) => s.bakeClipCam);
   const { clips, trash, deleteClip, deleteClips, discardClipOriginal, clearGame, setFavorite, fileClip } =
     useEngine(
@@ -193,8 +193,10 @@ export function Clips({
   useEffect(() => () => useGallery.setState({ inTrash: false }), []);
   /** Which clip is in the player. Editing always happens there. */
   const [open, setOpen] = useState<number | null>(null);
-  /** Sekunde, an der ein aus der Konsole übergebener Clip anfangen soll. Gilt
-   *  nur für dieses eine Öffnen — jedes andere fängt vorne an. */
+  /**
+   * The second a clip handed over from the console should start at. Good for
+   * this one opening only — every other one starts at the beginning.
+   */
   const [startAt, setStartAt] = useState<number | undefined>(undefined);
   /**
    * The playlist as it looked when the player opened — as ids.
@@ -455,12 +457,12 @@ export function Clips({
     setFilter(next);
     const list = sortClips(filterClips(all, next), useGallery.getState().sort);
     setPlaylist(list.map((c) => c.id));
-    // Wie beim Öffnen aus der Galerie: was angesehen wurde, wird beim Schließen
-    // in seinen Spielordner einsortiert. Ohne diese Zeile wäre der Weg über die
-    // Konsole der einzige, bei dem die Datei liegen bliebe.
+    // As when opening from the gallery: what was watched is filed into its
+    // game's folder on closing. Without this line the way through the console
+    // would be the only one where the file stays behind.
     touched.current = new Set([focus.id]);
     coming.current = focus.id;
-    // Vor dem Öffnen, damit der Player die Stelle schon beim ersten Bild hat.
+    // Before opening, so that the player has the position with its first frame.
     setStartAt(focus.at);
     setOpen(list.findIndex((c) => c.id === focus.id));
   };
@@ -487,7 +489,7 @@ export function Clips({
     coming.current = null;
     const seen = [...touched.current];
     touched.current = new Set();
-    // Ein inzwischen gelöschter Clip hat keine Datei mehr zum Einsortieren.
+    // A clip deleted meanwhile has no file left to put away.
     const left = new Set(clips.map((c) => c.id));
     for (const id of seen) if (left.has(id)) void fileClip(id);
   };
@@ -498,17 +500,16 @@ export function Clips({
     void deleteClip(id);
   };
 
-  // `open` ist nur eine Stelle in der Liste. Ändert sich die Liste von außen —
-  // die Konsole löscht, die Datenbank wird neu gelesen —, zeigte dieselbe Stelle
-  // still einen anderen Clip. Darum hält `shownId` den Clip selbst fest: steht
-  // er woanders, wandert `open` mit; ist er woanders gelöscht worden, geht der
-  // Player zu. Nur wenn dieser Player selbst gelöscht hat, rückt er zum
-  // Nachbarn — und der zählt dann als angesehen und wird beim Schließen
-  // einsortiert.
+  // `open` is only a position in the list. When the list changes from outside —
+  // the console deletes, the database is read again —, the same position would
+  // quietly show another clip. So `shownId` holds the clip itself: if it is
+  // somewhere else, `open` moves along; if it was deleted elsewhere, the player
+  // closes. Only when this player itself deleted it does it move on to the
+  // neighbour — which then counts as watched and is filed on closing.
   useEffect(() => {
     if (open === null) return;
-    // Gerade geöffnet oder aus der Konsole übergeben: Liste und Stelle kommen
-    // erst mit einem der nächsten Rendern an. Bis dahin nichts schließen.
+    // Just opened or handed over from the console: list and position arrive
+    // only with one of the next renders. Close nothing until then.
     if (coming.current !== null) {
       const at = playing.findIndex((c) => c.id === coming.current);
       if (at === -1) return;
@@ -922,12 +923,11 @@ const ClipCard = memo(function ClipCard({
               // clip at all.
               src={`${fileUrl(clip.thumbPath)}?v=${clip.sizeBytes}`}
               alt=""
-              // Die Galerie hält alle Clips auf einmal, und jedes
-              // dekodierte Bild ist ein halbes Megabyte im Speicher —
-              // bei über hundert Kacheln war das der größte Posten in
-              // einem WebView, das Chromium wegen der Overlay-Flags
-              // ohnehin nie aufräumt. `lazy` dekodiert erst, was in die
-              // Nähe des Sichtfensters kommt.
+              // The gallery holds all clips at once, and every decoded picture
+              // is half a megabyte in memory — with over a hundred tiles that
+              // was the largest item in a WebView that Chromium never cleans up
+              // anyway because of the overlay flags. `lazy` decodes only what
+              // comes near the viewport.
               loading="lazy"
               decoding="async"
               className="h-full w-full object-cover"

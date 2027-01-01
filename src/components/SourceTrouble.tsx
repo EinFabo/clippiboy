@@ -23,10 +23,10 @@ export function SourceTrouble({
 }: {
   onOpenMixer: () => void;
 }) {
-  // `useShallow`: `useEngine()` ohne Selektor hängt an jedem Feld des Stores,
-  // und die Pegel laufen zwanzigmal die Sekunde durch ihn. Ohne das hier rendert
-  // dieser Baum zwanzigmal die Sekunde neu, ob sich etwas geändert hat oder
-  // nicht — dieselbe Zeile stand in jeder Route.
+  // `useShallow`: `useEngine()` without a selector hangs on every field of the
+  // store, and the levels run through it twenty times a second. Without this
+  // the tree would render twenty times a second, whether anything changed or
+  // not.
   const { config, sourceErrors, sourceWarnings } = useEngine(
     useShallow((s) => ({
       config: s.config,

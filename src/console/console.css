@@ -1,6 +1,6 @@
-/* Das Fenster ist durchsichtig — außerhalb von Dock und Panels steht das Spiel
-   unberührt da. Der undurchsichtige Hintergrund aus index.css muss also weg,
-   wie beim Banner auch. */
+/* The window is transparent — outside the dock and the panels the game
+   stands there untouched. So the opaque background from index.css has to go,
+   as with the banner. */
 html,
 body,
 #root {
@@ -8,18 +8,18 @@ body,
   overflow: hidden;
 }
 
-/* Die Größeneinstellung zoomt die Konsole, und `zoom` saß einmal auf <html>.
-   Dort darf es nicht stehen: dann liegt die ganze Seite in gezoomten Pixeln,
-   und was die Bildschirmgröße treffen soll, trifft sie um den Faktor daneben.
-   Der Zoom sitzt deshalb allein auf der Bedienfläche, deren Kasten weiterhin
-   exakt der Bildschirm ist — worauf sich jede Prozentangabe darin verlässt
-   (`w-[80%]`, `.cb-cap`), denn Prozente rechnen gegen das Elternteil und sind
-   als Einzige vom Zoom unberührt. Längen und `vw`/`vh` multipliziert er mit.
+/* The size setting zooms the console, and `zoom` must not sit on <html>: then
+   the whole page lies in zoomed pixels, and whatever should match the screen's
+   size misses it by that factor. So the zoom sits on the operating surface
+   alone, whose box is still exactly the screen — every percentage inside relies
+   on that (`w-[80%]`, `.cb-cap`), since percentages work against the parent and
+   are the only thing the zoom leaves alone. It multiplies lengths and `vw`/`vh`
+   too.
 
-   Pointer events pass straight through the wrapper so a click on the empty room
-   around the dock still reaches the page's own background — that click is what
-   closes the console. Everything inside that is meant to be operated takes them
-   back (`.cb-ui > *`). */
+   Pointer events pass straight through the wrapper so a click on the empty
+   room around the dock still reaches the page's own background — that click
+   is what closes the console. Everything inside that is meant to be operated
+   takes them back (`.cb-ui > *`). */
 .cb-ui {
   /* `absolute` inside the unzoomed page, not `fixed`: an absolute box resolves
      its `inset` against its parent, and that parent is already exactly the
@@ -39,36 +39,36 @@ body,
   pointer-events: auto;
 }
 
-/* --- Der Schein aus den unteren Ecken ------------------------------------- */
+/* --- The glow from the lower corners -------------------------------------- */
 
-/* Variante g08 aus dem Verlaufs-Labor, abschaltbar über `consoleGlow`: der
-   Verlauf, in dem der Kopf der App steht, nur umgedreht — er steigt aus den
-   unteren Bildschirmecken auf, statt von oben hereinzufallen. Anders als die
-   Kante am Dock färbt er das Spiel ein, solange die Konsole offen ist; deshalb
-   ist er das einzige Stück Aussehen der Konsole mit einem eigenen Schalter.
+/* Can be switched off with `consoleGlow`: the gradient the app's header stands
+   in, only turned over — it rises from the lower screen corners instead of
+   falling in from above. Unlike the edge on the dock it tints the game while
+   the console is open; that is why it is the only piece of the console's look
+   with a switch of its own.
 
-   Liegt als Geschwister *vor* `.cb-ui`, nicht darin. Zwei Gründe, beide
-   zwingend:
-
-   - `.cb-ui` trägt die Größeneinstellung als `zoom`. Ein Verlauf darin würde
-     mitmultipliziert und säße bei Größe 1,6 weit außerhalb des Bildes statt in
-     den Ecken, die er meint. Hier misst er gegen das Fenster, und das ist
-     exakt der Bildschirm.
-   - `pointer-events: none` ist keine Kosmetik: der Klick ins Leere schließt
-     die Konsole, und dafür muss er den Wrapper selbst treffen (`event.target
-     === event.currentTarget` in `Console.tsx`). Eine Fläche, die Klicks
-     annimmt, läge dazwischen — und die Konsole ließe sich nicht mehr
-     wegklicken. */
+   Lies as a sibling *before* `.cb-ui`, not inside it. Two reasons, both
+   binding:
+   - `.cb-ui` carries the size setting as `zoom`. A gradient inside would be
+     multiplied too and at size 1.6 would sit far outside the picture instead of
+     in the corners it is meant for. Here it measures against the window, and
+     that is exactly the screen.
+   - `pointer-events: none` is not cosmetic: the click into the empty room
+     closes the console, and for that it has to hit the wrapper itself
+     (`event.target === event.currentTarget` in `Console.tsx`). A surface
+     that takes clicks would lie in between — and the console could no longer
+     be clicked away. */
 .cb-glow {
   position: absolute;
-  /* Ein paar Pixel über den Bildschirm hinaus, nicht bündig (Punkt 14). Solange
-     die Blende läuft, zeichnet Chromium den Schein als eigene Ebene, und deren
-     Kante wird auf ganze Pixel gerundet. Bei krummer Skalierung ist das Fenster
-     in CSS-Pixeln krumm breit (2560 / 1,5 = 1706,67), die Ebene endet dann eine
-     Spalte vor dem Rand — und genau dort ist der Schein am hellsten. Während
-     der Blende stand er also an beiden Seiten sichtbar abgeschnitten, in Ruhe
-     nicht. Mit Überstand beschneidet ihn nur noch das Fenster selbst (`overflow:
-     hidden` am Wurzel-Kasten), und dessen Kante ist exakt der Bildschirm. */
+  /* A few pixels beyond the screen, not flush. While the fade runs, Chromium
+     draws the glow as a layer of its own, and that layer's edge is rounded
+     to whole pixels. With fractional scaling the window has a fractional
+     width in CSS pixels (2560 / 1.5 = 1706.67), the layer then ends one
+     column before the edge — and that is exactly where the glow is
+     brightest. So during the fade it was visibly cut off on both sides, and
+     at rest it was not. With the overhang only the window itself clips it
+     (`overflow: hidden` on the root box), and its edge is exactly the
+     screen. */
   inset: -4px;
   pointer-events: none;
   background:
@@ -89,11 +89,10 @@ body,
       color-mix(in srgb, var(--color-accent-night) 35%, transparent) 0%,
       transparent 34%
     );
-  /* Kommt mit dem Dock herauf, nicht vor ihm: stand der Schein sofort da,
-     während die Leiste noch unterwegs war, färbte sich das Spiel einen
-     Wimpernschlag lang ohne erkennbaren Grund. Dieselbe Dauer wie `cb-dock-in`.
-     Die große Fläche soll der Compositor allein blenden können — sie liegt über
-     einem laufenden Spiel. */
+  /* Comes up with the dock, not before it: with the glow there at once while
+     the bar was still on its way, the game was tinted for a blink without a
+     visible reason. The same duration as `cb-dock-in`. The compositor should
+     be able to fade the large surface alone — it lies over a running game. */
   animation: cb-glow-in 300ms var(--ease-entrance) both;
   will-change: opacity;
 }
@@ -107,28 +106,26 @@ body,
   }
 }
 
-/* Und hinaus mit allem anderen. `.cb-ui` blendet sich selbst aus, der Schein
-   steht daneben und braucht dieselbe Blende — sonst bliebe das Spiel violett
-   stehen, nachdem die Konsole schon weg ist.
-   CLOSE_MS in Console.tsx hat auch mit dieser Dauer zu tun. */
+/* And out with everything else. `.cb-ui` fades itself out, the glow stands
+   beside it and needs the same fade — otherwise the game would stay violet
+   after the console is gone. CLOSE_MS in Console.tsx depends on this
+   duration too. */
 .cb-glow[data-leaving="true"] {
   animation: cb-fade-out 160ms ease-in both;
 }
 
-/* --- Die Farben der Konsole ---------------------------------------------- */
+/* --- The console's colours ----------------------------------------------- */
 
-/* Eine eigene Ebene zwischen den App-Tokens und den Regeln unten. Jeder Wert
-   zeigt per Default genau auf das, was vorher direkt dastand — diese Datei
-   sieht also unverändert aus. Der Gewinn ist, dass die Konsole ab hier
-   umgefärbt werden kann, ohne das Banner und die App mitzuziehen: beide teilen
-   sich `--hud-*` und `--color-*`, und eine Änderung dort traf bisher alle drei.
+/* A layer of its own between the app's tokens and the rules below. By default
+   every value points at exactly what used to stand there directly. That way the
+   console can be recoloured without pulling the banner and the app along: both
+   share `--hud-*` and `--color-*`, and a change there used to hit all three.
 
-   Ein Dock-Stil (siehe Arbeitsplan Punkt 7) setzt später nur diese Handvoll
-   Werte neu. */
+   A dock style sets only this handful of values anew. */
 :root {
-  /* Tiefschwarz — Variante 4 aus dem Konsolen-Labor. Dunkler als die App und
-     dunkler als das Banner: die Konsole steht mitten im Bild und soll sich vom
-     Spiel absetzen, nicht mit ihm verschwimmen. */
+  /* Deep black. Darker than the app and darker than the banner: the console
+     stands in the middle of the picture and should set itself apart from the
+     game, not blend into it. */
   --con-glass: color-mix(in oklab, #07070a 96%, transparent);
   --con-glass-line: rgb(255 255 255 / 0.07);
   --con-glass-shadow: 0 30px 80px rgba(0, 0, 0, 0.85);
@@ -139,11 +136,9 @@ body,
   --con-dock-sheen: rgb(255 255 255 / 0.05);
   --con-dock-shadow: 0 24px 60px rgba(0, 0, 0, 0.72);
 
-  /* Der violette Verlauf an der Leiste — Variante g04 aus dem Verlaufs-Labor,
-     gegen sieben andere gewählt. Kein Licht in der Fläche, sondern ein Strich
-     auf der Unterkante, der nach oben hin ausläuft: damit bleibt die Regel
-     stehen, die unten am Dock schon steht — das Lila gehört in die Kante, nicht
-     in die Scheibe. Die Ecken waren die Frage, die Antwort ist die Kante. */
+  /* The violet gradient on the bar. No light in the surface but a stroke on
+     the lower edge that runs out upwards: the rule at the dock below still
+     holds — the violet belongs in the edge, not in the pane. */
   --con-dock-edge: color-mix(in srgb, var(--color-accent-bright) 50%, transparent);
   --con-dock-glow: linear-gradient(
     0deg,
@@ -151,11 +146,11 @@ body,
     transparent 26%
   );
 
-  /* Das Licht, das beim Öffnen einmal um das Dock läuft. */
+  /* The light that runs around the dock once on opening. */
   --con-rim: var(--color-accent);
 
-  /* Was der Mauszeiger auf einem Knopf hinterlässt, und die Markierung unter
-     dem offenen Panel. */
+  /* What the mouse pointer leaves on a button, and the mark under the open
+     panel. */
   --con-btn-hover: rgb(255 255 255 / 0.14);
   --con-btn-open: rgb(255 255 255 / 0.18);
   --con-mark: var(--color-accent-bright);
@@ -164,10 +159,10 @@ body,
 
   --con-tile-shadow: 0 14px 32px rgba(0, 0, 0, 0.5);
 
-  /* Der Warnstreifen über dem Dock. Gelb heißt „stimmt nicht", Rot heißt „im
-     Clip wird etwas fehlen". Beide Flächen sind in die Dock-Farbe gemischt und
-     nicht darübergelegt: der Streifen gehört zur Leiste und soll nicht wie ein
-     fremdes Schild über dem Spiel liegen. */
+  /* The warning strip above the dock. Yellow means "something is off", red
+     means "something will be missing in the clip". Both surfaces are mixed
+     into the dock's colour and not laid over it: the strip belongs to the
+     bar and should not lie over the game like a foreign sign. */
   --con-warn: color-mix(in oklab, var(--color-warn) 22%, var(--con-dock-bottom));
   --con-warn-line: color-mix(in oklab, var(--color-warn) 45%, transparent);
   --con-warn-ink: #ffd79a;
@@ -206,16 +201,14 @@ body,
   }
 }
 
-/* Aufgehen und Zugehen sitzen auf zwei Kästen, genau wie beim Dock (`.cb-rise`):
-   auf einem Kasten ersetzt die zweite Animation die erste, und `cb-sheet-out`
-   beginnt bei `transform: none` — dem Ruhepunkt, den ein Panel, das mitten im
-   Aufgehen geschlossen wird, noch gar nicht erreicht hat. Es sprang also erst
-   ans Ende seiner Auffahrt.
+/* Opening and closing sit on two boxes, just like with the dock (`.cb-rise`):
+   on one box the second animation replaces the first, and `cb-sheet-out` starts
+   at `transform: none` — the resting point that a panel closed halfway through
+   opening has not even reached. So it first jumped to the end of its way in.
 
-   Der äußere Kasten ist ohnehin da, er trägt die Position. Zentriert wird er
-   über Tailwinds `translate`-Eigenschaft, der `transform` der Animation ist
-   davon unberührt — anders als ein früherer Kommentar hier behauptete, der noch
-   aus Tailwind 3 stammte und vor einem doppelten -50% warnte. */
+   The outer box is there anyway, it carries the position. It is centred with
+   Tailwind's `translate` property, which the animation's `transform` does
+   not touch. */
 .cb-sheet-pos {
   animation: cb-sheet-in 200ms var(--ease-entrance) both;
 }
@@ -230,32 +223,31 @@ body,
   pointer-events: none;
 }
 
-/* Die Fläche der Panels. Fast deckend und ohne `backdrop-filter`: das Fenster
-   ist durchsichtig, hinter ihm steht das Spiel — und was dort liegt, bekommt
-   der Filter gar nicht zu sehen. Er hat nur Leistung gekostet und eine graue
-   Scheibe hinterlassen.
+/* The panels' surface. Almost opaque and without `backdrop-filter`: the window
+   is transparent, the game stands behind it — and the filter never gets to see
+   what lies there. It only cost performance and left a grey pane.
 
-   Das Violett steht in der Kante, nicht in der Fläche: über einem Feuergefecht
-   würde eine getönte Scheibe das Bild nur eintrüben, ein angeleuchteter Rand
-   sagt auf einen Blick, wem das hier gehört. */
+   The violet is in the edge, not in the surface: over a firefight a tinted
+   pane would only dull the picture, a lit edge says at a glance whose this
+   is. */
 .cb-glass {
   background: var(--con-glass);
   border: 1px solid var(--con-glass-line);
   box-shadow: var(--con-glass-shadow);
 }
 
-/* So hoch darf ein Panel werden, bevor es in sich scrollt.
+/* How tall a panel may get before it scrolls inside.
 
-   Geteilt durch den Zoom, weil `zoom` jede Länge — auch eine aus `vh` — noch
-   einmal mit sich multipliziert: bei Größe 1,6 wären aus 62vh 99vh geworden und
-   das Panel hätte oben aus dem Bild gestanden. Erst teilen, dann verdoppelt der
-   Zoom zurück auf die gemeinten 62 % der Bildschirmhöhe. */
+   Divided by the zoom, because `zoom` multiplies every length — one from
+   `vh` too — by itself once more: at size 1.6, 62vh would have become 99vh
+   and the panel would have stuck out of the top of the picture. Divide
+   first, then the zoom brings it back to the 62 % of the screen's height
+   that are meant. */
 .cb-cap {
   max-height: calc(62vh / var(--cb-scale, 1));
 }
 
-/* Ein- und Ausblenden. Hieß einmal `cb-dim-*`, weil es für den Schleier über
-   dem Spiel gemacht war; den gibt es nicht mehr, die Kurven schon. */
+/* Fading in and out. */
 @keyframes cb-fade-out {
   from {
     opacity: 1;
@@ -285,9 +277,9 @@ body,
   animation-play-state: paused;
 }
 
-/* Es kommt von unten herein, von dort, wo es auch steht — eine Bewegung, keine
-   zwei: das Maß der Größe bleibt bei 1, sonst wackelt die Schrift darin, und
-   der Weg ist lang genug, dass man ihn als Auffahren liest. */
+/* It comes in from below, from where it also stands — one movement, not two:
+   the scale stays at 1, or the text inside wobbles, and the way is long
+   enough to read as sliding in. */
 @keyframes cb-dock-in {
   from {
     opacity: 0;
@@ -299,9 +291,9 @@ body,
   }
 }
 
-/* Hinaus fährt es nur — das Ausblenden macht `.cb-ui` für die ganze Konsole auf
-   einmal. Stand es hier noch einmal, lagen zwei Blenden übereinander und das
-   Dock wurde milchig, bevor es weg war. */
+/* On the way out it only slides — `.cb-ui` does the fading for the whole
+   console at once. With a fade of its own here, two fades lay on top of each
+   other and the dock turned milky before it was gone. */
 @keyframes cb-dock-out {
   from {
     transform: none;
@@ -311,23 +303,21 @@ body,
   }
 }
 
-/* Die Auffahrt sitzt auf einem eigenen Kasten um das Dock herum, die Abfahrt
-   auf dem Dock selbst. Der Grund ist, dass eine Animation die andere sonst
-   ersetzt: schloss man mitten in der Auffahrt, begann `cb-dock-out` bei
-   `transform: none` — dem Ruhepunkt, den die Auffahrt noch gar nicht erreicht
-   hatte. Das Dock sprang also erst ans Ende seiner Auffahrt und fuhr von dort
-   hinunter.
+/* The way in sits on a box of its own around the dock, the way out on the dock
+   itself. The reason is that one animation otherwise replaces the other:
+   closing halfway through the way in made `cb-dock-out` start at `transform:
+   none` — the resting point the way in had not even reached. So the dock first
+   jumped to the end of its way in and went down from there.
 
-   Getrennt hält der äußere Kasten einfach an, wo er gerade ist
-   (`animation-play-state: paused`), und der innere fährt von dort aus weiter
-   hinunter. Das ist die Regel für den ganzen Weg hinaus: nichts wird
-   abgebrochen, alles hält an und blendet ab.
-   Zentriert wird der Kasten über Tailwinds `translate`-Eigenschaft, der
-   `transform` der Animation ist davon unberührt. */
+   Kept apart, the outer box simply stops where it is (`animation-play-state:
+   paused`), and the inner one goes on down from there. That is the rule for
+   the whole way out: nothing is broken off, everything stops and fades. The
+   box is centred with Tailwind's `translate` property, which the animation's
+   `transform` does not touch. */
 .cb-rise {
   animation: cb-dock-in 300ms var(--ease-entrance) both;
-  /* Der Compositor soll die Fahrt allein machen können — das Dock steht über
-     einem laufenden Spiel, und ein Neuzeichnen pro Bild sieht man dort. */
+  /* The compositor should be able to do the movement alone — the dock stands
+     over a running game, and a repaint per frame shows there. */
   will-change: transform, opacity;
 }
 
@@ -336,16 +326,16 @@ body,
 }
 
 .cb-dock {
-  /* Der Anker für den Rand darunter: `::before` legt sich mit `inset: -1px`
-     um genau diesen Kasten. Ohne das nähme es den nächsten positionierten
-     Vorfahren — `.cb-rise` —, und das ginge hier zufällig gut, weil der sich
-     eng um das Dock legt. Zufälle dieser Art halten nicht. */
+  /* The anchor for the edge below: `::before` lies around exactly this box
+     with `inset: -1px`. Without it, it would take the next positioned
+     ancestor — `.cb-rise` —, and that would only happen to work because that
+     one wraps tightly around the dock. */
   position: relative;
-  /* Dunkel und fast deckend, wie in der Referenz. Ein violett getönter Verlauf
-     über die ganze Leiste hat das Bild dahinter nur eingefärbt; jetzt trägt das
-     Dock dieselbe Fläche wie das Banner, und das Lila steht in den Kanten: der
-     Strich auf der Oberkante, die Trennlinien, der Puffer-Balken und der Strich
-     unter dem offenen Panel. Das reicht, um zu sagen, wem die Leiste gehört. */
+  /* Dark and almost opaque. A violet gradient over the whole bar only tinted
+     the picture behind it; now the dock has the same surface as the banner,
+     and the violet is in the edges: the stroke on the upper edge, the
+     dividers, the buffer bar and the stroke under the open panel. That is
+     enough to say whose bar this is. */
   background:
     var(--con-dock-glow),
     linear-gradient(180deg, var(--con-dock-top) 0%, var(--con-dock-bottom) 100%);
@@ -356,19 +346,18 @@ body,
     inset 0 -1px 0 var(--con-dock-edge);
 }
 
-/* --- Der Rand, der einmal um das Dock läuft ------------------------------- */
+/* --- The edge that runs around the dock once ------------------------------ */
 
-/* Variante 3 aus dem Konsolen-Labor, mit einem Unterschied: beim Banner kreist
-   das Licht dauerhaft, hier läuft es genau einmal, wenn die Konsole aufgeht,
-   und ist danach weg. Ein Licht, das über einem Spiel endlos im Kreis fährt,
-   zieht den Blick dauernd von dem ab, was man eigentlich tut — und eines, das
-   nach seiner Runde als heller Fleck liegen bleibt, tut dasselbe leiser. Es
-   ist ein Moment beim Aufgehen, kein Schmuck: also blendet es am Ende der
-   Runde mit aus (`cb-dock-rim-in`).
+/* With the banner the light circles all the time; here it runs exactly once
+   when the console opens, and is gone after that. A light that circles
+   endlessly over a game keeps pulling the eye from what one is actually doing —
+   and one that stays as a bright spot after its round does the same more
+   quietly. It is a moment on opening, not decoration: so it fades out at the
+   end of its round (`cb-dock-rim-in`).
 
-   `@property` ist nötig, damit der Winkel überhaupt animierbar ist — ohne die
-   Deklaration ist `--con-angle` für den Browser nur ein Text und springt statt
-   zu laufen. */
+   `@property` is needed so the angle can be animated at all — without the
+   declaration `--con-angle` is only text to the browser and jumps instead of
+   running. */
 @property --con-angle {
   syntax: "<angle>";
   inherits: false;
@@ -384,11 +373,10 @@ body,
   }
 }
 
-/* Die Blende zur Runde. Sie deckt dieselbe Dauer ab wie `cb-dock-rim`, damit
-   beide zusammen anfangen und zusammen aufhören: das Licht kommt herauf,
-   fährt seine Runde und ist am Ende weg. Vorher stand es bei `opacity: 1`
-   stehen (`both`), und was als Blitz beim Öffnen gedacht war, lag danach als
-   heller Fleck dauerhaft auf der Leiste. */
+/* The fade for the round. It covers the same duration as `cb-dock-rim`, so
+   that both start together and end together: the light comes up, makes its
+   round and is gone at the end. Left at `opacity: 1` (`both`), what was
+   meant as a flash on opening stayed on the bar as a bright spot. */
 @keyframes cb-dock-rim-in {
   0% {
     opacity: 0;
@@ -418,7 +406,7 @@ body,
     #fff 86%,
     transparent 92%
   );
-  /* Nur der Rahmen, nicht die Fläche: die Maske stanzt die Mitte heraus. */
+  /* Only the frame, not the surface: the mask cuts out the middle. */
   -webkit-mask:
     linear-gradient(#000 0 0) content-box,
     linear-gradient(#000 0 0);
@@ -427,8 +415,8 @@ body,
     linear-gradient(#000 0 0) content-box,
     linear-gradient(#000 0 0);
   mask-composite: exclude;
-  /* Wartet, bis das Dock selbst oben ist — sonst laufen Fahrt und Licht
-     gegeneinander. */
+  /* Waits until the dock itself is up — otherwise movement and light run
+     against each other. */
   animation:
     cb-dock-rim 2.4s linear 300ms both,
     cb-dock-rim-in 2.4s linear 300ms both;
@@ -439,47 +427,46 @@ body,
   pointer-events: none;
 }
 
-/* Dieselbe Regel wie oben: anhalten, nicht abbrechen. `animation: none` stand
-   hier einmal, und das warf den Rand auf seinen Grundzustand zurück — volle
-   Deckkraft bei Winkel 0. Wer mitten in der Runde schloss, bekam das Licht
-   also noch einmal hell aufblitzen. Angehalten steht es einfach still und geht
-   mit allem anderen aus. */
+/* The same rule as above: stop, do not break off. `animation: none` would
+   throw the edge back to its base state — full opacity at angle 0 —, and
+   whoever closed in the middle of the round would see the light flash up
+   once more. Paused, it simply stands still and goes out with everything
+   else. */
 .cb-dock[data-leaving="true"]::before {
   animation-play-state: paused;
 }
 
-/* Die Zeile unter dem Dock fährt mit. Stand sie sofort da, während die Leiste
-   noch unterwegs war, sah man zwei Anfänge statt einem. */
+/* The line under the dock moves along. With it there at once while the bar
+   was still on its way, two beginnings showed instead of one. */
 .cb-dock-line {
   animation: cb-dock-in 300ms var(--ease-entrance) both;
 }
 
-/* Und hält mit an, wenn die Konsole zugeht — sonst führe die Zeile noch
-   herauf, während alles um sie herum schon abblendet. */
+/* And stops along with it when the console closes — otherwise the line would
+   still be coming up while everything around it is already fading. */
 .cb-dock-line[data-leaving="true"] {
   animation-play-state: paused;
 }
 
-/* --- Der Warnstreifen über dem Dock (k02) -------------------------------- */
+/* --- The warning strip above the dock ------------------------------------ */
 
-/* Was schiefläuft, steht da, wo man ohnehin hinsieht: direkt über dem Dock.
-   Im selben Kasten wie das Dock (`.cb-rise`) und über ihm ausgehängt — damit
-   geht er jeden Weg mit, den das Dock geht, ohne dass einer der drei Stile
-   eine eigene Regel dafür braucht. Auch der Ring, der mitten im Bild steht.
+/* What goes wrong stands where the eye goes anyway: right above the dock. In
+   the same box as the dock (`.cb-rise`) and hung out above it — so it goes
+   wherever the dock goes, without any of the three styles needing a rule of its
+   own. The ring too, which stands in the middle of the picture.
 
-   `.cb-rise` schrumpft um sein Kind, ist also genau so breit wie das Dock. Der
-   Streifen ist meistens breiter und wächst deshalb nach beiden Seiten aus ihm
-   heraus — zentriert bleibt er trotzdem, weil er von der Mitte aus gesetzt
-   wird. */
+   `.cb-rise` shrinks around its child, so it is exactly as wide as the dock.
+   The strip is mostly wider and therefore grows out of it on both sides — it
+   stays centred all the same, because it is placed from the middle. */
 .cb-warn {
   position: absolute;
   bottom: 100%;
   left: 50%;
   translate: -50% 0;
   margin-bottom: 10px;
-  /* Geteilt durch den Zoom, wie bei `.cb-cap`: `zoom` multipliziert jede Länge
-     noch einmal mit sich, und bei Größe 1,6 stünde der Streifen sonst breiter
-     als der Bildschirm. */
+  /* Divided by the zoom, as with `.cb-cap`: `zoom` multiplies every length
+     by itself once more, and at size 1.6 the strip would otherwise be wider
+     than the screen. */
   max-width: calc(64vw / var(--cb-scale, 1));
   width: max-content;
   display: grid;
@@ -494,8 +481,8 @@ body,
   box-shadow:
     inset 0 0 0 1px var(--con-warn-line),
     var(--con-dock-shadow);
-  /* Er kommt nicht mit dem Dock herein, sondern für sich — meistens taucht er
-     ja auf, während die Konsole längst offen ist. */
+  /* It does not come in with the dock but on its own — mostly it appears
+     while the console has long been open. */
   animation: cb-note-in 220ms var(--ease-spring) both;
 }
 
@@ -507,9 +494,8 @@ body,
     var(--con-dock-shadow);
 }
 
-/* Eine lange Meldung des Kerns soll den Streifen nicht zur Wand machen. Zwei
-   Zeilen je Meldung sind die Grenze; wer mehr wissen will, sieht im Fenster
-   nach — dort steht dieselbe Meldung ungekürzt. */
+/* A long notice from the core should not turn the strip into a wall. Two
+   lines per notice are the limit; the window has the same notice in full. */
 .cb-warn-line {
   display: -webkit-box;
   -webkit-box-orient: vertical;
@@ -521,18 +507,18 @@ body,
   opacity: 0.75;
 }
 
-/* Anhalten, nicht abbrechen — die Hausregel für den Weg hinaus. Der Streifen
-   liegt in `.cb-rise`, der dort schon anhält; seine eigene Animation muss
-   mit, sonst schwebt er weiter, während um ihn herum alles steht. */
+/* Stop, do not break off — the rule for the way out. The strip lies in
+   `.cb-rise`, which already stops there; its own animation has to as well,
+   or it floats on while everything around it stands still. */
 .cb-rise[data-leaving="true"] .cb-warn {
   animation-play-state: paused;
 }
 
-/* Der Platz, den der Streifen der Notifikation darüber wegnimmt. `Console.tsx`
-   setzt `data-warn` auf die Zahl der Zeilen, und die Notiz („Clip
-   gespeichert") rückt um genau so viel nach oben. Eine gemessene Höhe wäre
-   genauer, kostete aber einen Layout-Durchgang pro Bild über einem laufenden
-   Spiel — die drei Stufen hier reichen, weil es nur drei Zeilen geben kann. */
+/* The room the strip takes from the note above it. `Console.tsx` sets
+   `data-warn` to the number of lines, and the note ("Clip saved") moves up
+   by just that much. A measured height would be more precise but would cost
+   a layout pass per frame over a running game — the three steps here are
+   enough, because there can only be three lines. */
 .cb-ui[data-warn="1"] {
   --warn-lift: 2.6rem;
 }
@@ -691,25 +677,24 @@ body,
   transform: scale(1.06);
 }
 
-/* --- Die Pegel im Ton-Panel (k09) ---------------------------------------- */
+/* --- The levels in the audio panel ---------------------------------------- */
 
-/* Grün, solange Ton ankommt, und violett, wo es laut wird — derselbe Verlauf
-   wie im Mischer der App, nur schmaler. Die Breite schreibt der Pegelstrom
-   direkt in den DOM (siehe `Audio.tsx`), hier steht nur, wie der Balken
-   aussieht.
+/* Green while sound arrives, and violet where it gets loud — the same gradient
+   as in the app's mixer, only narrower. The level stream writes the width
+   straight into the DOM (see `Audio.tsx`); this only says what the bar looks
+   like.
 
-   Kein `transition` auf die Breite: der Wert kommt zwanzigmal die Sekunde,
-   eine Überblendung darüber hinkte immer hinterher und machte aus einem
-   Pegel eine Trägheitsanzeige. */
+   No `transition` on the width: the value comes twenty times a second, a
+   transition on top would always lag behind. */
 .cb-level-fill {
   background: linear-gradient(90deg, #34d399, var(--color-accent-bright));
 }
 
-/* --- Der Verlauf im Leistungs-Panel (k07) -------------------------------- */
+/* --- The history in the performance panel -------------------------------- */
 
-/* Eine Kachel zeigt den Moment; ein Einbruch ist vorbei, bevor man hinsieht.
-   Die Kurve zeigt dieselbe Zahl über eine Minute — mehr Achsen braucht sie
-   nicht, die Zahlen stehen direkt darunter. */
+/* A tile shows the moment; a drop is over before anyone looks. The curve
+   shows the same number over a minute — it needs no more axes, the numbers
+   stand right below. */
 .cb-trend-box {
   border: 1px solid var(--color-line);
   border-radius: var(--radius-inner);
@@ -717,19 +702,19 @@ body,
   padding: 10px 12px 8px;
 }
 
-/* Voll in die Breite gezogen, denn die Zeit ist hier die einzige Achse, die
-   Platz braucht. Die Höhe ist fest: 56 Pixel reichen, um einen Einbruch zu
-   sehen, und mehr nähme den Kacheln den Platz. */
+/* Pulled to the full width, since time is the only axis here that needs
+   room. The height is fixed: 56 pixels are enough to see a drop, and more
+   would take the room from the tiles. */
 .cb-trend {
   display: block;
   width: 100%;
   height: 56px;
 }
 
-/* `preserveAspectRatio="none"` streckt das Koordinatensystem — die Striche
-   dürfen davon nichts mitbekommen, sonst wäre die Linie waagerecht dick und
-   senkrecht dünn. Das erledigt `vector-effect` im Markup; hier steht nur, wie
-   dick und in welcher Farbe. */
+/* `preserveAspectRatio="none"` stretches the coordinate system — the strokes
+   must not notice, or the line would be thick across and thin upright.
+   `vector-effect` in the markup takes care of that; this only says how thick
+   and in which colour. */
 .cb-trend-line {
   stroke: var(--con-trend);
   stroke-width: 2;
@@ -769,10 +754,9 @@ body,
 }
 
 @media (prefers-reduced-motion: reduce) {
-  /* Das Licht ist ein Moment und kein Schmuck — ohne die Runde bleibt nichts
-     übrig, das es zeigen wollte. Vorher stand hier ein fester Winkel, und
-     damit lag der helle Fleck dauerhaft auf der Leiste: genau das, was auch
-     mit Animation nicht gewollt war. */
+  /* The light is a moment and not decoration — without the round nothing is
+     left that it was meant to show. With a fixed angle the bright spot would
+     stay on the bar, which is not wanted with animation either. */
   .cb-dock::before {
     animation: none;
     opacity: 0;
@@ -812,30 +796,28 @@ body,
 /* Die drei Gestalten des Docks                                               */
 /* ========================================================================== */
 
-/* Dieselben Knöpfe, derselbe Inhalt, anders angeordnet. Gewählt in den
-   Einstellungen (`consoleStyle`), durchgereicht vom Kern im Öffnen-Ereignis und
-   hier als `data-style` am `.cb-ui` angekommen.
+/* The same buttons, the same content, arranged differently. Chosen in the
+   settings (`consoleStyle`), passed on by the core in the opening event and set
+   here as `data-style` on `.cb-ui`.
 
-   Ohne `data-style` — oder mit `dock` — gilt alles oben unverändert: die
-   beschriftete Leiste unten ist der Standard und braucht keine einzige Regel
-   hier. Die beiden anderen bauen nur um, was sie umbauen müssen.
+   Without `data-style` — or with `dock` — everything above holds unchanged: the
+   labelled bar at the bottom is the default and needs not a single rule here.
+   The other two only rebuild what they have to.
 
-   Die Werte stammen aus dem Konsolen-Labor (v09 und v19), mit einem
-   Unterschied: dort stand alles in einer Bühne fester Größe, hier in einem
-   Fenster, das der Bildschirm ist. Wo im Labor Pixel standen, stehen deshalb
-   Prozente — `zoom` auf `.cb-ui` multipliziert Längen mit der
-   Größeneinstellung, Prozente lässt es in Ruhe. */
+   Percentages instead of pixels where something should match the screen:
+   `zoom` on `.cb-ui` multiplies lengths by the size setting and leaves
+   percentages alone. */
 
-/* --- Pille (v09) --------------------------------------------------------- */
+/* --- Pill ---------------------------------------------------------------- */
 
-/* Rund statt eckig, und die Knöpfe tragen ihre Bedeutung im Bild statt in der
-   Schrift. Das ist der Handel: eine Leiste, die halb so breit ist, gegen
-   Beschriftungen, die man erst lernen muss. */
-/* Rechts mehr Luft als ringsum: die Leiste ist mit dem dreizeiligen Status gut
-   90 hoch und rechts also mit ~45 gerundet, der Knopf mit 29. Bei 8 Abstand saß
-   seine Rundung nicht in der der Leiste und stieß fast an die Kante, während der
-   Status links 28 Luft hat. Mit 18 laufen die beiden Rundungen etwa um dieselbe
-   Mitte. */
+/* Round instead of square, and the buttons carry their meaning in the
+   picture instead of in text. That is the trade: a bar half as wide against
+   labels that have to be learned first. */
+/* More room on the right than all around: with the three-line status the bar
+   is a good 90 high and so rounded with ~45 on the right, the button with
+   29. At a distance of 8 its curve did not sit in the bar's and almost
+   touched the edge, while the status has 28 of room on the left. With 18 the
+   two curves run around about the same centre. */
 .cb-ui[data-style="pill"] .cb-dock {
   border-radius: 999px;
   padding: 8px 18px 8px 8px;
@@ -846,17 +828,17 @@ body,
   padding: 0 18px 0 20px;
 }
 
-/* Breiter als hoch und ganz rund: die Fläche des offenen Panels und die beim
-   Überfahren sind so selbst kleine Pillen und wiederholen die Form der Leiste.
-   Als Kreis (62 × 62, 50 %) sahen sie aus wie aus dem Ring-Stil geliehen. */
+/* Wider than high and fully round: the surface of the open panel and the one
+   on hover are then small pills themselves and repeat the bar's shape. As a
+   circle (62 × 62, 50 %) they looked borrowed from the ring style. */
 .cb-ui[data-style="pill"] .cb-dock-btn {
   width: 76px;
   height: 58px;
   border-radius: 999px;
   padding: 0;
   justify-content: center;
-  /* Das Dock streckt seine Kinder (`items-stretch`); mit fester Höhe blieb der
-     Knopf deshalb oben stehen und aller Rest lag unter ihm. */
+  /* The dock stretches its children (`items-stretch`); with a fixed height
+     the button therefore stayed at the top and all the rest lay below it. */
   align-self: center;
 }
 
@@ -864,8 +846,8 @@ body,
   display: none;
 }
 
-/* Der Strich unter dem offenen Panel wird zum Punkt — ein Strich unter einem
-   runden Knopf sieht aus, als wäre er abgerutscht. */
+/* The stroke under the open panel becomes a dot — a stroke under a round
+   button looks as if it had slipped. */
 .cb-ui[data-style="pill"] .cb-dock-btn[aria-pressed="true"]::after {
   bottom: 7px;
   width: 5px;
@@ -890,33 +872,31 @@ body,
   border-radius: 50%;
 }
 
-/* --- Ring (v19) ---------------------------------------------------------- */
+/* --- Ring ---------------------------------------------------------------- */
 
-/* Die Aktionen liegen im Kreis um den Puffer-Stand. Der einzige Stil, der nicht
-   nur anders aussieht, sondern woanders steht — deshalb ziehen hier auch die
-   Notiz und die Hilfszeile mit.
+/* The actions lie in a circle around the buffer's state. The only style that
+   not only looks different but stands somewhere else — so the note and the help
+   line move along here too.
 
-   Er steht in der Mitte des Bildes, solange nichts offen ist, und rückt zur
-   Seite, sobald ein Panel aufgeht. Das ist eine Bewegung und keine zwei: der
-   Ring bleibt, was er war, er macht nur Platz.
+   It stands in the middle of the picture while nothing is open, and moves aside
+   as soon as a panel opens. That is one movement and not two: the ring stays
+   what it was, it only makes room.
 
-   `--ring-shift` ist der Weg, den er dabei geht, und alle drei Stücke lesen
-   ihn — Ring, Hilfszeile, Notiz —, damit sie zusammenbleiben. In Pixeln und
-   nicht in Prozent: Prozente in `translate` rechnen gegen die eigene Breite,
-   und die ist bei den dreien verschieden. `zoom` multipliziert den Wert mit
-   der Größeneinstellung, also wandert der Ring bei einer großen Konsole auch
-   weiter — was richtig ist, er ist dann ja selbst größer. */
+   `--ring-shift` is the way it goes, and all three pieces read it — ring,
+   help line, note —, so they stay together. In pixels and not in percent:
+   percentages in `translate` work against the element's own width, and the
+   three differ in that. `zoom` multiplies the value by the size setting, so
+   with a large console the ring also moves further — which is right, it is
+   larger itself then. */
 .cb-ui[data-style="radial"] {
   --ring-shift: 0px;
-  /* Wie lange der Ring zum Gehen braucht, wenn ein Clip anläuft — und wie
-     lange der Player darauf wartet. Eine Zahl für beides, siehe `.cb-stage`
-     weiter unten. */
+  /* How long the ring takes to leave when a clip starts — and how long the
+     player waits for it. One number for both, see `.cb-stage` further down. */
   --ring-exit: 100ms;
-  /* Der Warnstreifen hängt hier über dem Ring in der Bildmitte, die Notiz
-     steht nach wie vor unten — die beiden kommen sich also gar nicht in die
-     Quere, und der Versatz von oben wäre nur ein grundloser Sprung.
-     Gleich spezifisch wie `.cb-ui[data-warn="…"]`, und weil diese Regel
-     später steht, gewinnt sie. */
+  /* The warning strip hangs above the ring in the middle of the picture
+     here, the note still stands at the bottom — so the two never meet, and
+     the offset from above would only be a jump without a reason. As specific
+     as `.cb-ui[data-warn="…"]`, and because this rule comes later, it wins. */
   --warn-lift: 0px;
 }
 
@@ -929,16 +909,16 @@ body,
   top: 50%;
   bottom: auto;
   translate: calc(-50% - var(--ring-shift)) -50%;
-  /* Die Variable selbst blendet nicht über, der `translate` daraus schon:
-     sein errechneter Wert ändert sich, und der ist zwischen zwei `calc()`
-     interpolierbar. */
+  /* The variable itself has no transition, the `translate` made from it
+     does: its computed value changes, and that can be interpolated between
+     two `calc()`. */
   transition: translate 320ms var(--ease-entrance);
   animation-name: cb-radial-in;
   animation-duration: 380ms;
 }
 
-/* Es fährt nicht auf, es dreht sich auf — eine Leiste kommt von unten, ein
-   Kreis kommt aus sich selbst. */
+/* It does not slide in, it turns in — a bar comes from below, a circle comes
+   out of itself. */
 @keyframes cb-radial-in {
   from {
     opacity: 0;
@@ -950,19 +930,18 @@ body,
   }
 }
 
-/* 440 und nicht mehr 400. Ein Knopf ist 84 × 80 und durch `border-radius: 999px`
-   praktisch ein Kreis von 40 Radius; auf einer Bahn von 148 kam seine Innenkante
-   damit auf 108 — und der Trennring liegt bei 102 bis 104. Vier Pixel, das las
-   sich als „die Knöpfe gucken über den Ring". Jetzt liegt die Bahn bei 162: 18
-   Pixel Luft nach innen zum Trennring, 18 nach außen zum Rand des Docks. */
+/* 440, because the buttons need room on both sides. A button is 84 × 80 and
+   with `border-radius: 999px` practically a circle of radius 40. The track
+   lies at 162: 18 pixels of room inwards to the dividing ring at 102 to 104,
+   18 outwards to the dock's edge. */
 .cb-ui[data-style="radial"] .cb-dock {
   width: 440px;
   height: 440px;
   border-radius: 50%;
   padding: 0;
   display: block;
-  /* Der dünne Ring um die Mitte trennt den Puffer-Stand von den Aktionen — in
-     einer Leiste täte das der Trennstrich, der hier keinen Platz hat. */
+  /* The thin ring around the middle separates the buffer's state from the
+     actions — in a bar the divider would do that, which has no room here. */
   background:
     radial-gradient(
       circle,
@@ -974,7 +953,7 @@ body,
     linear-gradient(180deg, var(--con-dock-top) 0%, var(--con-dock-bottom) 100%);
 }
 
-/* Und geht auch nicht nach unten weg, sondern zieht sich zusammen. */
+/* And it does not leave downwards either, it contracts. */
 .cb-ui[data-style="radial"] .cb-dock[data-leaving="true"] {
   animation-name: cb-radial-out;
 }
@@ -1008,9 +987,9 @@ body,
   width: 120px;
 }
 
-/* In der Mitte des Rings ist die Zeile schmal, aber hoch darf sie sein: hier
-   wird umgebrochen statt abgeschnitten. In der Leiste unten ist es umgekehrt —
-   dort ist Breite da und Höhe knapp. */
+/* In the middle of the ring the line is narrow, but it may be tall: here it
+   wraps instead of being cut off. In the bar at the bottom it is the other
+   way round — width is there and height is short. */
 .cb-ui[data-style="radial"] .cb-session {
   white-space: normal;
   overflow: visible;
@@ -1021,17 +1000,15 @@ body,
   display: none;
 }
 
-/* Die sechs Knöpfe auf den Kreis, alle 60 Grad einer. `nth-of-type` zählt nur
-   die `button` unter den Geschwistern — der Statusblock ist ein `div`, die
-   Trennstriche sind `span`, die stören also nicht. Die Reihenfolge ist die im
-   Markup: Clip, Aufnahme, Screenshot, Clips, Ton, Leistung.
+/* The six buttons on the circle, one every 60 degrees. `nth-of-type` counts
+   only the `button`s among the siblings — the status block is a `div`, the
+   dividers are `span`s, so they do not get in the way. The order is the one in
+   the markup: clip, recording, screenshot, clips, audio, performance.
 
-   Es waren einmal fünf, gleichmäßig auf 72 Grad verteilt. Mit dem Ton-Panel
-   kam ein sechster dazu, und der hätte ohne eigene Stelle in der Mitte
-   gelegen, über dem Puffer-Stand — der Kreis muss also mitwachsen, nicht nur
-   die Liste. Der siebte, der Freunde-Knopf, hat seine Aufteilung darunter.
-   Der achte (Markers) seine eigene. Wer einen neunten hinzufügt, rechnet
-   neu: `x = 162·sin α`, `y = −162·cos α`, α in gleichen Schritten. */
+   The seventh, the friends button, has its layout below, and the eighth
+   (markers) its own. A button without a place of its own would lie in the
+   middle, over the buffer's state, so whoever adds a ninth works it out
+   anew: `x = 162·sin α`, `y = −162·cos α`, α in equal steps. */
 .cb-ui[data-style="radial"] .cb-dock-btn {
   position: absolute;
   left: 50%;
@@ -1063,11 +1040,11 @@ body,
   translate: -140px -81px;
 }
 
-/* Angemeldet kommt der Freunde-Knopf als siebter dazu — und stand ohne eigene
-   Stelle genau in der Mitte, über dem Puffer-Stand. Dann gilt eine zweite
-   Aufteilung, alle 360/7 ≈ 51,4 Grad einer, nach derselben Formel. Der Abstand
-   zwischen zwei Nachbarn ist damit 141 statt 162 — bei 80 Durchmesser bleiben
-   gut 60 Pixel Luft. Ohne Anmeldung gilt die Sechser-Aufteilung darüber. */
+/* Signed in, the friends button joins as the seventh. Then a second layout
+   holds, one every 360/7 ≈ 51.4 degrees, by the same formula. The distance
+   between two neighbours is then 141 instead of 162 — with a diameter of 80
+   a good 60 pixels of room remain. Signed out, the layout for six above
+   holds. */
 .cb-ui[data-style="radial"] .cb-dock:has(.cb-dock-btn:nth-of-type(7)) .cb-dock-btn:nth-of-type(1) {
   translate: 0px -162px;
 }
@@ -1132,30 +1109,28 @@ body,
   translate: -114.6px -114.6px;
 }
 
-/* Der Hub beim Überfahren geht in `translate`, nicht in `transform` — der
-   trägt hier schon die Position auf dem Kreis, und ein zweiter Wert darin
-   hätte den Knopf in die Mitte zurückgezogen. */
+/* The lift on hover goes into `translate`, not into `transform` — that
+   already carries the position on the circle here, and a second value in it
+   would have pulled the button back into the middle. */
 .cb-ui[data-style="radial"] .cb-dock-btn:hover:not(:disabled),
 .cb-ui[data-style="radial"] .cb-dock-btn:active:not(:disabled) {
   transform: none;
 }
 
-/* EinFabo Anmerkung zu v19: die Icons müssen zum runden Thema passen. Erster
-   Schritt ohne neue Zeichnungen — runde Enden und runde Ecken an den
-   Strichen, die es schon gibt. CSS schlägt dabei die Attribute im SVG. */
+/* The icons have to fit the round theme: round ends and round corners on the
+   strokes that are there. CSS beats the attributes in the SVG here. */
 .cb-ui[data-style="radial"] .cb-dock-btn svg {
   stroke-linecap: round;
   stroke-linejoin: round;
   stroke-width: 1.6;
 }
 
-/* Rund bis in die Ecken. In einem Stil, dessen ganze Form der Kreis ist, darf
-   nichts eckig aufblitzen: nicht die Fläche, die ein Knopf unter dem Zeiger
-   bekommt, nicht die Markierung unter dem offenen Panel, nicht das Panel
-   selbst und nichts darin.
+/* Round into the corners. In a style whose whole shape is the circle nothing
+   may flash up square: not the surface a button gets under the pointer, not the
+   mark under the open panel, not the panel itself and nothing in it.
 
-   Die Knöpfe werden zur Pille und nicht zum Kreis, weil sie hier ihre
-   Beschriftung behalten — anders als im Stil „Pille", wo genau die wegfällt. */
+   The buttons become pills and not circles because they keep their labels
+   here — unlike in the "pill" style, where exactly those are left out. */
 .cb-ui[data-style="radial"] .cb-dock-btn {
   border-radius: 999px;
 }
@@ -1180,7 +1155,8 @@ body,
   border-radius: 50%;
 }
 
-/* Das Panel rückt nach rechts und kommt von dort herein, statt von unten. */
+/* The panel moves to the right and comes in from there instead of from
+   below. */
 .cb-ui[data-style="radial"] .cb-sheet-pos {
   left: auto;
   right: 4%;
@@ -1218,7 +1194,7 @@ body,
   }
 }
 
-/* Hilfszeile und Notiz gehören zum Ring und gehen denselben Weg wie er. */
+/* Help line and note belong to the ring and go the same way as it does. */
 .cb-ui[data-style="radial"] .cb-dock-line {
   bottom: calc(var(--inset, 0px) + 3rem);
   translate: calc(-50% - var(--ring-shift)) 0;
@@ -1230,50 +1206,48 @@ body,
   transition: translate 320ms var(--ease-entrance);
 }
 
-/* Der Ring steht mitten im Bild, der Player nimmt sich das ganze Fenster —
-   ohne das hier lägen sie übereinander. Die Leiste unten hat das Problem
-   nicht, der Player endet über ihr.
+/* The ring stands in the middle of the picture, the player takes the whole
+   window — without this they would lie on top of each other. The bar at the
+   bottom does not have that problem; the player ends above it.
 
-   Hier stand einmal schlicht `opacity: 0`, und es tat nichts: der Ring blieb
-   über dem laufenden Clip stehen. Der Grund ist die Kaskade, nicht die
-   Spezifität. `.cb-rise` trägt `cb-radial-in ... both`, und die Keyframes
-   enden bei `opacity: 1`. **Eine laufende oder nachwirkende Animation schlägt
-   jede normale Deklaration** — egal, wie spezifisch die ist. Gegen eine
-   Animation hilft nur eine Animation (oder `!important`, was hier die falsche
-   Antwort wäre).
+   A plain `opacity: 0` does nothing here: the ring stayed over the running
+   clip. The reason is the cascade, not specificity. `.cb-rise` carries
+   `cb-radial-in ... both`, and the keyframes end at `opacity: 1`. **An
+   animation that is running or still in effect beats every normal declaration**
+   — however specific that one is. Against an animation only an animation helps
+   (or `!important`, which would be the wrong answer here).
 
-   Also wird sie ersetzt statt überstimmt. Das ist die eine Stelle, an der die
-   Hausregel „anhalten statt abbrechen" nicht gilt: die Auffahrt ist längst
-   durch, wenn ein Clip anläuft — dorthin kommt man nur über das Clip-Panel,
-   und das braucht länger als die 380 ms. Beim Zurückkommen greift wieder
-   `cb-radial-in`, der Ring dreht sich also herein, wie er gekommen ist. */
+   So it is replaced instead of overruled. This is the one place where the
+   rule "stop instead of breaking off" does not hold: the way in is long
+   through when a clip starts — the only way there is the clip panel, and
+   that takes longer than the 380 ms. On the way back `cb-radial-in` takes
+   hold again, so the ring turns in the way it came. */
 .cb-ui[data-style="radial"][data-playing="true"] .cb-rise,
 .cb-ui[data-style="radial"][data-playing="true"] .cb-dock-line {
   animation: cb-fade-out var(--ring-exit) ease-in both;
   pointer-events: none;
 }
 
-/* Nacheinander, nicht gleichzeitig.
+/*
+ * One after the other, not at the same time.
  *
- * Der Ring und der Player nehmen dieselbe Mitte. Beide fingen bisher im selben
- * Bild an — der Player stand sofort da, der Ring brauchte seine Zeit zum Gehen,
- * und für ein paar Bilder lag er mitten auf dem Video. Von EinFabo im Spiel
- * gefunden: „er ist für ein paar Frames noch da".
+ * The ring and the player take the same middle. Started in the same frame, the
+ * player was there at once, the ring needed its time to leave, and for a few
+ * frames it lay in the middle of the video.
  *
- * Also erst der eine hinaus, dann der andere herein. Die Wartezeit des Players
- * ist genau die Gehzeit des Rings, beide aus `--ring-exit` — eine Zahl, zwei
- * Regeln, damit sie nicht auseinanderlaufen können. Sie steht oben bei
- * `--ring-shift`, wo die Maße dieses Stils zusammenliegen, und ist kürzer als
- * die üblichen 160 ms: hier steht sie vor einer Wartezeit, und was man wartet,
- * merkt man. */
+ * So first the one out, then the other in. The player's wait is exactly the
+ * time the ring takes to leave, both from `--ring-exit` — one number, two
+ * rules, so they cannot drift apart. It stands above at `--ring-shift`, where
+ * this style's measures are together, and is shorter than the usual 160 ms:
+ * here it comes before a wait, and a wait is noticed.
+ */
 .cb-ui[data-style="radial"] .cb-stage {
   animation: cb-stage-in 160ms var(--ease-entrance) var(--ring-exit) both;
 }
 
-/* `both` ist hier das Tragende und nicht die Kür: es hält den Anfangswert
-   während der Wartezeit fest. Ohne das stünde der Player die ersten 100 ms
-   voll sichtbar da — also genau in dem Fenster, das die Wartezeit schließen
-   soll. */
+/* `both` carries the weight here: it holds the first value during the wait.
+   Without it the player would be fully visible for the first 100 ms — in
+   exactly the window the wait is meant to close. */
 @keyframes cb-stage-in {
   from {
     opacity: 0;
@@ -1293,14 +1267,14 @@ body,
   .cb-ui[data-style="radial"] .cb-stage {
     animation: none;
   }
-  /* Ohne Animation geht der Ring sofort, der Player kommt sofort — die
-     Überlappung, gegen die die Staffelung gebaut ist, gibt es dann gar nicht.
-     Die Wartezeit bliebe aber als Loch stehen, also muss sie hier mit weg. */
+  /* Without animation the ring leaves at once and the player comes at once —
+     the overlap the staggering is built against does not exist then. But the
+     wait would stay as a hole, so it has to go here too. */
   .cb-ui[data-style="radial"] {
     --ring-exit: 0ms;
   }
-  /* Der Weg zur Seite bleibt — er schafft Platz, das ist keine Zierde —, aber
-     er wird gegangen statt vorgeführt. */
+  /* The way to the side stays — it makes room, that is no ornament —, but it
+     is taken at once instead of shown. */
   .cb-ui[data-style="radial"] .cb-rise,
   .cb-ui[data-style="radial"] .cb-dock-line,
   .cb-ui[data-style="radial"] .cb-note-slot {

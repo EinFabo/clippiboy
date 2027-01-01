@@ -76,8 +76,8 @@ export function GeneralTab() {
           </Row>
         </Card>
       </section>
-      {/* Not in the setup and not among the everyday switches (EinFabo,
-          2026-10-05): it stays on unless someone goes looking for it. */}
+      {/* Not in the setup and not among the everyday switches:
+          it stays on unless someone goes looking for it. */}
       <section>
         <SectionTitle title="Watermark" />
         <Card className="divide-y divide-line">

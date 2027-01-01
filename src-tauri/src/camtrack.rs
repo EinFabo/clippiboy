@@ -242,7 +242,7 @@ impl Inbox {
 pub struct CamShared {
     pub ring: Mutex<CamRing>,
     pub preview: PreviewSlot,
-    /// The newest raw frame with its QPC — screenshots (stage 4) take it.
+    /// The newest raw frame with its QPC — screenshots take it.
     pub latest: Mutex<Option<Arc<Frame>>>,
     pub status: Mutex<Option<crate::model::CamStatus>>,
     pub errors: crate::pipeline::ErrorSlot,
@@ -466,7 +466,7 @@ pub struct Gap {
     pub to_100ns: Option<i64>,
 }
 
-/// Where a recording takes the cam's packets as they come (stage 4). Called
+/// Where a recording takes the cam's packets as they come. Called
 /// while the ring's lock is held, like `Recorder::video`.
 pub trait PacketTap: Send + Sync {
     fn cam(&self, packet: &EncodedPacket);

@@ -138,11 +138,10 @@ function untilSized(width: number, height: number): Promise<void> {
 }
 
 /**
- * Die Spielzeit, wie sie unter dem Spielnamen steht.
+ * The play time as it stands under the game's name.
  *
- * Nicht `formatDuration`: das liefert `1:12:34` und liest sich damit wie die
- * Länge eines Clips. Gefragt ist hier die Größenordnung, nicht die Sekunde —
- * niemand will beim Spielen wissen, dass es 1:12:34 sind.
+ * Not `formatDuration`: that gives `1:12:34` and reads like the length of a
+ * clip. What is wanted here is the order of magnitude, not the second.
  */
 function sessionTime(seconds: number): string {
   if (seconds < 60) return "just started";
@@ -152,12 +151,12 @@ function sessionTime(seconds: number): string {
 }
 
 /**
- * Wie viele der Clips von heute sind.
+ * How many of the clips are from today.
  *
- * „Heute" heißt Kalendertag und nicht „in den letzten 24 Stunden": wer über
- * Mitternacht hinaus spielt, sieht die Zählung dabei umspringen. Das ist die
- * unangenehmere von zwei Antworten, aber die, die zu dem Wort passt — und die
- * andere hieße, die Sitzung zweimal zu erklären.
+ * "Today" means the calendar day and not "the last 24 hours": whoever plays
+ * past midnight sees the count start over. That is the less pleasant of two
+ * answers, but the one that fits the word — and the other would mean explaining
+ * the session twice.
  */
 function clipsToday(clips: Clip[]): number {
   const midnight = new Date();
@@ -193,9 +192,11 @@ export function Console() {
   );
   /** The Discord channel clips can be posted to, if one is connected. */
   const webhook = useWebhook();
-  /** Die eingestellten Tonquellen — allein für den Warnstreifen. Der Kern
-   *  meldet Fehler und Auffälligkeiten je Quellen-Id, und einen Namen dazu hat
-   *  nur die Konfiguration. */
+  /**
+   * The audio sources that are set up — only for the warning strip. The core
+   * reports errors and oddities by source id, and only the configuration has a
+   * name for it.
+   */
   const [sources, setSources] = useState<AudioSource[]>(inTauri ? [] : mockConfig.sources);
   /** The settings as the core last handed them here — read on opening, then
    *  each answer to a source write — with this console's writes still on
@@ -216,16 +217,18 @@ export function Console() {
         read: () => api.getConfig(),
       }),
   );
-  /** Clips von heute — die Zahl im Statusblock. */
+  /** Today's clips — the number in the status block. */
   const [today, setToday] = useState(inTauri ? 0 : clipsToday(mockClips));
   /** Clips from friends not opened yet — the Inbox in the main window. */
   const [unseen, setUnseen] = useState(
     inTauri ? 0 : mockInbox(mockClips, window.location.search).filter((c) => c.unseen).length,
   );
   const [panel, setPanel] = useState<Panel>(null);
-  /** Der Freunde-Knopf steht nur da, wenn es Freunde geben kann; die Zahl an
-   *  ihm sind offene Anfragen, die man im Panel gleich annehmen kann.
-   *  Clips from friends not opened yet count in it too. */
+  /**
+   * The friends button only stands there when there can be friends; the number
+   * on it is open requests, which can be accepted right in the panel. Clips
+   * from friends not opened yet count in it too.
+   */
   const friendsSignedIn = useFriends((s) => s.signedIn);
   const friendRequests = useFriends((s) => s.lists.incoming.length);
   const friendsOnline = useFriends((s) => Object.keys(s.presence).length);
@@ -234,35 +237,39 @@ export function Console() {
     ...(unseen > 0 ? [newClipsLine(unseen)] : []),
     `${friendsOnline} online`,
   ].join(" · ");
-  /** Zählt jedes Öffnen. Das Fenster wird nur versteckt, die Seite bleibt
-   *  geladen — ohne diesen Schlüssel liefe das Licht um das Dock (`cb-dock`)
-   *  genau einmal pro Programmstart statt bei jedem Öffnen. */
+  /**
+   * Counts every opening. The window is only hidden and the page stays loaded —
+   * without this key the light around the dock (`cb-dock`) would run exactly
+   * once per program start instead of on every opening.
+   */
   const [opened, setOpened] = useState(0);
   /** The panel that was just closed, kept on screen for as long as its way out
    *  runs. Without it a panel vanished between two frames. */
   const [leavingPanel, setLeavingPanel] = useState<Panel>(null);
-  /** The console is on its way out: everything fades, and the core hides the
-   *  window once that has played.
+  /**
+   * The console is on its way out: everything fades, and the core hides the
+   * window once that has played.
    *
-   *  Startet in der App auf `true`, also „nicht auf dem Schirm". Das Fenster
-   *  lebt zwischen den Öffnungen weiter, und was darin gezeichnet steht,
-   *  während es versteckt ist, ist genau das, was beim nächsten `show()` für
-   *  die ersten Bilder zu sehen ist — bevor `console-opened` überhaupt
-   *  ankommt. Stand die Seite dabei fertig gezeichnet da, sah man das alte
-   *  Dock kurz stehen und dann auffahren: das Zucken beim Öffnen. Im Browser
-   *  (`npm run dev`) gibt es kein Fenster, das versteckt würde — dort steht
-   *  die Konsole von Anfang an da. */
+   * Starts as `true` in the app, that is "not on the screen". The window lives
+   * on between openings, and what is drawn in it while it is hidden is exactly
+   * what the first frames of the next `show()` show — before `console-opened`
+   * even arrives. With the page fully drawn, the old dock stood there briefly
+   * and then slid in: a twitch on opening. In the browser (`npm run dev`) there
+   * is no window to hide — there the console is up from the start.
+   */
   const [closing, setClosing] = useState(inTauri);
-  /** Der Clip im Player, als Id. Als Objekt wäre er nach jedem `loadClips()`
-   *  veraltet — ein gerade geänderter Name oder Favorit stünde dann im Player
-   *  noch alt da. */
+  /**
+   * The clip in the player, as an id. As an object it would be out of date
+   * after every `loadClips()` — a name or favourite just changed would still be
+   * the old one in the player.
+   */
   const [playingId, setPlayingId] = useState<string | null>(null);
   const [renaming, setRenaming] = useState<string | null>(null);
   const [confirming, setConfirming] = useState<string | null>(null);
   // Deleting takes the clip's share link down too — said in the question.
   // The clip the answer is about: a late one for another clip changes nothing.
   const [linkedClip, setLinkedClip] = useState<string | null>(null);
-  /** Die Kachel, über der gerade die Freundeliste zum Senden liegt. */
+  /** The tile the friend list for sending lies over right now. */
   const [sendFor, setSendFor] = useState<string | null>(null);
   useEffect(() => {
     if (panel !== "clips") setSendFor(null);
@@ -276,29 +283,37 @@ export function Console() {
   /** Counts openings, so a wait for the page's size that is overtaken — by a
    *  closing, or by the next opening — does not start a stale one. */
   const openTicket = useRef(0);
-  /** Der ausstehende Aufruf am Ende des Wegs hinaus, zum Abbrechen. */
+  /** The pending call at the end of the way out, to cancel it. */
   const closeTimer = useRef<number | null>(null);
-  /** Ob die Konsole in Bildschirmaufnahmen zu sehen ist — nur für den Satz
-   *  unter dem Dock, der sonst etwas Falsches behauptet. */
+  /**
+   * Whether the console can be seen in screen recordings — only for the
+   * sentence under the dock, which would otherwise claim something wrong.
+   */
   const [inCapture, setInCapture] = useState(false);
   /** What "Copy for Discord" aims at, from the setting "Discord upload limit". */
   const [discordTarget, setDiscordTarget] = useState(() => discordMb(undefined));
-  /** Der violette Schein in den unteren Bildschirmecken. Kommt in der App
-   *  ausschließlich aus `console-opened` — der Kern legt ihn dem Ereignis bei,
-   *  mit dem die Konsole aufgeht, damit er im selben Bild steht wie alles
-   *  andere. Im Browser (`npm run dev`) gibt es keinen Kern, dort ist er an,
-   *  damit man ihn beim Bauen sieht. */
+  /**
+   * The violet glow in the lower screen corners. In the app it comes from
+   * `console-opened` only — the core adds it to the event the console opens
+   * with, so it is there in the same frame as everything else. In the browser
+   * (`npm run dev`) there is no core; there it is on, so it can be seen while
+   * building.
+   */
   const [glow, setGlow] = useState(!inTauri);
-  /** Die Gestalt des Docks. Kommt denselben Weg wie `glow` und aus demselben
-   *  Grund: das Fenster steht schon, wenn die Seite es erfährt, und ein Dock,
-   *  das sich nach dem Aufgehen noch umbaut, hätte man gesehen. */
+  /**
+   * The dock's shape. Comes the same way as `glow` and for the same reason: the
+   * window is already up when the page learns of it, and a dock that rebuilds
+   * itself after opening would be seen.
+   */
   const [style, setStyle] = useState<ConsoleStyle>("dock");
 
-  /** Der Verlauf der letzten Minute (k07) und was der Kern gerade an Meldungen
-   *  schickt (k02). Beide sammeln auch dann weiter, wenn die Konsole zu ist —
-   *  das Fenster lebt ja, und die Ereignisse gehen an jedes. Genau darauf kommt
-   *  es an: man macht die Konsole auf, *weil* eben etwas geruckelt hat, und
-   *  findet den Einbruch dann noch vor. */
+  /**
+   * The course of the last minute and the notices the core is sending right
+   * now. Both keep collecting while the console is closed — the window lives
+   * on, and the events go to every one. That is the point: the console is
+   * opened *because* something just stuttered, and the drop is then still there
+   * to be found.
+   */
   const trend = useTrend(targetFps);
   const trendPush = trend.push;
   const trendRecord = trend.record;
@@ -306,13 +321,17 @@ export function Console() {
   /** The newest status that arrived while hidden; `begin()` shows it. */
   const latestStatus = useRef<EngineStatus | null>(null);
   const { errors: sourceErrors, warnings: sourceWarnings } = useAudioTrouble();
-  /** Die Pegelbalken des Ton-Panels. Sie werden an React vorbei gezeichnet —
-   *  warum, steht in `Audio.tsx`. */
+  /**
+   * The audio panel's level bars. They are drawn past React — `Audio.tsx` says
+   * why.
+   */
   const levelBars = useLevelBars();
 
-  /** Der laufende Clip, wie er zuletzt aus der Liste kam. Die Liste hält nur
-   *  die letzten sechs: wird während des Zusehens einer gespeichert, fällt der
-   *  sechste heraus — und ohne diesen Rückhalt fiele der Player mit ihm zu. */
+  /**
+   * The running clip as it last came from the list. The list holds only the
+   * last six: if one is saved while watching, the sixth drops out — and without
+   * this the player would close with it.
+   */
   const kept = useRef<Clip | null>(null);
   const fresh = playingId ? (clips.find((c) => c.id === playingId) ?? null) : null;
   useEffect(() => {
@@ -328,12 +347,16 @@ export function Console() {
     noteTimer.current = window.setTimeout(() => setNote(null), 2600);
   }, []);
 
-  /** Ob die Konsole gerade weg ist. Dann liest sie bei Änderungen nichts nach —
-   *  jedes Öffnen lädt die Liste ohnehin neu (`begin`). */
+  /**
+   * Whether the console is gone right now. Then it reads nothing again on
+   * changes — every opening loads the list anew anyway (`begin`).
+   */
   const hidden = useRef(inTauri);
-  /** Die laufende Ladung, und ob währenddessen noch etwas geändert wurde.
-   *  `clearGame` über viele Clips schickt ein `clips-changed` je Clip; daraus
-   *  wird so eine Ladung plus höchstens eine danach, nicht eine je Clip. */
+  /**
+   * The load under way, and whether something else changed meanwhile.
+   * `clearGame` over many clips sends one `clips-changed` per clip; this makes
+   * one load plus at most one after it out of that, not one per clip.
+   */
   const loading = useRef(false);
   const again = useRef(false);
 
@@ -347,8 +370,8 @@ export function Console() {
     try {
       do {
         again.current = false;
-        // Die ganze Liste kommt ohnehin über die Brücke; die Zählung für den
-        // Statusblock kostet deshalb nichts extra und braucht kein Backend.
+        // The whole list comes over the bridge anyway; the count for the status
+        // block therefore costs nothing extra and needs no backend.
         const all = await api.listClips();
         setClips(all.slice(0, RECENT));
         setToday(clipsToday(all));
@@ -361,7 +384,7 @@ export function Console() {
     }
   }, [say]);
 
-  /** Nachlesen nach einer Änderung von außen — nur, solange man es sieht. */
+  /** Read again after a change from outside — only while it can be seen. */
   const refreshClips = useCallback(() => {
     if (!hidden.current) void loadClips();
   }, [loadClips]);
@@ -375,33 +398,37 @@ export function Console() {
     }
   }, []);
 
-  /** Die Blende ist durch — jetzt darf der Kern das Fenster verstecken. Zwei
-   *  Bilder Abstand, damit das letzte, leere Bild auch auf dem Schirm war:
-   *  `animationend` sagt nur, dass es berechnet ist. Kommt zweimal (Ereignis
-   *  und Notfall-Uhr), zählt das erste. */
+  /**
+   * The fade is through — now the core may hide the window. Two frames later,
+   * so that the last, empty frame was on the screen too: `animationend` only
+   * says that it has been computed. Comes twice (event and emergency clock);
+   * the first counts.
+   */
   const finishClose = useCallback(() => {
     if (closeTimer.current === null) return;
     window.clearTimeout(closeTimer.current);
     closeTimer.current = null;
     requestAnimationFrame(() =>
       requestAnimationFrame(() => {
-        // Inzwischen weggetabbt: `console-closed` hat schon aufgeräumt, und ein
-        // Aufruf jetzt zöge den Vordergrund von dort weg.
+        // Tabbed away meanwhile: `console-closed` has already cleaned up, and a
+        // call now would pull the foreground away from there.
         if (closingRef.current) void api.closeConsole();
       }),
     );
   }, []);
 
-  /** Out of the way first, hidden second. The window itself is hidden by the
-   *  core, and that takes effect the same frame — so the whole console has to
-   *  have left the screen before the call goes out.
+  /**
+   * Out of the way first, hidden second. The window itself is hidden by the
+   * core, and that takes effect the same frame — so the whole console has to
+   * have left the screen before the call goes out.
    *
-   *  Auf das Ende der Blende gewartet, nicht auf die Uhr. Eine Uhr über
-   *  `CLOSE_MS` lief los, bevor die Blende überhaupt anfing (sie beginnt erst
-   *  mit dem nächsten gezeichneten Bild), und ohne GPU kommen die Bilder nicht
-   *  pünktlich — das Fenster verschwand bei gut zwei Dritteln der Blende. Die
-   *  Uhr bleibt nur als Notnagel, falls `animationend` nie kommt (etwa bei
-   *  reduzierter Bewegung). */
+   * Waits for the end of the fade, not for the clock. A clock over `CLOSE_MS`
+   * started before the fade had even begun (it starts only with the next frame
+   * drawn), and without a GPU the frames do not come on time — the window
+   * vanished at a good two thirds of the fade. The clock stays only as a
+   * fallback in case `animationend` never comes (with reduced motion, for
+   * example).
+   */
   const close = useCallback(() => {
     if (!inTauri || closingRef.current) return;
     closingRef.current = true;
@@ -438,7 +465,7 @@ export function Console() {
           return;
         }
         setStatus(e.payload);
-        // Im selben Zuhörer, damit beide Änderungen in einem Rendern landen.
+        // In the same listener, so that both changes land in one render.
         trendPush(e.payload);
       }),
       listen<Clip>("clip-saved", () => refreshClips()),
@@ -446,37 +473,35 @@ export function Console() {
       listen("markers-changed", () => {
         if (!hidden.current) void loadMarkers();
       }),
-      // Gelöscht oder geändert, egal in welchem Fenster — auch die eigenen
-      // Änderungen kommen hierüber zurück, sonst bliebe die Liste alt.
+      // Deleted or changed, in whichever window — our own changes come back
+      // this way too, or the list would stay old.
       events.onClipsChanged(() => refreshClips()),
-      // Der Hotkey zum Schließen. Er geht über die Seite wie Escape, damit der
-      // Weg hinaus gespielt wird, bevor der Kern das Fenster versteckt.
+      // The hotkey for closing. It goes through the page like Escape, so the
+      // way out is played before the core hides the window.
       listen("console-close-request", () => close()),
       // Gone from the screen — alt-tabbed away, or the game took the focus
       // back. It comes back as it opens, so everything standing goes now.
       listen("console-closed", () => {
-        // Der Weg hinaus ist überholt, das Fenster ist schon weg. Bricht man
-        // den ausstehenden Aufruf nicht ab, läuft er gleich noch los und zieht
-        // über `restore_foreground()` den Vordergrund von dem weg, wohin
-        // gerade getabbt wurde.
+        // The way out is overtaken, the window is already gone. If the pending
+        // call is not cancelled, it still runs a moment later and, through
+        // `restore_foreground()`, pulls the foreground away from wherever was
+        // just tabbed to.
         if (closeTimer.current !== null) {
           window.clearTimeout(closeTimer.current);
           closeTimer.current = null;
         }
         closingRef.current = false;
         hidden.current = true;
-        // Auf `true`, nie auf `false`. Auf `false` ließ es die
-        // Eingangs-Animation auf einem Fenster wieder anlaufen, das gerade
-        // verschwindet — mitten in der Ausgangs-Animation sprang das Dock
-        // zurück, und das war das Zucken beim Raustabben.
+        // To `true`, never to `false`. `false` made the entry animation start
+        // again on a window that was just vanishing — in the middle of the exit
+        // animation the dock jumped back, a twitch on tabbing away.
         //
-        // Stehenlassen war aber auch falsch: wer weggetabbt ist, hat nie
-        // `closing` gesetzt, und die Seite blieb fertig gezeichnet hinter
-        // einem versteckten Fenster liegen. Beim nächsten Öffnen stand genau
-        // dieses alte Bild ein paar Frames lang da. Hier ist das Fenster schon
-        // weg (der Kern versteckt es, bevor er das hier sendet), die Blende
-        // sieht also niemand — sie hinterlässt nur eine leere Seite für das
-        // nächste Mal.
+        // Leaving it alone was wrong too: tabbing away never sets `closing`,
+        // and the page stayed fully drawn behind a hidden window. On the next
+        // opening exactly that old picture stood there for a few frames. Here
+        // the window is already gone (the core hides it before sending this),
+        // so nobody sees the fade — it only leaves an empty page for the next
+        // time.
         openTicket.current += 1;
         setClosing(true);
         setPanel(null);
@@ -532,12 +557,11 @@ export function Console() {
       setConfirming(null);
       setScale(payload.scale || 1);
       setBottomInset(payload.bottomInset);
-      // Der Schein kommt mit dem Ereignis, nicht aus dem `getConfig()`
-      // darunter: der ist ein Aufruf über die Brücke und kommt erst ein paar
-      // Bilder später zurück. Wurde er zwischendurch abgeschaltet, während
-      // die Konsole zu war, sah man ihn genau so lange noch einmal
-      // aufleuchten. Hier steht er im selben Rutsch wie `closing` — eine
-      // Zeichnung, kein Nachziehen.
+      // The glow comes with the event, not from the `getConfig()` below: that
+      // is a call over the bridge and comes back only a few frames later.
+      // Switched off while the console was closed, it lit up once more for just
+      // that long. Here it is set together with `closing` — one drawing,
+      // nothing catching up.
       setGlow(payload.glow);
       setStyle(payload.style);
       void loadClips();
@@ -565,14 +589,14 @@ export function Console() {
   const show = useCallback(
     (next: Panel, clipId: string | null = null) => {
       if (panelTimer.current) window.clearTimeout(panelTimer.current);
-      // Von einem Panel direkt zum anderen: das alte bleibt stehen, solange
-      // sein Weg hinaus läuft, und die beiden überlappen sich dabei. Vorher
-      // wurde es in demselben Bild weggenommen, in dem das neue aufging — ein
-      // harter Tausch, bei dem für einen Moment gar nichts dastand.
+      // From one panel straight to another: the old one stays while its way out
+      // runs, and the two overlap. It used to be taken away in the same frame
+      // the new one opened in — a hard swap with nothing there at all for a
+      // moment.
       //
-      // Nicht beim Öffnen eines Clips aus der Clip-Liste heraus: da ist `next`
-      // dasselbe Panel, und stehen bleibt ohnehin nichts, weil der Player an
-      // die Stelle beider tritt.
+      // Not when a clip is opened from the clip list: `next` is the same panel
+      // then, and nothing stays anyway, because the player takes the place of
+      // both.
       const crossing = panel !== null && next !== null && panel !== next;
       setLeavingPanel(crossing ? panel : null);
       if (crossing) {
@@ -649,8 +673,10 @@ export function Console() {
       say("Renamed");
     });
 
-  /** Direkt an einen Freund — Annehmen und Fortschritt laufen danach im
-   *  Kern und in den Karten des Hauptfensters, hier reicht ein Satz. */
+  /**
+   * Straight to a friend — accepting and progress then run in the core and in
+   * the main window's cards; one sentence is enough here.
+   */
   const sendTo = (clip: Clip, friend: FriendUser) =>
     run(`send-${clip.id}`, async () => {
       setSendFor(null);
@@ -680,24 +706,26 @@ export function Console() {
       say("Clip saved");
     });
 
-  /** Eine Tonquelle ändern: lauter, leiser, stumm.
+  /**
+   * Change an audio source: louder, quieter, muted.
    *
-   *  Die Anzeige folgt sofort, der Kern mit einer kurzen Bremse. Der Grund
-   *  steht in `state.rs`: `upsert_source` geht über `replace_config`, und das
-   *  richtet die Tonquellen neu aus **und** schreibt die Konfiguration auf die
-   *  Platte. Am Regler gezogen wären das zwanzig Plattenschreiber die Sekunde,
-   *  über einem laufenden Spiel. Das Stummschalten ist ein einzelner Klick und
-   *  geht ohne Bremse durch — dort soll nichts hinterherhinken.
+   * The display follows at once, the core with a short brake. `state.rs` has
+   * the reason: `upsert_source` goes through `replace_config`, which lines up
+   * the audio sources anew **and** writes the configuration to disk. Dragging
+   * the slider would mean twenty disk writes a second, over a running game.
+   * Muting is a single click and goes through without the brake — nothing
+   * should lag there.
    *
-   *  Je Quelle eine eigene Bremse, nicht eine gemeinsame: sonst verschluckte
-   *  ein Griff an der zweiten Quelle den noch ausstehenden Stand der ersten.
+   * One brake per source, not a shared one: otherwise touching the second
+   * source would swallow the state of the first that is still waiting.
    *
-   *  The core's answers are taken (`outbox`): one write at a time, so no late
-   *  answer lands on a newer slider path, and what waits — a draft under the
-   *  brake, a queued write — stays on top. That way the console also learns
-   *  of a change made to a row in the main window, and sends only the fields
-   *  changed here, with the revision of the copy it built them on: a click on
-   *  mute no longer takes back the level the main window just set. */
+   * The core's answers are taken (`outbox`): one write at a time, so no late
+   * answer lands on a newer slider path, and what waits — a draft under the
+   * brake, a queued write — stays on top. That way the console also learns of a
+   * change made to a row in the main window, and sends only the fields changed
+   * here, with the revision of the copy it built them on: a click on mute no
+   * longer takes back the level the main window just set.
+   */
   const sourceTimers = useRef(new Map<string, number>());
   const changeSource = useCallback(
     (next: AudioSource, now = false) => {
@@ -740,9 +768,11 @@ export function Console() {
   const buffered = status.bufferActive ? status.bufferedSeconds : 0;
   const share = Math.min(1, buffered / bufferLength);
 
-  /** Die Sitzungszeile unter dem Spielnamen. Jedes Stück fällt für sich weg,
-   *  wenn es nichts zu sagen hat: kein Spiel keine Spielzeit, kein Clip keine
-   *  Zählung, kein lesbares Laufwerk kein freier Platz. */
+  /**
+   * The session line under the game's name. Every piece drops out on its own
+   * when it has nothing to say: no game no play time, no clip no count, no
+   * readable drive no free space.
+   */
   const recordingLeft = status.recording
     ? recordingSecondsLeft(
         status.freeBytes,
@@ -764,7 +794,7 @@ export function Console() {
     .filter(Boolean)
     .join(" · ");
 
-  /** Was gerade schiefläuft, für den Streifen über dem Dock. */
+  /** What is going wrong right now, for the strip above the dock. */
   const trouble = troubles({
     status,
     sources,
@@ -773,29 +803,33 @@ export function Console() {
     droppedRecently: trend.dropped,
   });
 
-  /** Die Zeile unter der Bildrate. Sie sagt nicht mehr nur, wie es *jetzt*
-   *  steht, sondern wann es zuletzt nicht so stand — dafür ist der Verlauf da. */
+  /**
+   * The line under the frame rate. It no longer says only how things stand
+   * *now*, but when they last did not — that is what the history is for.
+   */
   const fpsHint = () => {
     if (!status.bufferActive) return "Buffer off";
     if (trend.dipAgo === 0) return `of ${targetFps} · dropping right now`;
     if (trend.dipAgo !== null) return `of ${targetFps} · dipped ${trend.dipAgo} s ago`;
-    // „gemessen" allein stand hier und las sich wie „so schnell läuft deine
-    // Aufnahme". Gemeint ist etwas anderes: wie oft sich das Bild wirklich
-    // geändert hat. Die Aufnahme läuft immer auf der eingestellten Rate — steht
-    // das Bild still, wiederholt die Pipeline das letzte, und genau die fehlen.
+    // "Measured" alone used to stand here and read like "this is how fast your
+    // recording runs". Something else is meant: how often the picture really
+    // changed. The recording always runs at the rate that was set — when the
+    // picture stands still, the pipeline repeats the last one, and exactly
+    // those are missing here.
     return status.fps >= targetFps - 1
       ? `of ${targetFps} · full rate`
       : `of ${targetFps} · picture stood still`;
   };
 
-  /** Ein Panel, wie es über dem Dock steht.
+  /**
+   * A panel as it stands above the dock.
    *
-   *  Als Funktion und nicht als zwei Blöcke im Baum, weil beim Wechsel zwei
-   *  davon gleichzeitig dastehen — das gehende und das kommende. Welches oben
-   *  liegt, entscheidet dann die Reihenfolge im DOM, und die muss dieselbe
-   *  sein, egal in welche Richtung gewechselt wird. Als feste Blöcke hätte
-   *  der Weg von den Clips zur Leistung anders ausgesehen als der Rückweg,
-   *  weil dort mal das eine und mal das andere weiter unten stand. */
+   * A function and not two blocks in the tree, because on a change two of them
+   * are there at once — the one leaving and the one coming. Which lies on top
+   * is then decided by the order in the DOM, and that has to be the same
+   * whichever way the change goes. With fixed blocks the way from the clips to
+   * performance would have looked different from the way back.
+   */
   const sheetFor = (which: Exclude<Panel, null>, leaving: boolean) =>
     which === "clips" ? (
       <Sheet title="Recent clips" hint="Click to play · Esc to go back" leaving={leaving}>
@@ -939,11 +973,12 @@ export function Console() {
                         onClick={() =>
                           run("fav", async () => {
                             await api.setClipFavorite(clip.id, !clip.favorite);
-                            // Wie im Hauptfenster: mit dem Herz wandert die Datei
-                            // gleich in ihren Ordner. Nicht, solange sie hier
-                            // läuft — das Verschieben risse die Wiedergabe ab.
-                            // Spielt das Hauptfenster sie gerade, scheitert das
-                            // leise, und dessen Player holt es beim Schließen nach.
+                            // As in the main window: with the heart the file
+                            // moves into its folder right away. Not while it is
+                            // playing here — the move would break off playback.
+                            // If the main window is playing it, this fails
+                            // quietly, and that player makes up for it on
+                            // closing.
                             if (playingId !== clip.id) await api.fileClip(clip.id);
                           })
                         }
@@ -1012,9 +1047,9 @@ export function Console() {
         hint={`The last ${TREND_SECONDS} seconds`}
         leaving={leaving}
       >
-        {/* Der Verlauf steht über den Zahlen, nicht darunter: er beantwortet
-            die Frage, mit der man das Panel aufmacht — war da eben was? Die
-            Kacheln sagen dann, was es war. */}
+        {/* The history stands above the numbers, not below: it answers the
+           question the panel is opened with — was there something just now?
+           The tiles then say what it was. */}
         {trend.samples.length > 1 ? (
           <figure className="cb-trend-box mb-3">
             <TrendChart samples={trend.samples} targetFps={targetFps} />
@@ -1033,9 +1068,9 @@ export function Console() {
           <Stat label="FPS" value={status.fps.toFixed(0)} hint={fpsHint()} />
           <Stat
             label="Dropped"
-            // Der Zählerstand aus dem Status steht seit dem Start der Pipeline
-            // da und wächst nur. Hier zählt, was gerade fehlt — der Rest steht
-            // in der Zeile darunter.
+            // The counter in the status stands since the pipeline started and
+            // only grows. What counts here is what is missing right now — the
+            // rest is in the line below.
             value={String(trend.dropped)}
             hint={
               trend.dropped > 0
@@ -1060,8 +1095,10 @@ export function Console() {
       </Sheet>
     );
 
-  /** Was über dem Dock steht. Beim Wechsel sind es zwei: das gehende Panel
-   *  zuerst, das kommende danach. */
+  /**
+   * What stands above the dock. On a change there are two: first the panel
+   * leaving, then the one coming.
+   */
   const stack: { which: Exclude<Panel, null>; leaving: boolean }[] = [];
   if (leavingPanel && leavingPanel !== panel) {
     stack.push({ which: leavingPanel, leaving: true });
@@ -1069,9 +1106,9 @@ export function Console() {
   if (panel) stack.push({ which: panel, leaving: false });
 
   return (
-    // Kein Schleier über dem Spiel: was nicht die Konsole ist, bleibt
-    // unverändertes Spiel. Dock und Panels tragen ihre Lesbarkeit selbst, als
-    // fast deckende dunkle Fläche — siehe `.cb-dock` und `.cb-glass`.
+    // No veil over the game: what is not the console stays the game, unchanged.
+    // Dock and panels carry their legibility themselves, as an almost opaque
+    // dark surface — see `.cb-dock` and `.cb-glass`.
     //
     // A click on the empty room around the console closes what is open — a
     // panel first, then the console itself. `currentTarget` keeps it to the
@@ -1085,18 +1122,18 @@ export function Console() {
       }}
       className="fixed inset-0 select-none overflow-hidden text-ink"
     >
-      {/* Der Schein aus den unteren Ecken. Steht mit Absicht vor und außerhalb
-          von `.cb-ui`: dahinter, weil er hinter allem Bedienbaren liegen soll,
-          und außerhalb, weil `.cb-ui` die Größeneinstellung als `zoom` trägt —
-          darin gerechnet wüchse der Verlauf bei Größe 1,6 aus dem Bild heraus,
-          statt in den Ecken des Bildschirms zu sitzen, die er meint. */}
+      {/* The glow from the lower corners. Deliberately before and outside
+         `.cb-ui`: behind it, because it should lie behind everything that
+         can be operated, and outside, because `.cb-ui` carries the size
+         setting as `zoom` — inside it the gradient would grow out of the
+         picture at size 1.6 instead of sitting in the screen's corners. */}
       {glow && <div className="cb-glow" data-leaving={closing} />}
       {/* The cam above the glow, which would tint it, and below everything
           that follows — the player, the dock and the panels cover it. No
           z-index on any of them: the order here is the stacking order. */}
       <CamTile opened={opened} closing={closing} inCapture={inCapture} />
-      {/* Clips von Freunden, oben und außerhalb von `.cb-ui`: mit dem Dock hat
-          die Frage nichts zu tun, und sie soll nicht mitzoomen. */}
+      {/* Clips from friends, at the top and outside `.cb-ui`: the question
+         has nothing to do with the dock and should not zoom with it. */}
       <Offers onError={say} />
 
       {/* Everything that is operated. The size setting zooms this and nothing
@@ -1105,24 +1142,24 @@ export function Console() {
       <div
         className="cb-ui"
         data-style={style}
-        // Nur für den Ring: der steht mitten im Bild, und der Player nimmt
-        // sich das ganze Fenster. Die beiden lägen übereinander, also tritt
-        // der Ring zurück, solange ein Clip läuft. Die Leiste unten hat das
-        // Problem nicht, der Player endet über ihr.
+        // Only for the ring: it stands in the middle of the picture, and the
+        // player takes the whole window. The two would lie on top of each
+        // other, so the ring steps back while a clip runs. The bar at the
+        // bottom does not have that problem; the player ends above it.
         data-playing={playing ? "true" : "false"}
-        // Ebenfalls nur für den Ring: der steht in der Mitte, bis etwas
-        // aufgeht, und rückt dann zur Seite, um dem Panel Platz zu machen.
-        // `panel` und nicht `panel ?? leavingPanel`: beim Zumachen soll er
-        // gleich zurückwandern, während das Panel noch abblendet — zuerst
-        // Platz schaffen, dann hinlegen, und umgekehrt.
+        // Also only for the ring: it stands in the middle until something
+        // opens, and then moves aside to make room for the panel. `panel` and
+        // not `panel ?? leavingPanel`: on closing it should go back at once
+        // while the panel is still fading — make room first, then lay down, and
+        // the other way round.
         data-panel={panel ? "open" : "closed"}
-        // Wie viele Zeilen der Warnstreifen über dem Dock gerade belegt. Die
-        // Notiz („Clip gespeichert") steht darüber und rückt um genau so viel
-        // nach oben — siehe `--warn-lift` in console.css.
+        // How many lines the warning strip above the dock takes up right now.
+        // The note ("Clip saved") stands above it and moves up by just that
+        // much — see `--warn-lift` in console.css.
         data-warn={Math.min(trouble.length, TROUBLE_LINES)}
         data-leaving={closing}
-        // Das Ende der eigenen Blende, nicht das eines Kindes — die blubbern
-        // hier ebenfalls hoch.
+        // The end of our own fade, not of a child's — those bubble up here as
+        // well.
         onAnimationEnd={(event) => {
           if (
             closing &&
@@ -1164,19 +1201,19 @@ export function Console() {
           />
         )}
 
-        {/* Beim Wechsel stehen beide übereinander: das gehende zuerst, damit
-            das kommende darüber liegt. Der Schlüssel ist das Panel selbst —
-            ohne ihn nähme React denselben Kasten für beide und die
-            Animation liefe gar nicht erst an. */}
+        {/* On a change the two stand on top of each other: the one leaving
+           first, so the one coming lies above it. The key is the panel
+           itself — without it React would take the same box for both and the
+           animation would not even start. */}
         {!playing &&
           stack.map(({ which, leaving }) => (
             <Fragment key={which}>{sheetFor(which, leaving)}</Fragment>
           ))}
 
         {note && (
-          // Über dem Dock, wo der Klick war — außer der Player steht da, denn
-          // dann läge die Notiz genau auf der Schaltfläche, die sie
-          // beantwortet. Dann oben.
+          // Above the dock, where the click was — unless the player is there,
+          // because then the note would lie exactly on the button it answers.
+          // Then at the top.
           <div
             className={cn(
               "cb-note-slot pointer-events-none absolute left-1/2 -translate-x-1/2",
@@ -1193,20 +1230,20 @@ export function Console() {
 
         {/* The dock. Everything else on screen is a step away from here.
 
-            Zwei Kästen, nicht einer: die Auffahrt sitzt auf dem äußeren, die
-            Abfahrt auf dem Dock selbst — warum, steht bei `.cb-rise` in
-            console.css. Der Schlüssel gehört nach außen, damit beide
-            Animationen bei jedem Öffnen von vorn anfangen. */}
+           Two boxes, not one: the way in sits on the outer one, the way out
+           on the dock itself — `.cb-rise` in console.css says why. The key
+           belongs on the outside, so that both animations start over on
+           every opening. */}
         <div
           key={opened}
           data-leaving={closing}
           className="cb-rise absolute bottom-[calc(var(--inset,0px)+2rem)] left-1/2 -translate-x-1/2"
         >
-          {/* Der Warnstreifen sitzt im selben Kasten wie das Dock und liegt
-              über ihm (`bottom: 100%`). Damit geht er jeden Weg mit, den das
-              Dock geht — auch den des Rings, der mitten im Bild steht und zur
-              Seite rückt. Eine eigene Stelle im Fenster hätte für jeden der
-              drei Stile eine eigene Regel gebraucht. */}
+          {/* The warning strip sits in the same box as the dock and lies
+             above it (`bottom: 100%`). That way it goes wherever the dock
+             goes — the ring too, which stands in the middle of the picture
+             and moves aside. A place of its own in the window would have
+             needed a rule of its own for each of the three styles. */}
           <TroubleStrip list={trouble} />
           <div
             data-leaving={closing}
@@ -1241,9 +1278,9 @@ export function Console() {
               <span className="truncate text-xs text-ink-muted">
                 {status.game ?? "No game detected"}
               </span>
-              {/* Die Sitzung, direkt unter dem Spielnamen (k04). Sie steht nur
-                  da, wenn es etwas zu sagen gibt — eine Zeile, die „—" oder
-                  „0 Clips" behauptet, nähme dem Statusblock nur Ruhe. */}
+              {/* The session, right under the game's name. It only stands
+                 there when there is something to say — a line claiming "—"
+                 or "0 clips" would only take the calm from the status block. */}
               {session && (
                 <span className="cb-session truncate text-[11px] text-ink-faint">
                   {session}
@@ -1363,15 +1400,14 @@ function Sheet({
   children: React.ReactNode;
 }) {
   return (
-    // Prozent, nicht `vw`: `.cb-ui` trägt `zoom`, und Chromium multipliziert
-    // Viewport-Einheiten damit — bei Größe 1,6 waren aus 80vw 128 % der
-    // Bildschirmbreite geworden, und die Clips standen neben dem Bild. Ein
-    // Prozentsatz misst gegen das Elternteil und ist vom Zoom unberührt; die
-    // Obergrenze in Pixeln darf mitwachsen, sie deckelt ja nur.
-    // Derselbe Schnitt wie beim Dock: die Auffahrt auf dem äußeren Kasten, die
-    // Abfahrt auf dem Panel selbst — siehe `.cb-rise` in console.css. Sonst
-    // ersetzt die eine Animation die andere, und ein Panel, das mitten im
-    // Aufgehen geschlossen wird, springt erst an sein Ende.
+    // Percent, not `vw`: `.cb-ui` carries `zoom`, and Chromium multiplies
+    // viewport units by it — at size 1.6, 80vw had become 128 % of the screen's
+    // width, and the clips stood beside the picture. A percentage measures
+    // against the parent and is not touched by the zoom; the upper limit in
+    // pixels may grow along, it only caps. The same split as with the dock: the
+    // way in on the outer box, the way out on the panel itself — see `.cb-rise`
+    // in console.css. Otherwise one animation replaces the other, and a panel
+    // closed halfway through opening first jumps to its end.
     <div
       data-leaving={leaving}
       className="cb-sheet-pos absolute bottom-[calc(var(--inset,0px)+10rem)] left-1/2 w-[80%] max-w-[1100px] -translate-x-1/2"
@@ -1394,16 +1430,16 @@ function Sheet({
 }
 
 /**
- * Der Clip selbst, hier abgespielt — wofür die Galerie da ist.
+ * The clip itself, played here — which is what the gallery is for.
  *
- * Gebaut wie der Player der App, bis hin zur Leiste darunter: die kommt aus
- * `ui/PlayerControls` und ist dieselbe wie im Fenster, nur ohne Ausschnitt.
- * Die eingebauten `controls` des Browsers waren das einzige Stück Konsole, das
- * nicht nach ClippiBoy aussah.
+ * Built like the app's player, down to the bar below it: that comes from
+ * `ui/PlayerControls` and is the same as in the window, only without the trim.
+ * The browser's built-in `controls` were the only piece of the console that did
+ * not look like ClippiBoy.
  *
- * „In der App öffnen" ist der Weg hinaus für alles, was dieses kleine Fenster
- * nicht kann — Schneiden, die Tonspuren, der Export-Dialog —, und nimmt die
- * Stelle mit, an der hier gerade geschaut wurde.
+ * "Open in app" is the way out for everything this small window cannot do —
+ * cutting, the audio tracks, the export dialog —, and takes along the position
+ * being watched here.
  */
 function ClipStage({
   clip,
@@ -1420,7 +1456,7 @@ function ClipStage({
   /** The title to save (`null` clears it), `undefined` when nothing changed. */
   onRename: (title: string | null | undefined) => void;
   onClose: () => void;
-  /** Bekommt die Sekunde, an der der Clip gerade steht. */
+  /** Gets the second the clip stands at right now. */
   onOpenInApp: (at: number) => void;
   onCopy: () => void;
 }) {
@@ -1442,11 +1478,11 @@ function ClipStage({
   const source = fileUrl(clip.path);
   const src = source && retry > 0 ? `${source}?r=${retry}` : source;
 
-  // Während des Abspielens wird die Stelle an React vorbei gezeichnet: die
-  // Bildschleife schreibt Balken, Griff und Uhr direkt in den DOM. Ein
-  // `setTime` pro Bild wären sechzig Renderings die Sekunde, und WebView2
-  // rendert React und das Video auf demselben Faden — im Fenster der App hat
-  // genau das Videobilder gekostet (siehe `ClipPlayer`).
+  // During playback the position is drawn past React: the frame loop writes
+  // bar, handle and clock straight into the DOM. A `setTime` per frame would be
+  // sixty renders a second, and WebView2 renders React and the video on the
+  // same thread — in the app's window exactly that has cost video frames (see
+  // `ClipPlayer`).
   const fill = useRef<HTMLDivElement>(null);
   const knob = useRef<HTMLDivElement>(null);
   const clockLabel = useRef<HTMLSpanElement>(null);
@@ -1461,8 +1497,8 @@ function ClipStage({
 
   const { scrub, held } = useScrub({ video, paint, settle: setTime });
 
-  // `timeupdate` kommt nur etwa viermal die Sekunde — der Balken würde sichtbar
-  // springen.
+  // `timeupdate` comes only about four times a second — the bar would visibly
+  // jump.
   useEffect(() => {
     if (!playing) return;
     let raf = 0;
@@ -1475,8 +1511,8 @@ function ClipStage({
     return () => cancelAnimationFrame(raf);
   }, [playing, paint, held]);
 
-  // Die Lautstärke gehört dem Element: hier läuft nur die eine Tonspur, anders
-  // als im Fenster, wo `useClipMix` die getrennten Spuren mitzieht.
+  // The volume belongs to the element: only the one audio track runs here,
+  // unlike in the window, where `useClipMix` carries the separate tracks along.
   useEffect(() => {
     const element = video.current;
     if (element) element.volume = volume.value;
@@ -1513,9 +1549,9 @@ function ClipStage({
     const onKey = (event: KeyboardEvent) => {
       // A question or a menu already took the key.
       if (event.defaultPrevented) return;
-      // Im Namensfeld bleiben Leertaste und Buchstaben, was sie sind. Ein
-      // Schieberegler ist kein Text: nach dem Ziehen am Lautstärkeregler
-      // behält er den Fokus, und nur die Pfeile bleiben bei ihm.
+      // In the name field, space and letters stay what they are. A slider is no
+      // text: after dragging the volume it keeps the focus, and only the arrows
+      // stay with it.
       const target = event.target as HTMLInputElement | null;
       if (typesText(target) || sliderOwns(target, event.key)) return;
       const element = video.current;
@@ -1539,14 +1575,14 @@ function ClipStage({
   return (
     <div
       onPointerDown={(event) => {
-        // Der Player füllt das Fenster, also gehört der Raum um ihn herum ihm:
-        // ein Klick neben das Bild heißt „zurück".
+        // The player fills the window, so the room around it is its own: a
+        // click beside the picture means "back".
         if (event.target === event.currentTarget) onClose();
       }}
-      // Nur so viel freihalten, wie das Dock wirklich braucht — es steht bei
-      // `inset + 2rem` und ist gut fünf Zeilen hoch. Mit den 12rem von früher
-      // wurde die Karte in einem Kasten zentriert, dessen untere Kante viel zu
-      // hoch lag, und stand entsprechend zu weit oben.
+      // Keep only as much free as the dock really needs — it stands at `inset +
+      // 2rem` and is a good five lines high. With more than that the card was
+      // centred in a box whose lower edge lay far too high, and stood too far
+      // up accordingly.
       className="cb-stage absolute inset-x-0 top-0 bottom-[calc(var(--inset,0px)+8rem)] grid place-items-center p-6"
       // For the controller: three rows — the picture, the play bar, the name
       // and its buttons — gone round and between rather than by geometry.
@@ -1554,12 +1590,12 @@ function ClipStage({
       data-nav-rows
       ref={stage}
     >
-      {/* Die Karte nimmt die ganze Höhe und teilt sie auf: das Bild bekommt,
-          was Leiste und Namenszeile übrig lassen. Kein `vh` mehr — `.cb-ui`
-          trägt `zoom`, und `vh` rechnet gegen das ungezoomte Fenster, sodass
-          das Bild bei Größe 1,6 fast den Schirm füllte. */}
-      {/* `min()` aus beidem: die Pixelgrenze wächst mit dem Zoom mit, der
-          Prozentsatz hält die Karte trotzdem im Bild. */}
+      {/* The card takes the whole height and divides it: the picture gets
+         what the bar and the name row leave. No `vh` — `.cb-ui` carries
+         `zoom`, and `vh` works against the unzoomed window, so that the
+         picture almost filled the screen at size 1.6. */}
+      {/* `min()` of both: the pixel limit grows with the zoom, the percentage
+         still keeps the card inside the picture. */}
       <div className="cb-glass flex h-full w-full max-w-[min(1180px,92%)] flex-col overflow-hidden rounded-card">
         <div data-nav-row className="grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)] place-items-center bg-black/70 p-2">
           {clip.screenshot ? (
@@ -1582,9 +1618,8 @@ function ClipStage({
               data-nav-adjust="direct"
               data-nav-default
               onPlay={() => setPlaying(true)}
-              // Beim Anhalten übernimmt React die Stelle wieder — sonst spränge
-              // sie beim nächsten Rendern dorthin zurück, wo sie vor dem
-              // Abspielen stand.
+              // On pause React takes over the position again — otherwise the
+              // next render would jump back to where it stood before playing.
               onPause={(e) => {
                 setPlaying(false);
                 if (!held.current) setTime(e.currentTarget.currentTime);
@@ -1655,8 +1690,8 @@ function ClipStage({
                 className="group/name flex min-w-0 max-w-full items-center gap-1.5 text-left"
               >
                 <span className="truncate text-[15px] font-semibold">{clipName(clip)}</span>
-                {/* Der Stift steht nur unter der Maus: dass ein Name ein Feld
-                    ist, muss man einmal sehen, nicht dauernd. */}
+                {/* The pencil only shows under the mouse: that a name is a
+                   field has to be seen once, not all the time. */}
                 <IconPencil className="h-3.5 w-3.5 shrink-0 text-ink-faint opacity-0 transition-opacity group-hover/name:opacity-100" />
               </button>
             )}
@@ -1833,8 +1868,8 @@ function Tool({
       disabled={busy || disabled}
       className={cn(
         "cb-tool grid h-7 w-7 place-items-center rounded-inner border border-line bg-elevated text-ink-muted",
-        // Entweder oder, nie beides: zwei Hover-Regeln auf derselben
-        // Eigenschaft entscheidet sonst die Reihenfolge im Stylesheet.
+        // One or the other, never both: with two hover rules on the same
+        // property the order in the stylesheet would decide.
         danger
           ? "hover:border-live hover:bg-live/15 hover:text-live"
           : "hover:border-accent hover:bg-accent/10 hover:text-accent-bright",

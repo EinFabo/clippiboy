@@ -549,22 +549,21 @@ fn yes() -> bool {
     true
 }
 
-/// Welche Gestalt das Dock über dem Spiel annimmt.
+/// The shape the dock over the game takes.
 ///
-/// Aus dem Konsolen-Labor, wo EinFabo 24 Entwürfe gegeneinander gestellt bekam und
-/// drei davon behalten wollte. Die Wahl ist reine Darstellung: derselbe Inhalt,
-/// dieselben Knöpfe, nur anders angeordnet — deshalb trägt sie das Frontend als
-/// `data-style` und der Kern reicht sie nur durch.
+/// The choice is presentation only: the same content, the same buttons,
+/// arranged differently — so the frontend carries it as `data-style` and the
+/// core only passes it on.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ConsoleStyle {
-    /// Die Leiste unten, beschriftet — der Stand, den alles andere kennt.
+    /// The labelled bar at the bottom — what everything else is built around.
     #[default]
     Dock,
-    /// Rundes Dock, runde Knöpfe ohne Beschriftung (v09 im Labor).
+    /// Round dock, round buttons without labels.
     Pill,
-    /// Die Aktionen im Kreis um den Puffer-Stand, das Panel rechts daneben
-    /// (v19 im Labor).
+    /// The actions in a circle around the buffer's state, the panel to the
+    /// right of it.
     Radial,
 }
 
@@ -903,10 +902,10 @@ pub struct AppConfig {
     /// clip saved while it is open — ClippiBoy records the whole screen.
     #[serde(default)]
     pub console_in_capture: bool,
-    /// Der violette Schein, der aus den unteren Bildschirmecken aufsteigt,
-    /// solange die Konsole offen ist — derselbe Verlauf, in dem der Kopf der
-    /// App steht. Er färbt das Spiel dahinter ein, und wem das zu viel Bild
-    /// kostet, der schaltet ihn hier ab.
+    /// The violet glow that rises from the lower screen corners while the
+    /// console is open — the same gradient the app's header stands in. It tints
+    /// the game behind it, and whoever finds that too much switches it off
+    /// here.
     #[serde(default = "yes")]
     pub console_glow: bool,
     /// Die Gestalt des Docks — siehe [`ConsoleStyle`].

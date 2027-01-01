@@ -88,8 +88,10 @@ export interface EncoderInfo {
 
 export type TargetKind = "monitor" | "window";
 
-/** Die Gestalt des Docks über dem Spiel. Muss zu `ConsoleStyle` in `model.rs`
-    passen — der Kern reicht den Wert nur durch, gezeichnet wird er hier. */
+/**
+ * The shape of the dock over the game. Has to match `ConsoleStyle` in
+ * `model.rs` — the core only passes the value on, it is drawn here.
+ */
 export type ConsoleStyle = "dock" | "pill" | "radial";
 
 /** How the accent is laid on. Has to match `AccentMode` in `model.rs`. */
@@ -227,8 +229,8 @@ export interface ControlConfig {
 }
 
 /**
- * Was „In der App öffnen" aus der Konsole über dem Spiel mitbringt: der Clip und
- * die Sekunde, an der dort gerade geschaut wurde.
+ * What "Open in app" brings along from the console over the game: the clip and
+ * the second being watched there.
  */
 export interface FocusClip {
   id: string;
@@ -279,9 +281,11 @@ export interface AppConfig {
   /** The violet wash rising from the lower corners of the screen while the
       console is open. It tints the game underneath, so it can be switched off. */
   consoleGlow: boolean;
-  /** Die Gestalt des Docks — dieselben Knöpfe, anders angeordnet.
-      `dock` ist die beschriftete Leiste unten, `pill` das runde Dock ohne
-      Beschriftung, `radial` die Aktionen im Kreis mit dem Panel rechts. */
+  /**
+   * The dock's shape — the same buttons, arranged differently. `dock` is the
+   * labelled bar at the bottom, `pill` the round dock without labels, `radial`
+   * the actions in a circle with the panel on the right.
+   */
   consoleStyle: ConsoleStyle;
   /** Opened with a controller, the console asks for the focus too (opened
       from the keyboard it always takes it). */

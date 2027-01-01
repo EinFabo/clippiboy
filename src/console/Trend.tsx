@@ -2,56 +2,64 @@ import { useCallback, useRef, useState } from "react";
 import type { EngineStatus } from "@/lib/types";
 
 /**
- * Der Verlauf der letzten Minute — Vorschlag k07 aus dem Konsolen-Labor.
+ * The course of the last minute.
  *
- * Ein einzelner Einbruch ist vorbei, bevor man hinsieht: die Kachel „Bilder/s"
- * steht auf 60, und dass sie vor vierzig Sekunden auf 22 stand, weiß niemand
- * mehr. Die Konsole schreibt die Werte deshalb selbst mit.
+ * A single drop is over before anyone looks: the "fps" tile says 60, and nobody
+ * knows any more that it said 22 forty seconds ago. So the console keeps the
+ * values itself.
  *
- * Kein Backend nötig: `engine-status` geht im Sekundentakt an **jedes** Fenster
- * (`lib.rs:867`), auch an das versteckte. Die Konsole sammelt also weiter,
- * während sie zu ist — und genau das ist der Gewinn. Man macht sie ja auf,
- * *weil* gerade etwas geruckelt hat, und findet den Einbruch dann noch vor.
+ * No backend needed: `engine-status` goes to **every** window once a second,
+ * the hidden one too. The console therefore keeps collecting while it is closed
+ * — and that is the gain. It is opened *because* something just stuttered, and
+ * the drop is then still there to be found.
  */
 
-/** Wie weit der Verlauf zurückreicht. Ein Eintrag ist eine Sekunde, weil der
- *  Status im Sekundentakt kommt. */
+/**
+ * How far back the history goes. One entry is one second, because the status
+ * comes once a second.
+ */
 export const TREND_SECONDS = 60;
 
 export interface Sample {
   /** Die gemessene Bildrate dieser Sekunde. */
   fps: number;
-  /** Verworfene Bilder **in dieser Sekunde** — nicht der Zählerstand.
-   *  `EngineStatus.droppedFrames` zählt seit dem Start der Pipeline hoch. */
+  /**
+   * Frames dropped **in this second** — not the counter.
+   * `EngineStatus.droppedFrames` counts up from the pipeline's start.
+   */
   dropped: number;
-  /** Lief der Puffer überhaupt? Ohne ihn ist die Bildrate 0, und das ist kein
-   *  Einbruch, sondern eine Pause — die Kurve bricht dort ab, statt auf den
-   *  Boden zu fallen. */
+  /**
+   * Did the buffer run at all? Without it the frame rate is 0, and that is no
+   * drop but a pause — the curve breaks off there instead of falling to the
+   * floor.
+   */
   active: boolean;
 }
 
 export interface Trend {
   samples: Sample[];
-  /** Was in der letzten Minute verworfen wurde. */
+  /** What was dropped in the last minute. */
   dropped: number;
-  /** Sekunden seit dem letzten Einbruch, `null` wenn es keinen gab. */
+  /** Seconds since the last drop, `null` if there was none. */
   dipAgo: number | null;
 }
 
 /**
- * Sammelt den Verlauf. `push` gehört in den `engine-status`-Zuhörer, direkt
- * neben `setStatus` — beide Änderungen liegen dann im selben Rendern.
+ * Collects the history. `push` belongs in the `engine-status` listener, right
+ * beside `setStatus` — both changes then lie in the same render.
  */
 export function useTrend(
   targetFps: number,
 ): Trend & { push: (s: EngineStatus) => void; record: (s: EngineStatus) => void; commit: () => void } {
   const [samples, setSamples] = useState<Sample[]>([]);
-  /** Der Zählerstand aus dem vorigen Status, um den Zuwachs zu bilden.
+  /**
+   * The counter from the previous status, to work out the increase.
    *
-   *  Fortgeschrieben wird er im Ereignis selbst und nicht im Aktualisierer von
-   *  `setSamples`: ein Aktualisierer muss rein sein, StrictMode ruft ihn
-   *  zweimal auf, und der zweite Aufruf hätte die Sekunde ein zweites Mal
-   *  verrechnet. Der Zuhörer läuft einmal, also steht der Zuwachs hier. */
+   * It is carried on in the event itself and not in the updater of
+   * `setSamples`: an updater has to be pure, StrictMode calls it twice, and the
+   * second call would have counted the second a second time. The listener runs
+   * once, so the increase is worked out here.
+   */
   const seen = useRef<number | null>(null);
 
   /** Samples taken while the console is hidden: written to a ref only, so a
@@ -61,8 +69,8 @@ export function useTrend(
   const sample = useCallback((status: EngineStatus): Sample => {
     const before = seen.current;
     seen.current = status.droppedFrames;
-    // Ein Neustart der Pipeline setzt den Zähler zurück; der Unterschied wäre
-    // dann negativ. Dann beginnt die Zählung eben neu.
+    // A restart of the pipeline resets the counter; the difference would then
+    // be negative. Then the count simply starts over.
     const grew =
       before === null || status.droppedFrames < before
         ? 0
@@ -94,10 +102,10 @@ export function useTrend(
 
   const dropped = samples.reduce((sum, s) => sum + s.dropped, 0);
 
-  // Ein Einbruch ist eine Sekunde, in der der Puffer lief und trotzdem deutlich
-  // weniger Bilder ankamen als eingestellt. Die Schwelle ist großzügig: bei 60
-  // eingestellten schwankt die gemessene Rate um ein, zwei Bilder, und jedes
-  // davon als Einbruch zu melden hieße, dauernd zu melden.
+  // A drop is a second in which the buffer ran and still clearly fewer frames
+  // arrived than set. The threshold is generous: at 60 the measured rate varies
+  // by a frame or two, and reporting each of those as a drop would mean
+  // reporting all the time.
   const floor = targetFps * 0.8;
   let dipAgo: number | null = null;
   for (let i = samples.length - 1; i >= 0; i--) {
@@ -111,8 +119,10 @@ export function useTrend(
   return { samples, dropped, dipAgo, push, record, commit };
 }
 
-/** Die Kurve selbst. Ohne Achsen und ohne Zahlen — die stehen in den Kacheln
- *  darunter; hier geht es allein um die Form. */
+/**
+ * The curve itself. No axes and no numbers — those are in the tiles below; this
+ * is only about the shape.
+ */
 export function TrendChart({
   samples,
   targetFps,
@@ -120,25 +130,30 @@ export function TrendChart({
   samples: Sample[];
   targetFps: number;
 }) {
-  // Das Koordinatensystem ist erfunden und wird über `preserveAspectRatio` auf
-  // die Breite des Panels gezogen. Die Striche bleiben trotzdem gleich dick:
-  // `vector-effect` nimmt sie von der Streckung aus.
+  // The coordinate system is made up and pulled to the panel's width with
+  // `preserveAspectRatio`. The strokes stay equally thick all the same:
+  // `vector-effect` exempts them from the stretching.
   const W = 300;
   const H = 40;
-  /** Oben die eingestellte Rate, unten die Null. Nicht ganz an den Rand: eine
-   *  Linie auf der Kante sieht aus wie abgeschnitten. */
+  /**
+   * The rate that was set at the top, zero at the bottom. Not quite to the
+   * edge: a line on the edge looks cut off.
+   */
   const top = 6;
   const floor = 32;
   const step = W / (TREND_SECONDS - 1);
-  /** Die neueste Sekunde steht rechts. Ist noch nicht die volle Minute
-   *  zusammengekommen, läuft die Kurve von rechts herein, statt links zu
-   *  beginnen und etwas zu behaupten, das nicht gemessen wurde. */
+  /**
+   * The newest second stands on the right. While there is not a full minute
+   * yet, the curve comes in from the right instead of starting on the left and
+   * claiming something that was not measured.
+   */
   const xOf = (i: number) => W - (samples.length - 1 - i) * step;
   const yOf = (fps: number) =>
     floor - Math.min(1, Math.max(0, fps / Math.max(1, targetFps))) * (floor - top);
 
-  // Jede Strecke, in der der Puffer durchgehend lief, ist ein eigener Pfad —
-  // sonst zöge die Kurve quer durch eine Pause, als wäre dort gemessen worden.
+  // Every stretch in which the buffer ran without a break is a path of its own
+  // — otherwise the curve would cross a pause as if something had been measured
+  // there.
   const runs: string[] = [];
   let run: string[] = [];
   for (let i = 0; i < samples.length; i++) {
@@ -160,8 +175,8 @@ export function TrendChart({
       aria-label={`Frame rate over the last ${TREND_SECONDS} seconds`}
       className="cb-trend"
     >
-      {/* Wo die Kurve liegen sollte: die eingestellte Rate als Marke, damit ein
-          Einbruch nicht geraten, sondern gesehen wird. */}
+      {/* Where the curve should lie: the rate that was set as a mark, so a
+         drop is seen and not guessed. */}
       <line
         x1="0"
         y1={top}
@@ -179,9 +194,9 @@ export function TrendChart({
           vectorEffect="non-scaling-stroke"
         />
       ))}
-      {/* Verworfene Bilder als Zacken vom Boden her. Sie liegen unter der
-          Kurve, weil sie meistens zusammen auftreten — und nur dort, wo
-          wirklich etwas fehlt. */}
+      {/* Dropped frames as spikes from the floor. They lie under the curve
+         because the two mostly appear together — and only where something is
+         really missing. */}
       {samples.map((s, i) =>
         s.dropped > 0 ? (
           <line

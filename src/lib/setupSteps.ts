@@ -1,12 +1,11 @@
 /**
- * Die Schritte der Einrichtung und wo man darin steht.
+ * The steps of the setup and where in them one is.
  *
- * Der aktuelle Schritt wird über seinen Namen gehalten, nicht über die
- * Stelle: die Liste ändert sich, während die Einrichtung offen ist — „heard“
- * kommt nach, „screen“ fällt weg oder kommt wieder, sobald die Bildschirme
- * geladen sind oder einer an- oder abgesteckt wird. Über die Stelle rutschte
- * dabei jeder spätere Schritt um eins; aus „audio“ wurde „hotkeys“, und eine
- * frische Installation nahm ohne Tonquellen auf.
+ * The current step is held by its name, not by its position: the list changes
+ * while the setup is open — "heard" comes later, "screen" drops out or comes
+ * back as soon as the screens are loaded or one is plugged in or out. By
+ * position every later step slipped by one; "audio" became "hotkeys", and a
+ * fresh install recorded without audio sources.
  */
 export const STEPS = ["welcome", "heard", "screen", "audio", "hotkeys", "ready", "signin"] as const;
 export type StepName = (typeof STEPS)[number];

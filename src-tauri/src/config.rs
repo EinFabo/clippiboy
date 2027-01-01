@@ -1987,7 +1987,7 @@ mod tests {
         assert_eq!(history.back().unwrap().revision, 19);
     }
 
-    /// Final review (state M4, frontend I1): the main window's stand-in
+    /// The main window's stand-in
     /// config is revision 0. Written before the real one arrived, it replaced
     /// the user's sources, hotkeys and settings whole.
     #[test]
@@ -2019,7 +2019,7 @@ mod tests {
         );
     }
 
-    /// Final review (state M1): the screen watcher corrected the source of a
+    /// The screen watcher corrected the source of a
     /// running recording; a write the main window built before it heard of
     /// that still carries the old source. That is no attempt to switch it.
     #[test]

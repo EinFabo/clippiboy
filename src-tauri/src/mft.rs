@@ -2829,7 +2829,7 @@ mod tests {
         assert_eq!(
             pass_over_choice(&amd_pick(0, false), 0, true),
             PassOver::Next(1),
-            "Marvin's #0"
+            "the first silent encoder"
         );
         assert_eq!(
             pass_over_choice(&amd_pick(2, false), 0, false),
@@ -2898,11 +2898,7 @@ mod tests {
 
     #[test]
     fn a_silent_encoder_hands_over_to_the_next_and_round_again() {
-        assert_eq!(
-            next_pick(0, 3),
-            1,
-            "Marvin's first AMD encoder never answers"
-        );
+        assert_eq!(next_pick(0, 3), 1, "the first encoder never answers");
         assert_eq!(next_pick(1, 3), 2);
         assert_eq!(next_pick(2, 3), 0, "after the last, the first again");
         assert_eq!(next_pick(0, 0), 0);

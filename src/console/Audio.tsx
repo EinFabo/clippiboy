@@ -7,32 +7,33 @@ import { levelPct } from "@/lib/meter";
 import type { AudioSource, LevelMap } from "@/lib/types";
 
 /**
- * Das Ton-Panel der Konsole — Vorschlag k09 aus dem Konsolen-Labor.
+ * The console's audio panel.
  *
- * Der eine Griff, für den man sonst aus dem Spiel heraus muss: Discord ist zu
- * laut im Clip, das Mikrofon soll für die nächste Runde weg. Beides ist im
- * Mischer zwei Fenster und einen Alt-Tab entfernt, und nach dem Alt-Tab ist die
- * Runde vorbei.
+ * The one thing that otherwise means leaving the game: Discord is too loud in
+ * the clip, the microphone should be off for the next round. In the mixer both
+ * are two windows and an Alt+Tab away, and after the Alt+Tab the round is over.
  *
- * Gezeigt werden nur die eingeschalteten Quellen. Eine ausgeschaltete nimmt gar
- * nicht auf — die gehört in den Mischer, nicht über das Spiel.
+ * Only the sources that are switched on are shown. One that is off does not
+ * record at all — that belongs in the mixer, not over the game.
  */
 
-/** Die Balken, die gerade auf dem Schirm stehen, nach Quellen-Id.
+/**
+ * The bars on the screen right now, by source id.
  *
- *  Die Pegel kommen zwanzigmal die Sekunde. Ginge jedes Paket durch `useState`,
- *  baute sich zwanzigmal die Sekunde die ganze Konsole neu auf — über einem
- *  Spiel, auf demselben Faden, auf dem WebView2 auch zeichnet. Die Balken
- *  werden deshalb direkt in den DOM geschrieben, an React vorbei. Dasselbe
- *  Verfahren wie beim Abspielbalken in `ClipStage`, und aus demselben Grund. */
+ * The levels come twenty times a second. If every packet went through
+ * `useState`, the whole console would rebuild twenty times a second — over a
+ * game, on the same thread WebView2 draws on. So the bars are written straight
+ * into the DOM, past React. The same way as the playback bar in `ClipStage`,
+ * and for the same reason.
+ */
 export type LevelBars = React.RefObject<Map<string, HTMLElement>>;
 
 /**
- * Hört auf die Pegel und schreibt sie in die Balken.
+ * Listens to the levels and writes them into the bars.
  *
- * Gehört in die Konsole selbst und nicht ins Panel: der Zuhörer soll nicht bei
- * jedem Öffnen eines Panels ab- und wieder angemeldet werden. Steht kein Panel
- * offen, ist die Liste leer und das Paket kostet eine Schleife über nichts.
+ * Belongs to the console itself and not to the panel: the listener should not
+ * be removed and added again every time a panel opens. With no panel open the
+ * list is empty and a packet costs a loop over nothing.
  */
 export function useLevelBars(): LevelBars {
   const bars = useRef(new Map<string, HTMLElement>());
@@ -40,9 +41,9 @@ export function useLevelBars(): LevelBars {
     if (!inTauri) return;
     const off = listen<LevelMap>("audio-levels:console", (e) => {
       for (const [id, bar] of bars.current) {
-        // Stumm heißt stumm — der Kern misst weiter, was hereinkommt, aber im
-        // Clip landet nichts davon. Ein zappelnder Balken an einer
-        // stummgeschalteten Quelle behauptete das Gegenteil.
+        // Muted means muted — the core goes on measuring what comes in, but
+        // none of it ends up in the clip. A twitching bar on a muted source
+        // would claim the opposite.
         const level = bar.dataset.muted === "true" ? 0 : (e.payload[id] ?? 0);
         // The mixer's dB scale: linear, speech would sit at 5 %.
         bar.style.width = `${levelPct(level)}%`;
@@ -62,7 +63,7 @@ export function AudioPanel({
 }: {
   sources: AudioSource[];
   bars: LevelBars;
-  /** `now` heißt: sofort an den Kern, ohne die Bremse für den Regler. */
+  /** `now` means: straight to the core, without the slider's brake. */
   onChange: (source: AudioSource, now?: boolean) => void;
 }) {
   const shown = sources.filter((s) => s.enabled);
@@ -93,8 +94,9 @@ function Row({
 }) {
   const bar = useRef<HTMLDivElement>(null);
 
-  // An- und abmelden mit der Zeile. Fällt das Panel zu, ist der Balken aus der
-  // Liste und der Pegelstrom schreibt ins Nichts statt in einen toten Knoten.
+  // Register and unregister with the row. When the panel closes, the bar leaves
+  // the list and the level stream writes into nothing instead of into a dead
+  // node.
   useEffect(() => {
     const element = bar.current;
     if (!element) return;
@@ -111,9 +113,9 @@ function Row({
         {source.label}
       </span>
 
-      {/* Bei stumm bleibt der Balken auf null — die Bahn selbst färbt sich
-          deshalb rot. Sonst sähe eine stummgeschaltete Quelle genauso aus wie
-          eine, die gerade nur nichts zu sagen hat. */}
+      {/* While muted the bar stays at zero — so the track itself turns red.
+         Otherwise a muted source would look just like one that has nothing
+         to say right now. */}
       <div
         className={cn(
           "cb-level h-1.5 min-w-0 flex-1 overflow-hidden rounded-pill",
@@ -122,9 +124,9 @@ function Row({
       >
         <div
           ref={bar}
-          // Der Pegelstrom liest das hier, bevor er die Breite schreibt — so
-          // steht der Stand immer an der Stelle, die ihn braucht, ohne dass
-          // der Zuhörer die Quellen kennen müsste.
+          // The level stream reads this before it writes the width — so the
+          // state is always where it is needed, without the listener having to
+          // know the sources.
           data-muted={source.muted}
           className="cb-level-fill h-full rounded-pill"
           style={{ width: "0%" }}
@@ -150,9 +152,8 @@ function Row({
         onClick={() => onChange({ ...source, muted: !source.muted }, true)}
         aria-pressed={source.muted}
         title={source.muted ? "Record again" : "Mute — stays out of the clip"}
-        // `cb-btn` und nicht `cb-tool`: die kleinen Werkzeuge werden im
-        // Ring-Stil kreisrund, und aus einer Pille mit Beschriftung würde
-        // dabei eine Ellipse.
+        // `cb-btn` and not `cb-tool`: the small tools become circles in the
+        // ring style, and a pill with a label would turn into an ellipse.
         className={cn(
           "cb-btn h-7 w-10 shrink-0 rounded-pill border text-[11px] font-bold",
           source.muted

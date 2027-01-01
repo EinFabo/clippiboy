@@ -374,7 +374,7 @@ impl Drop for CountGuard<'_> {
 /// the first stop writes the recording out gets it — and stays quiet.
 pub const NOT_RECORDING: &str = "No recording is running.";
 
-/// The recording folders being written out right now, process-wide (REC-12).
+/// The recording folders being written out right now, process-wide.
 ///
 /// A stop still muxing when the bundled ffmpeg finishes downloading would
 /// otherwise see its folder finished a second time by
@@ -1626,7 +1626,7 @@ impl AppState {
         *self.shared.lock() = Some(shared.clone());
         *self.pipeline.lock() = Some(pipeline);
         // A length or a source changed during the seconds `Pipeline::start`
-        // took found no pipeline to pass it to (BUF-9). Read once more now
+        // took found no pipeline to pass it to. Read once more now
         // that it is registered — what comes later reaches it by itself.
         let fresh = self.config_snapshot();
         shared.set_buffer_seconds(fresh.buffer.seconds);
@@ -1749,7 +1749,7 @@ impl AppState {
         self.active_recording.lock().take();
         // Taken out first, stopped after: in the `if let` the guard lived
         // through the joins and the encoder's drain, and the status tick — the
-        // meters — and every save waited on it (BUF-7). `lifecycle`, held by
+        // meters — and every save waited on it. `lifecycle`, held by
         // the caller, keeps a start out meanwhile.
         let taken = self.pipeline.lock().take();
         if let Some(mut pipeline) = taken {
@@ -1841,32 +1841,30 @@ impl AppState {
         let now = bound.as_ref().map(|(pid, _)| *pid);
         if now != before {
             log::info!("game audio now follows {now:?} (was {before:?})");
-            // Die Sitzungsuhr hängt an genau dieser Bindung: sie beginnt, wenn
-            // ein Spiel gebunden wird, und endet, wenn dessen Prozess weg ist.
-            // Ein Wechsel von einem Spiel zum nächsten ist ebenfalls ein
-            // Wechsel der Pid und setzt die Uhr also zurück — richtig so, das
-            // ist eine neue Sitzung.
+            // The session clock hangs on exactly this binding: it starts when a
+            // game is bound and ends when its process is gone. Going from one
+            // game to the next changes the pid too and so resets the clock —
+            // rightly, that is a new session.
             *self.game_since.lock() = now.map(|_| std::time::Instant::now());
         }
-        // `now` ist kopiert, die Bindung wird ab hier nicht mehr gebraucht. Sie
-        // fährt bewusst herunter, bevor unten `status` genommen wird: zwei
-        // Schlösser in wechselnder Reihenfolge sind die Art von Fehler, die
-        // erst nach Monaten einmal zuschlägt.
+        // `now` is a copy; the binding is not needed from here on. It is let go
+        // on purpose before `status` is taken below: two locks in changing
+        // order are the kind of bug that strikes once after months.
         drop(bound);
-        // Der Name folgt derselben Bindung wie der Ton, und aus demselben
-        // Grund: die Erkennung sieht immer nur das Fenster im Vordergrund.
+        // The name follows the same binding as the sound, and for the same
+        // reason: detection only ever sees the window in the foreground.
         //
-        // Sobald die Konsole aufgeht, ist das die Konsole — der Spielname fiel
-        // also genau in dem Moment weg, in dem man ihn ablesen wollte, und die
-        // Sitzungsuhr mit ihm. Dasselbe beim Blick in den Browser. Solange der
-        // Prozess läuft, wird gespielt; die Erkennung ergänzt den Namen, sie
-        // entzieht ihn nicht.
+        // As soon as the console opens, that is the console — so the game's
+        // name dropped out in the very moment it was to be read, and the
+        // session clock with it. The same with a look at the browser. As long
+        // as the process runs, the game is being played; detection adds the
+        // name, it does not take it away.
         {
             let mut held = self.bound_game.lock();
             match (&name, now) {
                 (Some(_), _) => *held = name.clone(),
                 (None, None) => *held = None,
-                // Gebunden, aber gerade nicht im Vordergrund: den Namen behalten.
+                // Bound, but not in the foreground right now: keep the name.
                 (None, Some(_)) => {}
             }
         }
@@ -1878,10 +1876,10 @@ impl AppState {
                 *self.buffering_game.lock() = held.clone();
             }
         } else if self.buffering_game.lock().is_some() {
-            // Das Spiel ist zu. Sein Name bleibt am Puffer, solange dort noch
-            // Spielbild liegen kann — danach stand er auf Clips vom Desktop.
-            // Eine laufende Aufnahme hält ihn bis zum Stopp: sie enthält das
-            // Spiel, egal wie lange es schon zu ist.
+            // The game is closed. Its name stays on the buffer as long as game
+            // footage may still be in there — after that it ended up on clips
+            // of the desktop. A running recording keeps it until the stop: it
+            // holds the game, however long that has been closed.
             let ended = *self
                 .game_ended
                 .lock()
@@ -1894,10 +1892,10 @@ impl AppState {
                 *self.game_ended.lock() = None;
             }
         }
-        // Am Spiel sitzt, wer das Spiel im Vordergrund hat — oder eins unserer
-        // eigenen Fenster, während der Prozess noch läuft. Die Konsole *ist* der
-        // Blick ins Spiel, und wer ein Panel eine halbe Minute offen lässt, hat
-        // deshalb nicht aufgehört zu spielen.
+        // At the game is whoever has it in the foreground — or one of our own
+        // windows, while the process still runs. The console *is* the look into
+        // the game, and leaving a panel open for half a minute does not mean
+        // having stopped playing.
         let playing = name.is_some() || (held.is_some() && crate::game::foreground_is_ours());
         GameTick {
             held,
@@ -1977,18 +1975,18 @@ impl AppState {
                 .map(|choice| choice.target.title.clone())
         });
         status.game = self.current_game.lock().clone();
-        // Die Spielzeit steht nur da, wenn auch ein Spiel dasteht. Die Bindung
-        // hält den Prozess länger als die Erkennung den Namen (wer zum Browser
-        // tabbt, hat keinen erkannten Namen mehr) — eine Zeit ohne Namen
-        // darüber wäre in der Konsole eine Zeile ohne Bezug.
+        // The play time only stands there when a game does too. The binding
+        // keeps the process longer than detection keeps the name (tabbing to
+        // the browser leaves no detected name) — a time without a name above it
+        // would be a line without meaning in the console.
         status.game_seconds = match (&status.game, *self.game_since.lock()) {
             (Some(_), Some(since)) => Some(since.elapsed().as_secs() as u32),
             _ => None,
         };
-        // Nur abgelesen, nicht gemessen: den Wert holt der Statusfaden alle
-        // zehn Sekunden (`clips::free_bytes`). Hier ist auch der `engine_status`
-        // Befehl unterwegs, und der käme sonst auf einem getrennten Netzlaufwerk
-        // zum Stehen — mitsamt dem Fenster, das ihn gerufen hat.
+        // Only read here, not measured: the status thread fetches the value
+        // every ten seconds (`clips::free_bytes`). The `engine_status` command
+        // comes through here too, and it would otherwise hang on a disconnected
+        // network drive — along with the window that called it.
         status.free_bytes = match self.free_bytes.load(std::sync::atomic::Ordering::Relaxed) {
             0 => None,
             bytes => Some(bytes),
@@ -2136,7 +2134,7 @@ impl AppState {
         let id = uuid::Uuid::new_v4().to_string();
         // The file's dimensions are what the encoder received, taken with the
         // packets: read afterwards, a restart in between gave the row the next
-        // pipeline's size (BUF-8).
+        // pipeline's size.
         let (width, height) = (snapshot.width, snapshot.height);
         // Copied out before the snapshot moves into the request.
         let cam = (config.facecam.enabled && config.facecam.in_clips).then(|| {
@@ -2229,7 +2227,7 @@ impl AppState {
             }
         }
 
-        // Ein Bild ist ein Augenblick: es gehört zu dem Spiel, das jetzt läuft.
+        // A picture is a moment: it belongs to the game that runs now.
         let game = self.current_game.lock().clone();
         let path = destination(&config.clip_dir, game.as_deref(), ClipKind::Screenshot).and_then(
             |path| {
@@ -2465,8 +2463,8 @@ impl AppState {
             .lock()
             .clone()
             .unwrap_or_else(|| config.recording.clone());
-        // Die Aufnahme beginnt jetzt; ein länger geschlossenes Spiel hat darin
-        // nichts verloren.
+        // The recording starts now; a game closed some time ago has no place in
+        // it.
         let game = self.game_for(std::time::Duration::ZERO);
         let friends = match game.as_deref() {
             Some(game) if config.friends.tag_friends => friends_in(game),
@@ -2486,7 +2484,7 @@ impl AppState {
             friends,
             ..recorder::Meta::default()
         };
-        // The folder, its description and the writer before any lock (BUF-3):
+        // The folder, its description and the writer before any lock:
         // on a sleeping drive or a network folder that takes seconds, and
         // under the ring lock it stalled the encoder. A start refused below
         // clears it away again.
@@ -2547,8 +2545,8 @@ impl AppState {
         // The assignment as it stands now, like a clip's: every source was
         // written on its own, so a ⧉ flipped half way applies to the whole.
         let separate = separate_tracks(&self.config_snapshot().sources);
-        // Ein Spiel, das während der Aufnahme lief, gehört zu ihr — eins, das
-        // schon vor ihrem Beginn geschlossen wurde, nicht.
+        // A game that ran during the recording belongs to it — one that was
+        // closed before it began does not.
         let length = std::time::Duration::from_millis(
             crate::model::now_ms()
                 .saturating_sub(recorder.started_at())
@@ -2590,7 +2588,7 @@ impl AppState {
     /// The fast half of a stop: close the recording, take its folder and
     /// apply the video settings that waited for it. Fails with
     /// [`NOT_RECORDING`] when there is nothing to stop — a second press while
-    /// the first stop writes out, which its caller keeps quiet (REC-8).
+    /// the first stop writes out, which its caller keeps quiet.
     pub fn begin_stop(&self) -> Result<StopTicket<'_>, String> {
         let _lifecycle = self.lifecycle.lock();
         if !self.is_recording() {
@@ -2729,8 +2727,8 @@ impl AppState {
         let clip_path = std::path::Path::new(&clip_dir);
         // The list is made under `lifecycle`, the muxing is not. A recording
         // being made ready at this start is then either running — its folder
-        // skipped — or not there yet; one being stopped holds its folder
-        // (REC-12). Each folder taken here stays taken until it is written
+        // skipped — or not there yet; one being stopped holds its folder.
+        // Each folder taken here stays taken until it is written
         // out. Emptied folders go here too: a start after the lock is let go
         // may be making `.recording` anew.
         let work = {
@@ -2990,7 +2988,7 @@ mod tests {
         );
     }
 
-    /// REC-9: two pictures in one millisecond get two files.
+    /// Two pictures in one millisecond get two files.
     #[test]
     fn two_screenshots_in_the_same_millisecond_get_two_files() {
         let dir = std::env::temp_dir().join(format!("clippiboy-claim-{}", uuid::Uuid::new_v4()));
@@ -3005,7 +3003,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// REC-12: a stop still writing its folder out and the recovery that runs
+    /// A stop still writing its folder out and the recovery that runs
     /// once ffmpeg has arrived must not both finish it.
     #[test]
     fn a_folder_being_finalized_is_not_taken_twice() {
@@ -3022,7 +3020,7 @@ mod tests {
         );
     }
 
-    /// REC-8: a stop with nothing to stop leaves no mark behind; a press
+    /// A stop with nothing to stop leaves no mark behind; a press
     /// while a stop closes still counts as recording, for the toggle.
     #[test]
     fn a_stop_with_nothing_running_is_refused_without_a_trace() {
@@ -3039,7 +3037,7 @@ mod tests {
         assert!(!state.recording_or_closing());
     }
 
-    /// Final review (core M2): Quit's wait for saves is no time to begin a
+    /// Quit's wait for saves is no time to begin a
     /// recording it closes again a moment later.
     #[test]
     fn no_recording_starts_while_quitting() {
@@ -3058,7 +3056,7 @@ mod tests {
         );
     }
 
-    /// REC-12: the recovery leaves a folder alone while a stop holds it. An
+    /// The recovery leaves a folder alone while a stop holds it. An
     /// empty one shows it best: unclaimed, the recovery clears it.
     #[test]
     fn the_recovery_skips_a_folder_a_stop_is_writing_out() {
@@ -3282,7 +3280,7 @@ mod tests {
 
     #[test]
     fn alt_tab_keeps_the_game() {
-        // Im Hintergrund, aber der Prozess läuft: kein Ende gemerkt.
+        // In the background, but the process runs: no end noted.
         let game = assigned_game(Some("Valorant".into()), None, None, secs(90));
         assert_eq!(game.as_deref(), Some("Valorant"));
     }
@@ -3747,7 +3745,7 @@ mod tests {
         assert!(auto.by_hand() && !auto.held_off());
     }
 
-    /// ST-9: a buffer switched off by hand stays off while the game runs,
+    /// A buffer switched off by hand stays off while the game runs,
     /// however long the user looks at something else.
     #[test]
     fn a_manual_stop_outlasts_time_away_from_the_game() {
@@ -3807,7 +3805,7 @@ mod tests {
         }
     }
 
-    /// ST-5: a "stop" by any of the user's ways — the control port included —
+    /// A "stop" by any of the user's ways — the control port included —
     /// keeps the automation from starting the buffer again.
     #[test]
     fn a_user_stop_holds_off_the_automation() {

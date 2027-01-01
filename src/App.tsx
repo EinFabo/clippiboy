@@ -5,7 +5,7 @@ import { useEngine } from "./store";
 import { inTauri } from "./lib/ipc";
 import { useScrollingFlag } from "./lib/useScrollingFlag";
 import { useFriends } from "./lib/friends";
-// Pausiert einen Clip, sobald das Fenster in den Tray geht.
+// Pauses a clip as soon as the window goes to the tray.
 import "./lib/hidden";
 import type { FocusClip } from "./lib/types";
 import { TitleBar } from "./components/TitleBar";

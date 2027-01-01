@@ -193,8 +193,8 @@ export interface EngineState {
   /** Remove one game from every clip — the clips themselves stay. */
   clearGame: (game: string) => Promise<void>;
   /**
-   * Den Clip so schreiben, wie er im Editor steht: Mischung eingerechnet,
-   * trim carried out. Touches the file itself, not just the database.
+   * Write the clip as it stands in the editor: mix worked in, trim carried out.
+   * Touches the file itself, not just the database.
    */
   applyClipEdit: (
     id: string,

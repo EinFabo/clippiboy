@@ -60,7 +60,7 @@ struct Options {
     variant: String,
     seconds: u64,
     full: bool,
-    /// Cut a second out of the middle of the clip (BUF-6).
+    /// Cut a second out of the middle of the clip.
     hole: bool,
 }
 
@@ -1156,7 +1156,7 @@ fn one(name: &str, variant: &str, seconds: u64, full: bool, hole: bool) {
         // that keeps a shorter GOP of its own loses one) gone from the middle,
         // as a stall leaves it — span and start stay as they are. The clip has
         // to keep it as a held frame of about 1.017 s, not spread it over
-        // every step (BUF-6). The picture after it breaks: this clip is only
+        // every step. The picture after it breaks: this clip is only
         // for its timestamps.
         let before = snapshot.packets.len();
         let cut: Vec<_> = snapshot.packets.drain(30..90).collect();

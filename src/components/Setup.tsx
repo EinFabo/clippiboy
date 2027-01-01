@@ -47,14 +47,14 @@ const LENGTH_LABELS: Record<Length, string> = {
 };
 
 /**
- * Die Einrichtung beim ersten Start: Bildschirm, Ton, Hotkeys, Puffer.
+ * The setup on first start: screen, sound, hotkeys, buffer.
  *
- * Jeder Schritt benutzt dasselbe Bauteil wie seine Seite in der App und wirkt
- * sofort — wer mittendrin abbricht, behält, was er schon eingestellt hat. Nur
- * der letzte Schritt sammelt erst und schreibt beim „Finish“ in einem Rutsch.
+ * Every step uses the same component as its page in the app and takes effect at
+ * once — leaving halfway keeps what was already set. Only the last step
+ * collects first and writes everything in one go on "Finish".
  *
- * Liegt unter der Titelleiste (`top-10`, `z-[45]`), damit das Fenster ziehbar
- * und schließbar bleibt — dieselbe Lehre wie beim Player (Punkt 5).
+ * Lies below the title bar (`top-10`, `z-[45]`), so the window can still be
+ * moved and closed — as with the player.
  */
 export function Setup() {
   const {

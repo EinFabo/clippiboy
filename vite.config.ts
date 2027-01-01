@@ -3,7 +3,7 @@ import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 
-// Tauri erwartet einen festen Port und lauscht selbst auf dem Dateisystem.
+// Tauri expects a fixed port and watches the file system itself.
 export default defineConfig({
   plugins: [react(), tailwindcss()],
   resolve: {
@@ -18,8 +18,8 @@ export default defineConfig({
   build: {
     target: "chrome105",
     sourcemap: false,
-    // Vier Einstiegspunkte: das Hauptfenster, der Banner über dem Spiel, die
-    // Konsole, die der Hotkey darüber aufzieht, und das Intro beim ersten Start.
+    // Four entry points: the main window, the banner over the game, the console
+    // the hotkey pulls up above it, and the intro on the first start.
     rollupOptions: {
       input: {
         main: fileURLToPath(new URL("./index.html", import.meta.url)),

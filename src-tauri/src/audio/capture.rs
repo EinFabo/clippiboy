@@ -1150,7 +1150,7 @@ mod tests {
         setter.join().unwrap();
     }
 
-    /// Final review (audio M1, ledger rest T21): the activation wait asks in
+    /// The activation wait asks in
     /// slices, so a stop ends it, and a timeout is a timeout.
     #[test]
     fn a_sliced_wait_ends_on_a_signal_a_stop_or_its_length() {
@@ -1315,7 +1315,7 @@ mod tests {
         assert!(!trust);
     }
 
-    /// AUD-2: an empty stamp used to be the read-out time, 10 ms or a whole stall late.
+    /// An empty stamp used to be the read-out time, 10 ms or a whole stall late.
     #[test]
     fn a_missing_stamp_is_estimated_from_what_is_still_queued() {
         let mut trust = true;
@@ -1326,7 +1326,7 @@ mod tests {
         assert!(trust);
     }
 
-    /// AUD-2: a stamp the device flags as wrong is not used, and costs no trust.
+    /// A stamp the device flags as wrong is not used, and costs no trust.
     #[test]
     fn a_stamp_flagged_as_wrong_is_not_used() {
         let mut trust = true;
@@ -1342,7 +1342,7 @@ mod tests {
         assert!(trust);
     }
 
-    /// AUD-2: a good stamp is still taken as it is.
+    /// A good stamp is still taken as it is.
     #[test]
     fn a_good_stamp_is_still_taken_as_it_is() {
         let mut trust = true;
@@ -1352,7 +1352,7 @@ mod tests {
         );
     }
 
-    /// AUD-2: on the fallback clock the stamp is ignored and the queue decides.
+    /// On the fallback clock the stamp is ignored and the queue decides.
     #[test]
     fn a_distrusted_device_is_placed_by_its_queue() {
         let mut trust = false;
@@ -1362,7 +1362,7 @@ mod tests {
         );
     }
 
-    /// AUD-2: on the fallback clock, a stalled reader stamped the first queued
+    /// On the fallback clock, a stalled reader stamped the first queued
     /// packet "now": 150 ms of fake dropout, then the source sat late for over a
     /// minute. The reader drains each burst whole and places it by
     /// [`burst_times`].
@@ -1406,7 +1406,7 @@ mod tests {
         );
     }
 
-    /// AUD-2, final review: a drained burst is placed backwards from `now` by the
+    /// A drained burst is placed backwards from `now` by the
     /// frames from each packet to the burst's end, whatever their sizes; packets
     /// with a usable stamp in the same burst keep it.
     #[test]

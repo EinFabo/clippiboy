@@ -140,7 +140,7 @@ mod tests {
     #[test]
     fn a_folder_that_is_not_there_yet_answers_for_its_drive() {
         let root = std::env::temp_dir();
-        let missing = root.join("clippiboy-nicht-da").join("auch-nicht");
+        let missing = root.join("clippiboy-not-there").join("nor-here");
         assert_eq!(existing(&missing), Some(root.as_path()));
     }
 
@@ -163,7 +163,7 @@ mod tests {
         );
     }
 
-    /// Final review: a clip folder on a share spelled in another case than
+    /// A clip folder on a share spelled in another case than
     /// the data folder's counted as another drive, and a receive counted the
     /// free space twice.
     #[test]

@@ -26,10 +26,10 @@ test("the screen step only shows with more or fewer than one monitor", () => {
 test("the screen step vanishing under the audio step keeps the audio step on screen", () => {
   const before = setupSteps(facts());
   const after = setupSteps(facts({ oneScreen: true }));
-  // Über die Stelle gehalten (der alte Fehler) stand dort jetzt "hotkeys".
+  // Held by position (the old bug), "hotkeys" would stand there now.
   const index = before.indexOf("audio");
   assert.equal(after[index], "hotkeys");
-  // Über den Namen gehalten bleibt es "audio".
+  // Held by name it stays "audio".
   assert.equal(after[stepAt(after, "audio")], "audio");
   assert.equal(stepBeside(after, "audio", 1), "hotkeys");
   assert.equal(stepBeside(after, "audio", -1), "welcome");
