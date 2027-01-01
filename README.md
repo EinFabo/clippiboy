@@ -625,15 +625,17 @@ the keyboard runs through the document instead.
 
 <br>
 
-Deleting takes the file off the disk — not into the recycle bin, and there is no
-undo. So nothing deletes on the first click: the bin on the tile and the Delete
+A deleted clip goes to *Recently deleted* and waits there for 30 days: restoring
+it brings back the whole clip, with its tracks, its untrimmed original and its
+camera. After that, or when it is deleted there, it is gone for good. Share links
+and Discord copies go at once. Its file waits in a hidden `.deleted` folder on
+the same drive, so deleting never copies gigabytes.
+
+Still, nothing deletes on the first click: the bin on the tile and the Delete
 button in the player turn into a question in their own place, with a tick and a
 cross beside it. Escape or the cross keeps the clip. The confirm button is
 deliberately **not** focused, so a stray Enter cannot finish what a stray click
 started.
-
-Gone with the clip are its thumbnail, its separated audio tracks and, if there is
-one, the untrimmed original — none of them are of any use on their own.
 
 </details>
 
